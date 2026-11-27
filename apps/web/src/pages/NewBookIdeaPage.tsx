@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { startRunWithGate, type GateMount, type GateView } from '../fusionGate';
 import FusionGateDialog from '../components/FusionGateDialog';
 import SettingsImportPanel, { type SettingsImportApplied } from '../components/SettingsImportPanel';
-import type { OutlineItemDto } from '@inkforge/shared';
+import { renderBlueprintText, type OutlineItemDto } from '@inkforge/shared';
 import { Button } from '../components/ui';
 import { checkboxBase, inputBase, inputNarrow, textareaBase } from '../components/Field';
 
@@ -112,7 +112,7 @@ export default function NewBookIdeaPage() {
       for (const it of items.filter((i) => adopted.has(i.chapterNo))) {
         await api.putBlueprint(bookId, it.chapterNo, {
           title: (titles[it.chapterNo] ?? '').trim() || `第${it.chapterNo}章`,
-          blueprint: it.blueprint,
+          blueprintText: renderBlueprintText(it.blueprint),
           targetChars: Math.max(500, Math.trunc(chars[it.chapterNo] ?? 3000) || 3000),
         });
       }

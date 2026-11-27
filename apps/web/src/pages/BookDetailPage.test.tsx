@@ -78,7 +78,7 @@ const CHARACTER_FIXTURE = [{ id: 'k1', name: '张三', baseSetting: '{"身份":"
 function installFetchStub() {
   let characters = [...CHARACTER_FIXTURE];
   // book 可变副本：PUT blueprint 后章行入列（发起续写预检章蓝图存在）
-  let bookState = { ...book, chapters: book.chapters.map((c) => ({ ...c })) };
+  let bookState = { ...book, chapters: book.chapters.map((c) => ({ ...c, blueprint: null as null | Record<string, string> })) };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -105,11 +105,11 @@ function installFetchStub() {
       if (u.includes('/blueprint-suggest')) {
         return jsonResponse({ blueprint: { goal: '建议目标：入城遇阻', beats: ['守卫盘查'], mustHaveBeats: [], bannedTopics: [] }, source: 'llm' });
       }
-      const bpPut = u.match(/\/api\/books\/b1\/chapters\/(\d+)\/blueprint$/);
+      const bpPut = u.match(/\/api\/books\/b1\/chapters\/(\d+)\/blueprint\/text$/);
       if (bpPut && init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body)) as { title: string; blueprint: null; targetChars?: number };
+        const body = JSON.parse(String(init.body)) as { title: string; blueprintText: Record<string, string>; targetChars?: number };
         const no = Number(bpPut[1]);
-        const ch = { id: `c-new-${no}`, bookId: 'b1', chapterNo: no, title: body.title, isOriginal: false, blueprint: body.blueprint, targetChars: body.targetChars ?? 3000, status: 'planned', createdAt: '2026-11-13T00:00:00Z' };
+        const ch = { id: `c-new-${no}`, bookId: 'b1', chapterNo: no, title: body.title, isOriginal: false, blueprint: body.blueprintText, targetChars: body.targetChars ?? 3000, status: 'planned', createdAt: '2026-11-13T00:00:00Z' };
         bookState = { ...bookState, chapters: [...bookState.chapters.filter((c) => c.chapterNo !== no), ch].sort((a, b) => a.chapterNo - b.chapterNo) };
         return jsonResponse(ch, 201);
       }
@@ -677,7 +677,7 @@ describe('BookDetailPage', () => {
     await waitFor(() => expect(sel.value).toBe('cadence-2'));
   });
 
-  it('基于已有草稿扩展把 textarea JSON 作 seed，默认按钮不传 seed（R-F4-3，DEC-2026-1125-03）', async () => {
+  it('基于已有草稿扩展把四栏作 seedText，默认按钮不带 seed', async () => {
     installFetchStub();
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -688,43 +688,48 @@ describe('BookDetailPage', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const bpArea = (await screen.findByPlaceholderText(/蓝图 JSON/)) as HTMLTextAreaElement;
-    fireEvent.change(bpArea, { target: { value: '{"goal":"","beats":["手写节拍甲"]}' } });
-    fireEvent.click(screen.getByRole('button', { name: '基于已有草稿扩展' }));
-    await waitFor(() => {
-      const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
-      expect(JSON.parse(String(post.init?.body)).seed).toEqual({ goal: '', beats: ['手写节拍甲'] });
-    });
-    // 默认「AI 建议蓝图」不传 seed（保持现状行为）
-    fireEvent.click(screen.getByRole('button', { name: 'AI 建议蓝图' }));
-    await waitFor(() => {
-      const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
-      expect(JSON.parse(String(post.init?.body)).seed).toBeUndefined();
-    });
-  });
-
-  it('BR：直输中文散文点「基于已有草稿扩展」→ 发 draftText 不发 seed，回填蓝图+扩写消息', async () => {
-    installFetchStub();
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/books/b1']}>
-          <Routes>
-            <Route path="/books/:bookId" element={<BookDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    const bpArea = (await screen.findByPlaceholderText(/蓝图 JSON/)) as HTMLTextAreaElement;
-    fireEvent.change(bpArea, { target: { value: '主角夜探旧宅，发现密室与旧信' } });
+    const goalInput = (await screen.findByLabelText('蓝图目标')) as HTMLInputElement;
+    fireEvent.change(goalInput, { target: { value: '夜探旧宅' } });
+    const beatsArea = screen.getByLabelText('节拍（每行一条）') as HTMLTextAreaElement;
+    fireEvent.change(beatsArea, { target: { value: '手写节拍甲' } });
     fireEvent.click(screen.getByRole('button', { name: '基于已有草稿扩展' }));
     await waitFor(() => {
       const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
       const body = JSON.parse(String(post.init?.body));
-      expect(body).toEqual({ chapterNo: expect.any(Number), draftText: '主角夜探旧宅，发现密室与旧信' });
-      expect(body.seed).toBeUndefined();
+      expect(body.seedText).toEqual({ goal: '夜探旧宅', beats: '手写节拍甲', mustHaveBeats: '', bannedTopics: '' });
     });
-    await waitFor(() => expect((screen.getByPlaceholderText(/蓝图 JSON/) as HTMLTextAreaElement).value).toContain('建议目标'));
-    expect(await screen.findByText(/已按散文草稿扩写/)).toBeTruthy();
+    // 默认「AI 建议蓝图」不传 seed/seedText（保持现状行为）
+    fireEvent.click(screen.getByRole('button', { name: 'AI 建议蓝图' }));
+    await waitFor(() => {
+      const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
+      const body = JSON.parse(String(post.init?.body));
+      expect(body.seed).toBeUndefined();
+      expect(body.seedText).toBeUndefined();
+    });
+  });
+
+  it('BR：必含节拍栏带轻标记行点扩展→seedText 原文透传不发 draftText', async () => {
+    installFetchStub();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const mustHaveArea = (await screen.findByLabelText('必含节拍（每行一条）')) as HTMLTextAreaElement;
+    fireEvent.change(mustHaveArea, { target: { value: '[H] 玄关冲突 | 铜锁，门槛' } });
+    fireEvent.click(screen.getByRole('button', { name: '基于已有草稿扩展' }));
+    await waitFor(() => {
+      const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
+      const body = JSON.parse(String(post.init?.body));
+      expect(body.seedText.mustHaveBeats).toBe('[H] 玄关冲突 | 铜锁，门槛');
+      expect(body.draftText).toBeUndefined();
+    });
+    await waitFor(() => expect((screen.getByLabelText('蓝图目标') as HTMLInputElement).value).toContain('建议目标'));
+    expect(await screen.findByText(/已按草稿扩展/)).toBeTruthy();
   });
 
   it('BR：空草稿点扩展 → 就地提示不发请求', async () => {
@@ -738,8 +743,11 @@ describe('BookDetailPage', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const bpArea = (await screen.findByPlaceholderText(/蓝图 JSON/)) as HTMLTextAreaElement;
-    fireEvent.change(bpArea, { target: { value: '' } });
+    const goalInput = (await screen.findByLabelText('蓝图目标')) as HTMLInputElement;
+    fireEvent.change(goalInput, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('节拍（每行一条）') as HTMLTextAreaElement, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('必含节拍（每行一条）') as HTMLTextAreaElement, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('禁写话题（每行一条）') as HTMLTextAreaElement, { target: { value: '' } });
     const before = calls.filter((c) => c.url.includes('/blueprint-suggest')).length;
     fireEvent.click(screen.getByRole('button', { name: '基于已有草稿扩展' }));
     expect(calls.filter((c) => c.url.includes('/blueprint-suggest')).length).toBe(before);
@@ -975,27 +983,26 @@ describe('BookDetailPage', () => {
     fireEvent.change(chNoInput, { target: { value: '1' } });
     await waitFor(() => expect((screen.getByLabelText('本章目标字数') as HTMLInputElement).value).toBe('2500'));
 
-    // AI 建议蓝图 → 回填 textarea
+    // AI 建议蓝图 → 回填四栏
     fireEvent.change(chNoInput, { target: { value: '3' } });
     fireEvent.click(await screen.findByRole('button', { name: 'AI 建议蓝图' }));
-    const bpArea = (await waitFor(() => {
-      const el = screen.getByPlaceholderText(/蓝图 JSON/) as HTMLTextAreaElement;
+    await waitFor(() => {
+      const el = screen.getByLabelText('蓝图目标') as HTMLInputElement;
       expect(el.value).toContain('建议目标');
-      return el;
-    })) as HTMLTextAreaElement;
+    });
 
     // 手改字数后保存 → PUT body 带 targetChars
     fireEvent.change(screen.getByLabelText('本章目标字数'), { target: { value: '2800' } });
     fireEvent.click(screen.getByRole('button', { name: '保存蓝图' }));
     const bpPut = await waitFor(() => {
-      const c = calls.find((c) => /\/chapters\/3\/blueprint$/.test(c.url) && c.init?.method === 'PUT');
+      const c = calls.find((c) => /\/chapters\/3\/blueprint\/text$/.test(c.url) && c.init?.method === 'PUT');
       expect(c).toBeTruthy();
       return c!;
     });
     const bpBody = JSON.parse(String(bpPut.init?.body));
     expect(bpBody.targetChars).toBe(2800);
-    expect(bpBody.blueprint.goal).toContain('建议目标');
-    void bpArea;
+    expect(bpBody.blueprintText.goal).toContain('建议目标');
+    expect(bpBody.blueprintText.beats).toBe('守卫盘查');
   });
 
   it('发起续写（owner 反馈②④）：未保存蓝图先拦截提示；保存后 mode=continue 透传 maxRounds', async () => {
@@ -1015,8 +1022,8 @@ describe('BookDetailPage', () => {
     expect(calls.some((c) => c.url.endsWith('/api/runs'))).toBe(false);
 
     // 填蓝图 → 保存（stub 把章 3 入列）→ 发起续写
-    const bpArea = screen.getByPlaceholderText(/蓝图 JSON/) as HTMLTextAreaElement;
-    setInput(bpArea, JSON.stringify({ goal: '入城遇阻', beats: ['守卫盘查'], mustHaveBeats: [], bannedTopics: [] }));
+    setInput(screen.getByLabelText('蓝图目标') as HTMLInputElement, '入城遇阻');
+    setInput(screen.getByLabelText('节拍（每行一条）') as HTMLTextAreaElement, '守卫盘查');
     fireEvent.click(screen.getByRole('button', { name: '保存蓝图' }));
     fireEvent.click(await screen.findByRole('button', { name: /发起续写/ }));
     const runCall = await waitFor(() => {
@@ -1044,16 +1051,45 @@ describe('BookDetailPage', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const bpArea = (await screen.findByPlaceholderText(/蓝图 JSON/)) as HTMLTextAreaElement;
+    const goalInput = (await screen.findByLabelText('蓝图目标')) as HTMLInputElement;
     // 等章号 effect（末章+1）生效，避免「保存蓝图」落到第 1 章（既有 :414-447 测试靠前置守卫等待躲过此时序）
     await screen.findByDisplayValue('3');
-    setInput(bpArea, JSON.stringify({ goal: '入城遇阻', beats: ['守卫盘查'], mustHaveBeats: [], bannedTopics: [] }));
+    setInput(goalInput, '入城遇阻');
+    setInput(screen.getByLabelText('节拍（每行一条）') as HTMLTextAreaElement, '守卫盘查');
     fireEvent.click(screen.getByRole('button', { name: '保存蓝图' }));
     fireEvent.click(await screen.findByRole('button', { name: /发起续写/ }));
     const link = await screen.findByText('查看运行面板→');
     expect(link.closest('a')!.getAttribute('href')).toBe('/runs/r1234567890');
     expect(screen.getByText(/续写已入队 run r1234567/)).toBeTruthy();
     expect(screen.queryByText(/进度见右侧/)).toBeNull();
+  });
+
+  it('保存失败：400 行级报错原文展示', async () => {
+    installFetchStub();
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes('/blueprint/text') && init?.method === 'PUT')
+          return jsonResponse({ error: '必含节拍第 1 行缺少关键词，格式：[H] 正文 | 关键词1，关键词2' }, 400);
+        return baseFetch(url, init);
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const goalInput = (await screen.findByLabelText('蓝图目标')) as HTMLInputElement;
+    setInput(goalInput, '入城遇阻');
+    setInput(screen.getByLabelText('节拍（每行一条）') as HTMLTextAreaElement, '守卫盘查');
+    fireEvent.click(screen.getByRole('button', { name: '保存蓝图' }));
+    expect(await screen.findByText(/保存失败：必含节拍第 1 行缺少关键词/)).toBeTruthy();
   });
 
   it('人物下线（0009 专用控件）：章号默认下一章，下线发 PUT offlineFromChapter；徽标回显+恢复在场发 null', async () => {

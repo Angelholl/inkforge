@@ -25,7 +25,7 @@ function stubFetch(calls: Call[]) {
     calls.push({ url: String(url), init });
     if (url.endsWith('/api/books') && init?.method === 'POST') return jsonResponse({ id: 'b1', title: 'x' }, 201);
     if (url.endsWith('/outline-suggest') && init?.method === 'POST') return jsonResponse({ outline: OUTLINE_TWO, source: 'llm' });
-    if (/\/blueprint$/.test(url) && init?.method === 'PUT') return jsonResponse({ id: 'c1' });
+    if (/\/blueprint\/text$/.test(url) && init?.method === 'PUT') return jsonResponse({ id: 'c1' });
     // Task-05 随迁同型 stub：门直通形态，既有 createRun 断言保持真实命中
     if (url.endsWith('/fusion-gate')) return jsonResponse({ action: 'pass', fingerprint: 'fp-test' });
     if (url.endsWith('/api/runs') && init?.method === 'POST') return jsonResponse({ runId: 'r1' }, 201);
@@ -143,13 +143,14 @@ describe('NewBookIdeaPage 入口 B 向导', () => {
     expect(launchBtn.className).toContain('bg-primary');
     expect(launchBtn.className).toContain('h-ctl');
 
-    const puts = calls.filter((c) => /\/blueprint$/.test(c.url));
+    const puts = calls.filter((c) => /\/blueprint\/text$/.test(c.url));
     expect(puts).toHaveLength(2);
-    expect(puts[0].url).toBe('/api/books/b1/chapters/1/blueprint');
+    expect(puts[0].url).toBe('/api/books/b1/chapters/1/blueprint/text');
     const put1 = JSON.parse(String((puts[0].init as RequestInit).body));
     expect(put1.title).toBe('启程');
     expect(put1.targetChars).toBe(2500);
-    expect(put1.blueprint.goal).toBe('少年踏上旅途');
+    expect(put1.blueprintText.goal).toBe('少年踏上旅途');
+    expect(put1.blueprintText.beats).toBe('告别村落\n初遇同伴');
     const put2 = JSON.parse(String((puts[1].init as RequestInit).body));
     expect(put2.title).toBe('第2章');
     expect(put2.targetChars).toBe(3000);
@@ -181,7 +182,7 @@ describe('NewBookIdeaPage 入口 B 向导', () => {
     fireEvent.click(screen.getByRole('button', { name: /保存蓝图并继续/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: /发起生成/ })).toBeTruthy());
 
-    const puts = calls.filter((c) => /\/blueprint$/.test(c.url));
+    const puts = calls.filter((c) => /\/blueprint\/text$/.test(c.url));
     expect(puts).toHaveLength(2);
     const put1 = JSON.parse(String((puts[0].init as RequestInit).body));
     expect(put1.targetChars).toBe(500);

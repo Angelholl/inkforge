@@ -59,8 +59,8 @@ function useActiveSection(enabled: boolean): string {
   }, [enabled]);
   return active;
 }
-import { DIM_SOURCE_COEXIST, DIM_SOURCE_NONE, STYLE_DIMENSIONS, collapseWhitespace, BRACKET_TAG_RE } from '@inkforge/shared';
-import type { BlueprintSuggestBody, CharacterDto, CharacterInstantiateDraftDto, ChapterBlueprint, ExportFormat, ForeshadowingDto, StyleBindBody, StyleProfileDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
+import { DIM_SOURCE_COEXIST, DIM_SOURCE_NONE, STYLE_DIMENSIONS, collapseWhitespace, BRACKET_TAG_RE, renderBlueprintText } from '@inkforge/shared';
+import type { BlueprintSuggestBody, BlueprintTextFields, CharacterDto, CharacterInstantiateDraftDto, ExportFormat, ForeshadowingDto, StyleBindBody, StyleProfileDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
 
 /** T6 单在途槽位：generate 起步即占位（result 先空稿），完成后换成真实结果；abort 用于取消。 */
 type GenState = {
@@ -429,7 +429,7 @@ export default function BookDetailPage() {
     queryFn: () => api.listForeshadowings(bookId),
     refetchInterval: 5000,
   });
-  const [blueprintText, setBlueprintText] = useState('');
+  const [bpFields, setBpFields] = useState<BlueprintTextFields>({ goal: '', beats: '', mustHaveBeats: '', bannedTopics: '' });
   const [chapterNo, setChapterNo] = useState(1);
   // B3：本页一枚 select 统管本页三个生成入口（单章/整书/行内），默认 2 = 服务端默认
   const [maxRounds, setMaxRounds] = useState(2);
@@ -497,11 +497,11 @@ export default function BookDetailPage() {
   }, [book]);
 
   useEffect(() => {
-    if (book && book.chapters.length > 0 && blueprintText === '') {
+    if (book && book.chapters.length > 0 && Object.values(bpFields).every((v) => v.trim() === '')) {
       const ch = book.chapters.find((c) => c.chapterNo === chapterNo) ?? book.chapters[0];
-      if (ch.blueprint) setBlueprintText(JSON.stringify(ch.blueprint, null, 2));
+      if (ch.blueprint) setBpFields(renderBlueprintText(ch.blueprint));
     }
-  }, [book, chapterNo, blueprintText]);
+  }, [book, chapterNo, bpFields]);
 
   // 章号默认接续末章（只初始化一次，不覆盖用户手改）
   useEffect(() => {
@@ -525,42 +525,33 @@ export default function BookDetailPage() {
 
   const saveBlueprint = async () => {
     try {
-      const blueprint = JSON.parse(blueprintText) as ChapterBlueprint;
       const ch = book?.chapters.find((c) => c.chapterNo === chapterNo);
       const r = await api.putBlueprint(bookId, chapterNo, {
         title: ch?.title || `第${chapterNo}章`,
-        blueprint,
+        blueprintText: bpFields,
         targetChars,
       });
       setMsg(`蓝图已保存：${r.title}（目标 ${targetChars} 字）`);
       void refetch();
     } catch (e) {
-      setMsg(`保存失败：${(e as Error).message}`);
+      setMsg(`保存失败：${apiErrorText(e)}`);
     }
   };
 
   const suggest = async (opts?: { useSeed?: boolean }) => {
     setMsg('');
-    const raw = blueprintText.trim();
     let body: BlueprintSuggestBody = { chapterNo };
-    let proseMode = false;
     if (opts?.useSeed) {
-      if (raw === '') { setMsg('蓝图草稿为空：请先填写蓝图 JSON 或章节草稿文字'); return; }
-      // FB-F4-3（DEC-2026-1125-03）：JSON 草稿作 seed 走服务端确定性合并；非 JSON 散文草稿改走 draftText 由 planner 扩写（BR-6 / D4）
-      try {
-        body = { chapterNo, seed: JSON.parse(raw) as NonNullable<BlueprintSuggestBody['seed']> };
-      } catch {
-        body = { chapterNo, draftText: blueprintText };
-        proseMode = true;
-      }
+      if (Object.values(bpFields).every((v) => v.trim() === '')) { setMsg('蓝图草稿为空：请先填写蓝图目标或各行内容'); return; }
+      body = { chapterNo, seedText: bpFields };
     }
     setSuggesting(true);
     try {
       const r = await api.suggestBlueprint(bookId, body);
-      setBlueprintText(JSON.stringify(r.blueprint, null, 2));
-      setMsg(proseMode ? `已按散文草稿扩写为第 ${chapterNo} 章蓝图，可编辑后点「保存蓝图」` : `已填入第 ${chapterNo} 章蓝图建议，可编辑后点「保存蓝图」`);
+      setBpFields(renderBlueprintText(r.blueprint));
+      setMsg(opts?.useSeed ? `已按草稿扩展为第 ${chapterNo} 章蓝图，可编辑后点「保存蓝图」` : `已填入第 ${chapterNo} 章蓝图建议，可编辑后点「保存蓝图」`);
     } catch (e) {
-      setMsg(`AI 建议失败：${apiErrorText(e)}（可直接在下方手填蓝图 JSON）`);
+      setMsg(`AI 建议失败：${apiErrorText(e)}（可在下方分栏直接手填）`);
     } finally {
       setSuggesting(false);
     }
@@ -1314,15 +1305,15 @@ export default function BookDetailPage() {
             </Button>
           </div>
           <p className="mt-2 text-xs text-faint">
-            下一章续写：章号默认接续末章 → 「AI 建议蓝图」或手填 JSON → 「保存蓝图」→ 「发起续写」（取前文锚点声线；「生成本章」则按蓝图全新生成）。
+            下一章续写：章号默认接续末章 → 「AI 建议蓝图」或手填各栏 → 「保存蓝图」→ 「发起续写」（取前文锚点声线；「生成本章」则按蓝图全新生成）。
             字数=本章目标字数，QC 按其 ±10% 校验。
           </p>
-          <textarea
-            className={`${textareaBase} mt-2 h-72 font-mono text-xs`}
-            placeholder='蓝图 JSON，如 {"goal":"…","beats":["…"],"mustHaveBeats":[],"bannedTopics":[]}'
-            value={blueprintText}
-            onChange={(e) => setBlueprintText(e.target.value)}
-          />
+          <div className="mt-2 space-y-2">
+            <input aria-label="蓝图目标" placeholder="本章一句话目标" value={bpFields.goal} onChange={(e) => setBpFields({ ...bpFields, goal: e.target.value })} />
+            <textarea aria-label="节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条节拍" value={bpFields.beats} onChange={(e) => setBpFields({ ...bpFields, beats: e.target.value })} />
+            <textarea aria-label="必含节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条：[H] 正文 | 关键词1，关键词2（[H]/[L] 可省略，关键词必填）" value={bpFields.mustHaveBeats} onChange={(e) => setBpFields({ ...bpFields, mustHaveBeats: e.target.value })} />
+            <textarea aria-label="禁写话题（每行一条）" className={`${textareaBase} h-20 font-mono text-xs`} placeholder="每行一条禁写话题" value={bpFields.bannedTopics} onChange={(e) => setBpFields({ ...bpFields, bannedTopics: e.target.value })} />
+          </div>
           {msg && (
             <p className="mt-2 text-sm text-muted">
               {msg}

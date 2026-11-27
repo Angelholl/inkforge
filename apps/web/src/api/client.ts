@@ -30,7 +30,8 @@ import type {
   RunWithStepsDto,
   VersionDto,
   VersionListDto,
-  BlueprintPutBody,
+  BlueprintTextPutBody,
+  ChapterBlueprint,
   StyleProfileDetailDto,
   StyleProfileDto,
   StyleBindBody,
@@ -113,8 +114,8 @@ export const api = {
     req<CharacterDto>(`/api/books/${bookId}/characters/${characterId}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteCharacter: (bookId: string, characterId: string) =>
     req<{ ok: boolean }>(`/api/books/${bookId}/characters/${characterId}`, { method: 'DELETE', body: '{}' }),
-  putBlueprint: (bookId: string, chapterNo: number, body: BlueprintPutBody) =>
-    req<ChapterDto>(`/api/books/${bookId}/chapters/${chapterNo}/blueprint`, { method: 'PUT', body: JSON.stringify(body) }),
+  putBlueprint: (bookId: string, chapterNo: number, body: BlueprintTextPutBody) =>
+    req<ChapterDto>(`/api/books/${bookId}/chapters/${chapterNo}/blueprint/text`, { method: 'PUT', body: JSON.stringify(body) }),
   generateChapter: (bookId: string, chapterNo: number, maxRounds?: number) =>
     req<{ runId: string }>(`/api/books/${bookId}/chapters/${chapterNo}/generate`, {
       method: 'POST',
@@ -134,7 +135,7 @@ export const api = {
   importSettingsApply: (body: SettingsImportApplyBody) =>
     req<SettingsImportApplyResult>('/api/settings-import/apply', { method: 'POST', body: JSON.stringify(body) }),
   suggestBlueprint: (bookId: string, body: BlueprintSuggestBody) =>
-    req<{ blueprint: unknown; source: 'llm' | 'manual' }>(`/api/books/${bookId}/blueprint-suggest`, {
+    req<{ blueprint: ChapterBlueprint; source: 'llm' | 'manual' }>(`/api/books/${bookId}/blueprint-suggest`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
