@@ -881,3 +881,9 @@ verify: docs-only 归档；计划自审五查主审已过（钉死文案/签名�
 **计划真值=docs/plans/2026-11-27-json-textify.md**（三卡 C0 shared 纯函数+12测 / C1 server 路由+8测 / C2 web 分栏表单+随迁）。卡面=docs/design/card-2026-11-27-json-textify-c0/c1/c2.md，严格串行 C0→C1→C2（文件集互斥），执行通道=hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡；owner 真实测试延批次收口，C2 GUI 黑盒五步主审执行。
 
 verify: docs-only 归档无执行步骤；计划自审五查 code-planner 已过＋critic 评议修正落账（NewBookIdeaPage 补卡面）。Refs: DEC-2026-1127-04
+
+**执行留痕（2026-11-27 收口）：**
+- 派卡台账三行在 artifacts/dispatch-ledger-20261127.txt。C0=hy4 run1 验收过 commit 153843b（逐行审 diff 对钉值全中；主审亲跑定向 12/12+shared 全量 34=基线 22+12+typecheck/lint/audit 零新增）。C1=hy4 run1 验收过 commit 5034bdc（helper 提取逐字语义零变；主审亲跑定向 8/8+护栏五文件+server 全量 716=基线 708+8+typecheck/lint/audit）。C2=hy4 run1 验收过 commit 9e1ed18（NewBookIdeaPage 补项在位；主审亲跑定向 60/60 与自报吻合+web 全量 231=基线 230+1+typecheck/lint/audit）。三卡零轮转零 flags。
+- GUI 黑盒五点全 PASS（隔离四件套：8792 副本库+mock+独立配置文件；/blueprint-suggest 仅浏览器级无状态桩，其余真实服务；程序化点击已声明）：①四栏渲染 label/placeholder 逐字；②AI 建议回填+瞬态提示；③轻标记行保存落库结构化逐字对账（含全角逗号关键词、grade H）；④裸正文行→行级人话报错入镜无 SyntaxError；⑤seedText 原文透传=输入内容＋改章号真键盘生效→预检通过「续写已入队 run 66db0f66」（隔离副本跑完 status done）。证据图 9 张在会话 gui-evidence/。
+- 双轴评审（基线 deeba91）：Standards 硬违规 0＋judgement call 5——#1 goal/行级 JSON 判定差异系计划有意钉值，采纳「注明」建议主审直修注释一行 commit 14dda19；#2/#3 轻重复挂 backlog（routes 400 join 小 helper、空判复用）不动代码。Spec 无缺失无越界；唯一内部矛盾（T2 文案不变 vs 新例 7 逐字断言）实现取括注意图 apiErrorText，裁决已回写计划文档。
+- 开放=owner 真实测试（载体 dev，本批仅在工作树/远程，装机包无）：①四栏手填→保存→重进回显；②旧 JSON 整坨粘贴→行级人话报错；③[H]/[L] 省略、全半角逗号混用、缺 | 三种录入各看一次报错文案；④「基于已有草稿扩展」+AI 建议按钮+新书向导保存链路；⑤存量书旧结构化蓝图载入四栏回显无损。v0.2.5 tag 照旧等五件套实测点头勿自推。

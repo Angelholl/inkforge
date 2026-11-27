@@ -214,6 +214,8 @@ putBlueprint: (bookId: string, chapterNo: number, body: BlueprintTextPutBody) =>
 
 > **评议修订（decision-critic 轮，2026-11-27）**：五决策点全票同意、无 [HIGH_RISK_OBJECTION]；抓出唯一遗漏=NewBookIdeaPage.tsx:113 直调 putBlueprint（client 签名变更必断），已裁定补入 C2 文件集/钉值/步骤/测试随迁项 8；采纳「六例 it() 计数不减」显式标注与散文分支死通道挂账。修订后卡面闭合。
 
+> **裁决回写（Spec 轴评审轮，2026-11-27）**：T2 saveBlueprint 的「文案不变」与新增例 7 逐字断言系计划内部矛盾——原 `(e as Error).message` 形态取不到行级人话报错，断言必败；实现采括注意图改 `apiErrorText(e)`（消息模板「保存失败：」未动），两全其便，本处消歧后以实现为准。
+
 ## Refs
 
 - DEC-2026-1127-04（预留）：蓝图 JSON 文本化三拍板与五决策钉值；计划真值=`docs/plans/2026-11-27-json-textify.md`。执行者不得 push；批次收口由主会话统一安排 owner 真实测试与归档。
