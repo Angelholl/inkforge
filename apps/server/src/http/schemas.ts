@@ -46,6 +46,19 @@ export const blueprintSchema = z.object({
   targetChars: z.number().int().positive().optional(),
 });
 
+// 蓝图文本化（DEC-2026-1127-04）：前端逐字段传原始多行文本，服务端拆行装配；结构化 blueprintSchema 不动（存储口径不变）
+export const blueprintTextFieldsSchema = z.object({
+  goal: z.string(),
+  beats: z.string(),
+  mustHaveBeats: z.string(),
+  bannedTopics: z.string(),
+});
+export const blueprintTextPutSchema = z.object({
+  title: z.string().min(1),
+  blueprintText: blueprintTextFieldsSchema,
+  targetChars: z.number().int().positive().optional(),
+});
+
 export const generateSchema = z.object({
   maxRounds: z.number().int().min(1).max(5).optional(),
 });

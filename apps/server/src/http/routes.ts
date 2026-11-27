@@ -20,7 +20,7 @@ import { exportBook, safeSegment } from '../export/export';
 import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
-import { blueprintSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
@@ -40,7 +40,7 @@ import { buildStyleBundle, contentFromProfileRow, type StyleProfileContent } fro
 import * as distillJobRepo from '../style/distill-job';
 import { pickFewShotAndHeldOut } from '../style/sample';
 import type { ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
-import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseLandingMandate } from '@inkforge/shared';
+import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate } from '@inkforge/shared';
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
 import { refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
@@ -63,7 +63,7 @@ const settingsPutSchema = z.object({
   // mock 开关已彻底删除（owner 拍板）：mock 只认 INKFORGE_MOCK 环境变量（开发/测试用）
 });
 
-const blueprintSuggestSchema = z.object({ chapterNo: z.number().int().positive(), seed: z.object({ goal: z.string().optional(), beats: z.array(z.string()).optional(), mustHaveBeats: z.array(z.object({ text: z.string(), keywords: z.array(z.string()).optional(), grade: z.enum(['H', 'L']).optional() })).optional(), bannedTopics: z.array(z.string()).optional() }).optional(), draftText: z.string().min(1).max(20000).optional() });
+const blueprintSuggestSchema = z.object({ chapterNo: z.number().int().positive(), seed: z.object({ goal: z.string().optional(), beats: z.array(z.string()).optional(), mustHaveBeats: z.array(z.object({ text: z.string(), keywords: z.array(z.string()).optional(), grade: z.enum(['H', 'L']).optional() })).optional(), bannedTopics: z.array(z.string()).optional() }).optional(), draftText: z.string().min(1).max(20000).optional(), seedText: blueprintTextFieldsSchema.optional() });
 const outlineSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(50) });
 
 /** 按章号取命中卡：树遍历序（卷→阶段→卡 seq）首个 chapterFrom/To 非空且覆盖该章的卡；区间重叠首卡胜（与 apply 同语义）。 */
@@ -421,25 +421,32 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     reply.send({ ...bookRest, landingMandate: parseLandingMandate(book.landingMandateJson), styleBinding: booksRepo.getBookStyleBinding(db, bookId), chapters: chaptersRepo.listChapters(db, bookId), runs: runsRepo.listRunsByBook(db, bookId) });
   });
 
+  function putBlueprintChapter(bookId: string, chapterNo: number, title: string, blueprint: ChapterBlueprint, targetChars: number | undefined) {
+    const existingBeats = chaptersRepo.getChapter(db, bookId, chapterNo)?.blueprint?.mustHaveBeats ?? [];
+    const mergedBeats = [...existingBeats];
+    for (const m of blueprint.mustHaveBeats) {
+      if (!mergedBeats.some((x) => x.text.trim() === m.text.trim())) mergedBeats.push(m); // 去重键=text trim 全等（不含 grade）；卡预填在前（优先存活，grade 随条目保留）
+    }
+    return chaptersRepo.upsertBlueprint(db, { bookId, chapterNo, title, blueprint: { ...blueprint, mustHaveBeats: mergedBeats }, targetChars });
+  }
+
   app.put('/api/books/:bookId/chapters/:chapterNo/blueprint', async (req, reply) => {
     const { bookId, chapterNo } = req.params as { bookId: string; chapterNo: string };
     if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
     const body = parseBody(reply, blueprintSchema, req.body);
     if (!body) return;
-    const existingBeats = chaptersRepo.getChapter(db, bookId, Number(chapterNo))?.blueprint?.mustHaveBeats ?? [];
-    const mergedBeats = [...existingBeats];
-    for (const m of body.blueprint.mustHaveBeats) {
-      if (!mergedBeats.some((x) => x.text.trim() === m.text.trim())) mergedBeats.push(m); // 去重键=text trim 全等（不含 grade）；卡预填在前（优先存活，grade 随条目保留）
-    }
-    reply.send(
-      chaptersRepo.upsertBlueprint(db, {
-        bookId,
-        chapterNo: Number(chapterNo),
-        title: body.title,
-        blueprint: { ...body.blueprint, mustHaveBeats: mergedBeats },
-        targetChars: body.targetChars,
-      }),
-    );
+    return reply.send(putBlueprintChapter(bookId, Number(chapterNo), body.title, body.blueprint, body.targetChars));
+  });
+
+  // 蓝图文本化（DEC-2026-1127-04）：前端四栏原始文本，服务端拆行装配；行级报错替代 JSON SyntaxError 原文
+  app.put('/api/books/:bookId/chapters/:chapterNo/blueprint/text', async (req, reply) => {
+    const { bookId, chapterNo } = req.params as { bookId: string; chapterNo: string };
+    if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
+    const body = parseBody(reply, blueprintTextPutSchema, req.body);
+    if (!body) return;
+    const parsed = parseBlueprintFields(body.blueprintText);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.errors.join('；') });
+    return reply.send(putBlueprintChapter(bookId, Number(chapterNo), body.title, parsed.blueprint, body.targetChars));
   });
 
   app.post('/api/books/:bookId/blueprint-suggest', async (req, reply) => {
@@ -447,8 +454,14 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
     const body = parseBody(reply, blueprintSuggestSchema, req.body);
     if (!body) return;
+    let seed = body.seed;
+    if (body.seedText) {
+      const parsed = parseBlueprintFields(body.seedText, { requireGoal: false });
+      if (!parsed.ok) return reply.code(400).send({ error: parsed.errors.join('；') });
+      seed = { goal: parsed.blueprint.goal, beats: parsed.blueprint.beats, mustHaveBeats: parsed.blueprint.mustHaveBeats, bannedTopics: parsed.blueprint.bannedTopics };
+    }
     // FB-F5-1（DEC-2026-1125-03）：核心提取为 suggestBlueprintCore，单章路由与批量端点共用同一装配/合并语义
-    const r = await suggestBlueprintCore(bookId, body.chapterNo, body.seed, body.draftText);
+    const r = await suggestBlueprintCore(bookId, body.chapterNo, seed, body.draftText);
     return reply.code(r.code).send(r.payload);
   });
 
