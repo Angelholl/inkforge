@@ -871,3 +871,13 @@ verify: 静树主审亲跑 server 706/web 230/shared 22 全绿只增不减+typec
 **拍板：** owner 选 A 案（非排他文案＋名册含 aliases；B=只改文案、C=保持排他+NEW_CHARACTERS 独立段两案未采）。执行=单卡 docs/design/card-2026-11-27-roster-nonexclusive.md，通道=hy4 限时窗（至 2026-12-02），先红后绿回归测试随卡、基线 server 706 只增不减。
 
 verify: docs-only 归档；计划自审五查主审已过（钉死文案/签名不变/CAP 口径三处唯一可写）。Refs: DEC-2026-1127-03
+
+## DEC-2026-1127-04 [OWNER] 蓝图 JSON 文本化：分栏纯文本＋后端拆行装配（三卡串行）
+
+**背景：** owner 报 GUI 蓝图编辑器手编已有草稿漏逗号即抛 SyntaxError 原文，判定 JSON 形态对普通用户不友好。盘点确认全库同类手填 JSON 点位仅 BookDetailPage 蓝图编辑器一处（含同框 seed 复用），其余疑似点均已是纯文本或只读。
+
+**Owner 三拍板：**①范围=全库同类点位一起换（实际仅此一例）；②前端只显示/收集纯文字行，后端负责拆行装配成结构化对象，存储列 blueprint_json、现有 zod schema、PUT 合并逻辑全部不动；③UI=分字段区域＋必含节拍行轻标记 `[H] 正文 | 关键词1，关键词2`（grade 下拉控件方案已否）。计划自钉五决策点：兄弟路由 `PUT .../blueprint/text`（改旧 PUT 会致 14 测试文件迁移）；无关键词必含节拍行=行级报错不放宽 schema min(1)；`lastIndexOf('|')` 末位分隔；seed 路径 seedText+requireGoal 双态；报错文案全用全角标点（apiErrorText 按 ASCII ': ' 切响应体）。decision-critic 五决策点全票同意、无 [HIGH_RISK_OBJECTION]，抓出唯一遗漏=NewBookIdeaPage.tsx:113 直调 putBlueprint 签名变更必断→主审裁定补入 C2；另挂技术债：suggest 散文分支 UI 消亡后仅 API 可达，本批不删。
+
+**计划真值=docs/plans/2026-11-27-json-textify.md**（三卡 C0 shared 纯函数+12测 / C1 server 路由+8测 / C2 web 分栏表单+随迁）。卡面=docs/design/card-2026-11-27-json-textify-c0/c1/c2.md，严格串行 C0→C1→C2（文件集互斥），执行通道=hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡；owner 真实测试延批次收口，C2 GUI 黑盒五步主审执行。
+
+verify: docs-only 归档无执行步骤；计划自审五查 code-planner 已过＋critic 评议修正落账（NewBookIdeaPage 补卡面）。Refs: DEC-2026-1127-04
