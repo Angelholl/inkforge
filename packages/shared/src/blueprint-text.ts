@@ -18,6 +18,7 @@ function numberedLines(raw: string): NumberedLine[] {
     .filter((line) => line.text !== '');
 }
 
+// 行级只查 '{'，goal 额外查 '['——差异有意（计划决策钉值 2）：节拍/话题行可带「[伏笔] …」类方括号标签须按正文保留，单行 goal 以 '[' 开头则视为旧 JSON 数组粘贴
 const isJsonLine = (text: string): boolean => text.startsWith('{');
 
 /**
