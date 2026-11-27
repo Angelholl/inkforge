@@ -221,6 +221,20 @@ export interface BlueprintPutBody {
   targetChars?: number;
 }
 
+/** 蓝图分字段纯文本（DEC-2026-1127-04）：前端只收集纯文字行，后端拆行装配 */
+export interface BlueprintTextFields {
+  goal: string;          // 目标栏原文（单行）
+  beats: string;         // 节拍栏原文（每行一条）
+  mustHaveBeats: string; // 必含节拍栏原文（每行一条，轻标记）
+  bannedTopics: string;  // 禁写话题栏原文（每行一条）
+}
+
+export interface BlueprintTextPutBody {
+  title: string;
+  blueprintText: BlueprintTextFields;
+  targetChars?: number;
+}
+
 export interface BlueprintSuggestBody {
   chapterNo: number;
   seed?: {
@@ -231,6 +245,8 @@ export interface BlueprintSuggestBody {
   };
   /** 蓝图散文草稿（D4）：非 JSON 纯中文草稿，由 planner 扩写为完整蓝图（与 seed 平级可选） */
   draftText?: string;
+  /** DEC-2026-1127-04：分字段纯文本种子（与 seed/draftText 平级可选） */
+  seedText?: BlueprintTextFields;
 }
 
 export interface OutlineSuggestBody {
