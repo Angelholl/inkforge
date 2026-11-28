@@ -887,3 +887,11 @@ verify: docs-only 归档无执行步骤；计划自审五查 code-planner 已过
 - GUI 黑盒五点全 PASS（隔离四件套：8792 副本库+mock+独立配置文件；/blueprint-suggest 仅浏览器级无状态桩，其余真实服务；程序化点击已声明）：①四栏渲染 label/placeholder 逐字；②AI 建议回填+瞬态提示；③轻标记行保存落库结构化逐字对账（含全角逗号关键词、grade H）；④裸正文行→行级人话报错入镜无 SyntaxError；⑤seedText 原文透传=输入内容＋改章号真键盘生效→预检通过「续写已入队 run 66db0f66」（隔离副本跑完 status done）。证据图 9 张在会话 gui-evidence/。
 - 双轴评审（基线 deeba91）：Standards 硬违规 0＋judgement call 5——#1 goal/行级 JSON 判定差异系计划有意钉值，采纳「注明」建议主审直修注释一行 commit 14dda19；#2/#3 轻重复挂 backlog（routes 400 join 小 helper、空判复用）不动代码。Spec 无缺失无越界；唯一内部矛盾（T2 文案不变 vs 新例 7 逐字断言）实现取括注意图 apiErrorText，裁决已回写计划文档。
 - 开放=owner 真实测试（载体 dev，本批仅在工作树/远程，装机包无）：①四栏手填→保存→重进回显；②旧 JSON 整坨粘贴→行级人话报错；③[H]/[L] 省略、全半角逗号混用、缺 | 三种录入各看一次报错文案；④「基于已有草稿扩展」+AI 建议按钮+新书向导保存链路；⑤存量书旧结构化蓝图载入四栏回显无损。v0.2.5 tag 照旧等五件套实测点头勿自推。
+
+## DEC-2026-1128-01 [PROXY-DECISION] 扩写 seedText 通道 planner 注入断链修复：F1+F2 最小批（2026-11-28）
+
+**背景：** owner dev 实测文本化批点位④「基于已有草稿扩展」反馈——整段手写剧情贴入蓝图目标(goal)栏后，返回蓝图四段节拍全为 AI 新编场景，与其内容零对应。code-reader 两轮调研实证根因链：①主根因=seedText 路径 planner 注入槽清单（routes.ts:530-541）无 seed 槽，用户内容零进 prompt，planner 空任务全编；②确定 bug=mergeSeedIntoBlueprint（blueprint-merge.ts:7-19）不消费 seed.bannedTopics 静默丢弃；③结构性放大器=drafter blueprint 槽 1000/task 槽 800 head 静默截断、goal 单行 input 剥换行（本批不动只记账）。对照通道 draftText 有注入槽+「保留其情节走向与要点」措辞（routes.ts:526-528，预算 3000，超限 warning :564）。
+
+**拍板 [PROXY-DECISION]：** owner 呈问未答（授权按最佳判断），四门核验——owner 缺位✓、全 agent 一致推荐✓（decision-critic 立场 F1+F2 最小批、F3 判范围蔓延入下批 UI 债）、方向进度一致✓（本批即文本化批实测点位销号）、无未决 HIGH_RISK_OBJECTION✓（critic 异议级别普通）。采纳 critic 条件落卡面：F1 注入措辞软化「覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接」+用户原文围栏包裹（防 GOAL:/BEATS: 行协议回环）+预算对齐 draftText 沿用截断 warning；F2 seed∪model 去重（模型侧恒产空数组，测试用 mock 或非空分支）。载体=并入文本化批收口等 owner 点头，远程基线不动。计划真值=docs/plans/2026-11-28-seed-planner-inject.md；执行通道=hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡。挂账两项入下批：goal 栏多行粘贴防呆（F3）、draftText 死通道去留裁决（DEC-2026-1127-04 技术债，与本批新槽语义重叠须统一口径）。
+
+verify: docs-only 归档；根因链 file:line 全部经 code-reader 两轮核证+critic 独立复核。Refs: DEC-2026-1128-01
