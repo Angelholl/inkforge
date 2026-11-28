@@ -157,7 +157,7 @@ LANDING: H（玄关场：铜锁，门槛）`;
 
 ## 挂账/下一批（本批不做，逐条记账）
 
-1. **draftText 死通道去留裁决（C0 批 json-textify 挂账顺延）**：UI 散文模式消亡后 `draftText` 仅 API 可达（routes.ts:526-528/:539/:564），本批 F1 新槽与其语义重叠（同为「用户手写内容→planner 槽」），后续批须统一口径：或删通道、或明确双通道分工并改注释。
+1. ~~**draftText 死通道去留裁决**~~ **已销账（2026-11-28）**：owner 听取解释后拍板裁撤（DEC-2026-1128-02），执行=T3 卡（docs/design/card-2026-11-28-drafttext-teardown.md）。
 2. **beats 膨胀 warning（critic 建议级）**：本批不采纳，理由=决策钉值 6；若后续 owner 反馈合并节拍过多，再议阈值与文案。
 
 ## 自审五查记录
