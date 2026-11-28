@@ -430,6 +430,8 @@ export default function BookDetailPage() {
     refetchInterval: 5000,
   });
   const [bpFields, setBpFields] = useState<BlueprintTextFields>({ goal: '', beats: '', mustHaveBeats: '', bannedTopics: '' });
+  // F3：goal 为单行 input，多行/超长粘贴会被浏览器挤成一行——给非阻断提示，blur/手改即收
+  const [goalPasteHint, setGoalPasteHint] = useState(false);
   const [chapterNo, setChapterNo] = useState(1);
   // B3：本页一枚 select 统管本页三个生成入口（单章/整书/行内），默认 2 = 服务端默认
   const [maxRounds, setMaxRounds] = useState(2);
@@ -1309,7 +1311,25 @@ export default function BookDetailPage() {
             字数=本章目标字数，QC 按其 ±10% 校验。
           </p>
           <div className="mt-2 space-y-2">
-            <input aria-label="蓝图目标" placeholder="本章一句话目标" value={bpFields.goal} onChange={(e) => setBpFields({ ...bpFields, goal: e.target.value })} />
+            <input
+              aria-label="蓝图目标"
+              placeholder="本章一句话目标"
+              value={bpFields.goal}
+              onChange={(e) => {
+                setGoalPasteHint(false);
+                setBpFields({ ...bpFields, goal: e.target.value });
+              }}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData('text');
+                if (text.includes('\n') || text.length >= 200) setGoalPasteHint(true);
+              }}
+              onBlur={() => setGoalPasteHint(false)}
+            />
+            {goalPasteHint && (
+              <p data-testid="goal-paste-hint" className="mt-1 text-xs text-muted">
+                检测到多行或超长粘贴：将合并为单行。场景序列请逐行填入下方「节拍」栏，本栏建议只留一句话目标。
+              </p>
+            )}
             <textarea aria-label="节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条节拍" value={bpFields.beats} onChange={(e) => setBpFields({ ...bpFields, beats: e.target.value })} />
             <textarea aria-label="必含节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条：[H] 正文 | 关键词1，关键词2（[H]/[L] 可省略，关键词必填）" value={bpFields.mustHaveBeats} onChange={(e) => setBpFields({ ...bpFields, mustHaveBeats: e.target.value })} />
             <textarea aria-label="禁写话题（每行一条）" className={`${textareaBase} h-20 font-mono text-xs`} placeholder="每行一条禁写话题" value={bpFields.bannedTopics} onChange={(e) => setBpFields({ ...bpFields, bannedTopics: e.target.value })} />

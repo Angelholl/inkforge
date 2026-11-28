@@ -708,6 +708,42 @@ describe('BookDetailPage', () => {
     });
   });
 
+  describe('F3：蓝图 goal 栏粘贴防呆提示', () => {
+    const HINT = '检测到多行或超长粘贴：将合并为单行。场景序列请逐行填入下方「节拍」栏，本栏建议只留一句话目标。';
+
+    const renderGoalInput = async () => {
+      installFetchStub();
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={['/books/b1']}>
+            <Routes>
+              <Route path="/books/:bookId" element={<BookDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      return (await screen.findByLabelText('蓝图目标')) as HTMLInputElement;
+    };
+
+    it('goal 粘贴含换行文本→防呆提示出现', async () => {
+      const goalInput = await renderGoalInput();
+      fireEvent.paste(goalInput, { clipboardData: { getData: () => '第一行\n第二行' } });
+      expect(screen.getByTestId('goal-paste-hint').textContent).toBe(HINT);
+    });
+
+    it('goal 粘贴超 200 字单行→提示出现', async () => {
+      const goalInput = await renderGoalInput();
+      fireEvent.paste(goalInput, { clipboardData: { getData: () => '甲'.repeat(200) } });
+      expect(screen.getByTestId('goal-paste-hint').textContent).toBe(HINT);
+    });
+
+    it('goal 粘贴短单行→无提示', async () => {
+      const goalInput = await renderGoalInput();
+      fireEvent.paste(goalInput, { clipboardData: { getData: () => '一句话目标' } });
+      expect(screen.queryByTestId('goal-paste-hint')).toBeNull();
+    });
+  });
+
   it('BR：必含节拍栏带轻标记行点扩展→seedText 原文透传不发 draftText', async () => {
     installFetchStub();
     render(
