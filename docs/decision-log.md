@@ -916,3 +916,11 @@ verify: server 722/web 234/shared 34 全绿亲跑只增不减+typecheck×2/lint/
 **拍板：** 裁撤 blueprint-suggest 全链路 draftText：schema 字段、draftTextBrief 构造与措辞、planner 注入槽、超 3000 warning、suggestBlueprintCore 参数、专属测试；seedText 通道与 F1 槽零改动；前端零改动（本就不发该字段，断言可收紧）。执行=单卡 hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡；占用面盘点=code-reader 在飞，卡面按盘点结果钉。计划挂账节①随之销账回写。
 
 verify: docs-only 归档；占用面盘点派 code-reader。Refs: DEC-2026-1128-02
+
+**执行留痕（2026-11-28 收口，待 push）：**
+- T3=hy4 run1 验收过 8b9b9c8（恰卡面四文件 +25/-35：routes 六处删除/shared api.ts 字段+注释清引用/删两整用例/新增同发剥键兼容用例/web 断言改 Object.keys）。主审亲跑验证链全绿：server 721（722→721 删通道特例）/shared 34/web 234/typecheck 双包/eslint/pnpm audit 零新增。
+- 聚焦双轴评审（基线 f1fbd49）：Standards 硬违规 0（删除彻底无死桩，全仓 grep 复核；judgement call 4 全非阻塞：恒真断言系卡面钉值特例、两处用例名指涉已亡通道名作历史记录、计划文档旧快照属留痕、基线 -1 系 owner 裁决豁免）；Spec 合规可验收（卡面九条逐条全对；轻微偏离=兼容用例 payload 多三个显式空字段，功能等价采纳不追平；docs 两文件系 DEC 真值文档非越界）。
+- 本条取代 DEC-2026-1126-04（BR-5/BR-6 draftText 通道设计）及 card-2026-11-27-json-textify-c1.md:53「draftText 保留不删」表述；card-br5/br6 转历史档案。
+- push：未推——与 seed 注入批、文本化批一起等 owner 实测点头；本地 12 枚（58b037a→8b9b9c8）。
+
+verify: server 721/web 234/shared 34 全绿亲跑；双轴评审合规。Refs: DEC-2026-1128-02
