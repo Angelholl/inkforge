@@ -908,3 +908,11 @@ verify: AskUserQuestion 重新呈板留痕（跳答后改口）；docs-only 修�
 - push：**未推**——并入文本化批（DEC-2026-1127-04 六枚）一起等 owner 实测点头；本地八枚 58b037a→a253157。
 
 verify: server 722/web 234/shared 34 全绿亲跑只增不减+typecheck×2/lint/audit；GUI 黑盒五点全 PASS。Refs: DEC-2026-1128-01
+
+## DEC-2026-1128-02 [OWNER] draftText 死通道裁撤（2026-11-28）
+
+**背景：** DEC-2026-1128-01 挂账①（C0 批 json-textify 顺延）：前端四栏文本化后 blueprint-suggest 的 draftText 字段仅 API 可达成死通道，与 F1 seedText 注入槽语义重叠。owner 听完解释后当场拍板「死通道清理掉」——选裁撤案（另一备选「保留双通道并统一口径注释」未采）。
+
+**拍板：** 裁撤 blueprint-suggest 全链路 draftText：schema 字段、draftTextBrief 构造与措辞、planner 注入槽、超 3000 warning、suggestBlueprintCore 参数、专属测试；seedText 通道与 F1 槽零改动；前端零改动（本就不发该字段，断言可收紧）。执行=单卡 hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡；占用面盘点=code-reader 在飞，卡面按盘点结果钉。计划挂账节①随之销账回写。
+
+verify: docs-only 归档；占用面盘点派 code-reader。Refs: DEC-2026-1128-02
