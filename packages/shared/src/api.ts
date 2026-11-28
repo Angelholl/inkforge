@@ -338,16 +338,13 @@ export interface StyleBindBody {
   auxProfileIds?: string[];
   /** 六维→贡献档案 id；缺省维归主；值=DIM_SOURCE_COEXIST（'__coexist__'）→ 该维各档案文本共存拼接 */
   dimsSource?: Record<string, string>;
-  /** 融合比例：客户端最大余数归一后提交（Σ=100、整数≥1、键集=绑定全集）；缺省=legacy（贡献维数计权） */
-  weights?: Record<string, number>;
 }
 
 export interface StyleBindingDto {
   primaryProfileId: string;
   auxProfileIds: string[];
   dimsSource: Record<string, string>;
-  /** 空对象=legacy（旧绑定：按贡献维数计权） */
-  weights: Record<string, number>;
+  /** 混合档案恒按绑定全集均分（DEC-2026-1129-01④），无比例字段 */
   /** 读时别名诊断：mapLegacyDimSource 的 splits（仅非空时由服务端携带）；不入库 */
   legacySplits?: Record<string, string>;
 }

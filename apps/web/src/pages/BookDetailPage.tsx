@@ -131,42 +131,6 @@ function buildSummaryAnnotations(
 }
 
 /**
- * 融合比例归一（DEC-2026-1117-05，客户端归一后提交、服务端只校验）：
- * ① 钳位：整数、≥1（0/空串/NaN/负一律按 1，禁 0%）；
- * ② Hamilton 最大余数法分 100 席（平手=orderedIds 序：基准先、再绑定序）；
- * ③ 0 席钳底：从当前最大席（平手同序）挪 1，循环至全部 ≥1（≤4 档案 Σ=100 必终止）。
- */
-export function normalizeWeights(values: Record<string, number>, orderedIds: string[]): Record<string, number> {
-  if (orderedIds.length === 0) return {}; // 空勾选：调用方有守卫，此为纯函数自防（除零）
-  const clamped = orderedIds.map((id) => {
-    const v = Math.trunc(Number(values[id]));
-    return Number.isFinite(v) && v >= 1 ? v : 1;
-  });
-  const total = clamped.reduce((s, n) => s + n, 0);
-  const seats = clamped.map((n) => Math.floor((100 * n) / total));
-  let left = 100 - seats.reduce((s, n) => s + n, 0);
-  const byRemainder = orderedIds
-    .map((id, i) => ({ i, rem: (100 * clamped[i]!) / total - seats[i]! }))
-    .sort((a, b) => b.rem - a.rem || a.i - b.i);
-  for (let k = 0; left > 0; k += 1, left -= 1) {
-    seats[byRemainder[k % byRemainder.length]!.i]! += 1;
-  }
-  for (;;) {
-    const deficient = seats.findIndex((s) => s < 1);
-    if (deficient < 0) break;
-    let donor = 0;
-    for (let i = 1; i < seats.length; i += 1) if (seats[i]! > seats[donor]!) donor = i;
-    seats[donor]! -= 1;
-    seats[deficient]! += 1;
-  }
-  const out: Record<string, number> = {};
-  orderedIds.forEach((id, i) => {
-    out[id] = seats[i]!;
-  });
-  return out;
-}
-
-/**
  * 多选绑定 body 构造（DEC-2026-1120-07 抽出共享，防 StyleBindPanel 与建档向导 NewBookPage 两处漂移）：
  * checked 首位=主档（primaryProfileId），其余=auxProfileIds；dimsSource 未显式指定时七键全归主档
  * （与下方 StyleBindPanel save 的 dims[d]||primary 缺省语义一致，两处注释互指）。
@@ -180,13 +144,13 @@ export function buildStyleBindBody(checked: string[], dimsSource?: Record<string
   };
 }
 
-/** 风格绑定面板（多选融合，DEC-2026-1117-05）：档案勾选（上限 4）+ 基准档案 + 比例区（六轴与范例取样）+ 维度来源收进高级设置；保存经 onBind 发多选 body，解绑发 {profileId:null}。 */
+/** 风格绑定面板（多选融合）：档案勾选（上限 4）+ 基准档案 + 维度来源收进高级设置；比例调整随 weights 退役删除（DEC-2026-1129-01④，六轴与范例取样恒按绑定档案数均分）。保存经 onBind 发多选 body，解绑发 {profileId:null}。 */
 function StyleBindPanel({
   binding,
   profiles,
   onBind,
 }: {
-  binding: { primaryProfileId: string; auxProfileIds: string[]; dimsSource: Record<string, string>; weights?: Record<string, number>; legacySplits?: Record<string, string> } | null;
+  binding: { primaryProfileId: string; auxProfileIds: string[]; dimsSource: Record<string, string>; legacySplits?: Record<string, string> } | null;
   profiles: StyleProfileDto[];
   onBind: (body: StyleBindBody) => void;
 }) {
@@ -200,24 +164,10 @@ function StyleBindPanel({
   });
   // 用户显式改过的维度键：换基准档案时这些键不跟随重映射
   const [touched, setTouched] = useState<Set<string>>(() => new Set());
-  // 融合比例：raw 存钳位后未归一整数，保存时 normalizeWeights 归一（防逐键打架）
-  const legacyRow = binding !== null && Object.keys(binding.weights ?? {}).length === 0;
-  const [rawWeights, setRawWeights] = useState<Record<string, number>>(() => (!legacyRow && binding ? { ...binding.weights } : {}));
-  const [weightsTouched, setWeightsTouched] = useState(false);
 
   const profileOf = (id: string) => profiles.find((p) => p.id === id);
-  // 主+已勾辅（主排首）＝维度 select 与比例区的选项序
+  // 主+已勾辅（主排首）＝维度 select 的选项序
   const ordered = [primary, ...checked.filter((id) => id !== primary)].filter(Boolean);
-
-  const resetWeightsFor = (np: string, nextIds: string[]) => {
-    const newIds = [np, ...nextIds.filter((id) => id !== np)].filter(Boolean);
-    if (!legacyRow && newIds.length > 0) {
-      setRawWeights(normalizeWeights(Object.fromEntries(newIds.map((id) => [id, 1])), newIds));
-    } else {
-      setRawWeights({}); // legacy 行保持空不预填；空勾选清空
-    }
-    setWeightsTouched(false);
-  };
 
   const toggle = (p: StyleProfileDto) => {
     if (checked.includes(p.id)) {
@@ -232,7 +182,6 @@ function StyleBindPanel({
         for (const d of STYLE_DIMENSIONS) if (out[d] === p.id || (out[d] === primary && !touched.has(d)) || (out[d] === DIM_SOURCE_COEXIST && next.length < 2)) out[d] = np;
         return out;
       });
-      resetWeightsFor(np, next);
     } else {
       if (checked.length >= 4) return; // 上限 4（1 主 + 3 辅）
       const next = [...checked, p.id];
@@ -246,7 +195,6 @@ function StyleBindPanel({
           return out;
         });
       }
-      resetWeightsFor(np, next);
     }
   };
 
@@ -266,10 +214,6 @@ function StyleBindPanel({
     for (const d of STYLE_DIMENSIONS) dimsSource[d] = dims[d] || primary;
     const ids = [primary, ...checked.filter((id) => id !== primary)].filter(Boolean);
     const body: StyleBindBody = buildStyleBindBody(ids, dimsSource);
-    // 非 legacy 行恒带 weights（含单档案 {id:100}——修辅权重 0 根因）；legacy 行触碰过才带（N6）
-    if ((!legacyRow || weightsTouched) && ids.length > 0) {
-      body.weights = normalizeWeights(Object.fromEntries(ids.map((id) => [id, rawWeights[id] ?? 1])), ids);
-    }
     onBind(body);
   };
 
@@ -313,34 +257,7 @@ function StyleBindPanel({
         })}
       </select>
       {checked.length >= 2 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">六轴与范例取样比例</span>
-          {legacyRow && <span className="text-xs text-faint">旧绑定：按贡献维数计权（保持原行为）</span>}
-          {ordered.map((id) => {
-            const p = profileOf(id);
-            if (!p) return null;
-            return (
-              <label key={id} className="flex items-center gap-1">
-                {p.name}
-                <input
-                  type="number"
-                  min={1}
-                  className={`${inputNarrow} w-16`}
-                  aria-label={`比例-${p.name}`}
-                  value={rawWeights[id] ?? ''}
-                  onChange={(e) => {
-                    const n = Math.trunc(Number(e.target.value));
-                    setRawWeights({ ...rawWeights, [id]: Number.isFinite(n) && n >= 1 ? n : 1 });
-                    setWeightsTouched(true);
-                  }}
-                />
-              </label>
-            );
-          })}
-          <p className="mt-1 w-full text-xs text-faint">
-            规则与术语始终为基准全量+辅去重补充，画像各维文本按高级设置取源，不受比例影响
-          </p>
-        </div>
+        <p className="w-full text-xs text-faint">六轴画像与范例取样恒按绑定档案数均分，不单独调配比；规则与术语始终为基准全量+辅去重补充，画像各维文本按高级设置取源。</p>
       )}
       <details className="w-full">
         <summary className="cursor-pointer text-sm">高级设置</summary>

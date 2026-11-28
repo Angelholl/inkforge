@@ -401,7 +401,7 @@ COMMENT: 节奏拖沓，需压缩。`;
     expect(rows.some((r) => (JSON.parse(r.style_sample_ids_json) as string[]).some((id) => id.endsWith(':s1')))).toBe(true);
   }, 60000);
 
-  it('混合档案：draft system 含辅档案维度文本与加权轴值，styleRules 为合并规则', async () => {
+  it('混合档案：draft system 含辅档案维度文本与均分轴值，styleRules 为合并规则', async () => {
     const bid = createBook(db, { title: '混合档案测试书', description: '混合档案注入测试设定。' }).id;
     db.prepare(
       "INSERT INTO chapters(id, book_id, chapter_no, title, blueprint_json, target_chars, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -445,11 +445,11 @@ COMMENT: 节奏拖沓，需压缩。`;
     setBookStyleBinding(
       db,
       bid,
-      { primaryProfileId: 'mix-main', auxProfileIds: ['mix-aux'], dimsSource: { 叙述方式: 'mix-aux', 特色词汇: 'mix-aux', 结构与节奏: 'mix-aux' }, weights: {} },
+      { primaryProfileId: 'mix-main', auxProfileIds: ['mix-aux'], dimsSource: { 叙述方式: 'mix-aux', 特色词汇: 'mix-aux', 结构与节奏: 'mix-aux' } },
       JSON.stringify(bundle),
     );
 
-    // generate：混合注入（主 2 维 w=2 / 辅 3 维 w=3 → 叙述温度 (70*2+56*3)/5=62）
+    // generate：混合注入（恒等权均分 → 叙述温度 (70+56)/2=63，DEC-2026-1129-01④）
     const runId = runFor(bid);
     const cap = capturing(createDefaultMockProvider());
     const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
@@ -459,7 +459,7 @@ COMMENT: 节奏拖沓，需压缩。`;
     expect(draft.system).toContain('主对话文本；主描写文本');
     expect(draft.system).toContain('辅写作特点文本');
     expect(draft.system).toContain('辅章节结构文本');
-    expect(draft.system).toContain('（值 62）');
+    expect(draft.system).toContain('（值 63）');
     expect(draft.system).toContain('主规则甲');
     expect(draft.system).toContain('辅规则乙');
 
@@ -500,7 +500,7 @@ COMMENT: 节奏拖沓，需压缩。`;
         'ft-main': { version: 1, metricsJson: '{}', rulesText: '', dims: {}, axes: {}, terms: [], freqTerms: [{ term: '抬眸', note: '测试高频词说明' }], samples: [] },
       } satisfies Record<string, StyleProfileContent>,
     });
-    setBookStyleBinding(db, bid, { primaryProfileId: 'ft-main', auxProfileIds: [], dimsSource: {}, weights: {} }, JSON.stringify(bundle));
+    setBookStyleBinding(db, bid, { primaryProfileId: 'ft-main', auxProfileIds: [], dimsSource: {} }, JSON.stringify(bundle));
     // styleFewshotOn 未开（默认关）→ fewShot 块不装配；常注槽不受门控，有值即进 system
     const runId = runFor(bid);
     const cap = capturing(createDefaultMockProvider());
@@ -554,7 +554,7 @@ COMMENT: 节奏拖沓，需压缩。`;
         },
       } satisfies Record<string, StyleProfileContent>,
     });
-    setBookStyleBinding(db, bid, { primaryProfileId: 'mix-main', auxProfileIds: ['mix-aux'], dimsSource, weights: {} }, JSON.stringify(bundle));
+    setBookStyleBinding(db, bid, { primaryProfileId: 'mix-main', auxProfileIds: ['mix-aux'], dimsSource }, JSON.stringify(bundle));
 
     const runId = runFor(bid);
     const cap = capturing(createDefaultMockProvider());

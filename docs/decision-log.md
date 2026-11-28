@@ -924,3 +924,21 @@ verify: docs-only 归档；占用面盘点派 code-reader。Refs: DEC-2026-1128-
 - push：未推——与 seed 注入批、文本化批一起等 owner 实测点头；本地 12 枚（58b037a→8b9b9c8）。
 
 verify: server 721/web 234/shared 34 全绿亲跑；双轴评审合规。Refs: DEC-2026-1128-02
+
+## DEC-2026-1129-01 [OWNER] 第七章对照诊断与融合机制减法拍板（2026-11-29）
+
+**背景：** owner 令对比前六章与原稿生成第七章（continue run 6007f049，终版 2,225 字=round1 rewrite，needs_human）。诊断：融合注入完全生效、模型逐条执行档案规则（拟声词/称谓密度/快切全命中）；冲突根因=主档案按 261KB 全书蒸馏 vs 前六章系原书最素开头切片，「前文腔调优先」仅软指令+metrics 带，style_drift 只记 softMajor 不单独拦截；繁简不一致（前六章繁体/生成简体）无 L0 检查项；重写回路缩水（revised/draft=39%，低于 owner 定观测线 60%）。code-reader 卡证：dimsSource 语义 merge.ts:196-235；weights 仅驱动六轴加权+fewshot 三席最大余数分配（:237-337），本书席位实际已等价均分。decision-critic 对「删字段+100/n」提案给 [HIGH_RISK_OBJECTION]（不可逆迁移+推翻 DEC-2026-1117-05 硬红线且不治第七章），主模型采纳。
+
+**拍板（owner AskUserQuestion 逐项）：**
+1. **对照组重跑：什么都不动直接重跑**——continue 模式 ch7→7，参数与 6007f049 逐位一致（skip=1/salvage=1/maxRounds=2），主模型起 dev 服务代跑；读数并入 T4 清单。
+2. **减法纳入：** 退役 legacy「贡献维数计权」双分支（小手术，含 DEC-1117-05 对应条款修正）+ rulesText/dims 双通道合并（大手术→backlog）。
+3. **流程补丁都补：** L0 加脚本（繁简）一致性检查 + revised≥draft60% 观测线升硬门。
+4. **weights 去留终拍（owner 二次呈报）：执行原提案——删除 weights 字段、只保留高级设置（每维 dimsSource），混合档案默认按 100/n 均分。** 后果链已呈报并被接受：存量快照 nuance 丢失不可逆（30/30/40→均分）、DEC-2026-1117-05「贡献维数计权」硬红线条款随之修正（与拍板②的 legacy 双分支退役合并为同一机制卡）、Σ=100 校验整套退役、张力行 lever:'weights' 落点需重锚（建议挂到绑定档案全集均分语义上，细则由计划卡定）。UI 折叠案未采。
+
+**执行序约束：** 对照 run 落地前不得动 apps/server/src（node --watch 文件改动会重启服务打断在飞 worker）；卡派发按 dispatch-discipline，hy4 限时窗内（至 2026-12-02）。
+
+**执行留痕补记（2026-11-29）：** 对照 run=378f107b（continue ch7→7，参数逐位复刻 6007f049），经 API POST 发出、worker 秒接单，在飞。批次卡面见 docs/plans/2026-11-29-weights-removal-batch.md（新会话开工）。
+
+**执行留痕补记二（2026-11-29，C1 落地）：** ①对照 run 已 done（4774→2395→2156，gate rewrite→rewrite→needs_human，三轮 L0 唯一硬挂项=length，finishReason 全 end_turn）；C0 全套读数（七章 dump+stats.json+sensitive-handler 对照报告）落会话可视化目录。②**事实校准：** 拍板原文「前六章繁体/生成简体」与库内实态相反——前六章/261KB 原文/绑定三档案/档案库/摘要全链均简体为主，仅前六章含零星繁体残留（後/麼/裡/髮/鬆，0.2%–1.4%）；生成版繁残留为零。C2 语义据此定为「草稿脚本须与参考语料主导脚本一致」（自适应方向，不锁死繁体）。③C1 已落地：weights 字段/legacy 双分支/Σ=100 校验整套退役，merge 步骤 3 恒等权（六轴=平均、席位=均分余数绑定序），张力行占比=落点归 none（无把手行保留），迁移 0017 删 weights_json（真库副本演练 3 绑定行 dims_json 完整保留）；指纹因 StyleBinding 去 weights 键必变——存量未确认门首次 confirm 409，GET 刷新即新指纹，预期行为。④**DEC-2026-1117-05 条款修正（按拍板④以执行留痕补记承载，不改原条文）：** 该决策「贡献维数计权」及 Σ=100 比例体系自此废止，混合档案融合恒按绑定档案全集均分；原条文中与 weights 加权/legacy 计权相关的硬红线条款一并退役，dimsSource 每维语义不受影响。
+
+verify: docs-only 归档；诊断证据链=DB 运行时留痕+code-reader 卡+critic 卡。Refs: DEC-2026-1129-01

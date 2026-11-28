@@ -25,8 +25,7 @@ const EXPECTED: TensionRow[] = [
     profileSide: '档案规则要求慢节奏',
     nature: '冗余',
     suggestion: '保持现状',
-    lever: 'weights',
-    profileName: '仙家',
+    lever: 'none',
   },
   {
     entry: '人物弧光',
@@ -58,6 +57,21 @@ describe('fusion/tension 行协议（Task-03；规格 §3.5）', () => {
     expect(invalid).toBe(1);
     expect(rows).toHaveLength(3);
     expect(rows.some((r) => r.entry === '非法规格')).toBe(false);
+  });
+
+  it('占比= 空档名/纯空格 → none 行保留、invalid=0（退役后边界钉，DEC-2026-1129-01④）', () => {
+    const text = [
+      'TENSION: 空占比 | 甲侧 | 乙侧 | 拉扯 | 建议 | 占比=',
+      'TENSION: 空格占比 | 甲侧 | 乙侧 | 冗余 | 建议 | 占比=   ',
+    ].join('\n');
+    const { rows, invalid } = parseTensionRows(text);
+    expect(invalid).toBe(0);
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.lever).toBe('none');
+      expect('dim' in r).toBe(false);
+      expect('profileName' in r).toBe(false);
+    }
   });
 
   it('维度=视角 → 折算 dim:\'叙述方式\'（旧例只翻转钉值；DM-3）', () => {

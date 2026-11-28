@@ -24,7 +24,6 @@ function bundle(over: {
   dimsSource?: Record<string, string>;
   profiles?: Record<string, StyleProfileContent>;
   boundAt?: string;
-  weights?: Record<string, number>;
 }): StyleBundleV2 {
   return buildStyleBundle({
     primaryProfileId: over.primaryProfileId ?? 'p1',
@@ -32,7 +31,6 @@ function bundle(over: {
     dimsSource: over.dimsSource ?? {},
     profiles: over.profiles ?? { p1: prof({ dims: { ...fullDims }, axes: { ...fullAxes }, samples: [{ id: 's0', text: 't0' }, { id: 's1', text: 't1' }, { id: 's2', text: 't2' }, { id: 's3', text: 't3' }] }) },
     boundAt: over.boundAt ?? '2026-01-01T00:00:00.000Z',
-    weights: over.weights,
   });
 }
 
@@ -47,7 +45,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     expect(m.primaryMetricsJson).toBe('');
   });
 
-  it('双档案按贡献维数加权取整：主 2 维 70 / 辅 3 维 56 → 62', () => {
+  it('双档案均分：主 70 / 辅 56 → 63（权重不再由维数派生，DEC-2026-1129-01④）', () => {
     const dimsA = { 语言与描写: 'A对话；A描写', 结构与节奏: 'A节奏', 情感基调: 'A情感' } as Partial<Record<StyleDimension, string>>;
     const dimsB = { 叙述方式: 'B写作', 特色词汇: 'B词汇', 结构与节奏: 'B章节' } as Partial<Record<StyleDimension, string>>;
     const b = bundle({
@@ -60,12 +58,12 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
       },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(62);
+    expect(m.axes['叙述温度']).toBe(63); // (70+56)/2
     expect(m.dims['叙述方式']).toBe('B写作');
     expect(m.dims['结构与节奏']).toBe('B章节');
   });
 
-  it('主零贡献保底权重 1：主 70 / 辅 56 → 58', () => {
+  it('六维全辅映射：均分 (70+56)/2=63（主保底随 legacy 计权退役）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
@@ -76,7 +74,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
       },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(58);
+    expect(m.axes['叙述温度']).toBe(63);
   });
 
   it('辅档案缺轴值 → 该轴在有余值档案间重归一', () => {
@@ -153,7 +151,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     expect(none.freqTerms).toEqual([]);
   });
 
-  it('样本席位最大余数法：wA=2/wB=3 → A1+B2', () => {
+  it('样本席位均分：3 席 2 档案 → A2+B1（余数平手按绑定序主先，DEC-2026-1129-01④）', () => {
     const dimsA = { 语言与描写: 'A对话；A描写', 结构与节奏: 'A节奏', 情感基调: 'A情感' } as Partial<Record<StyleDimension, string>>;
     const dimsB = { 叙述方式: 'B写作', 特色词汇: 'B词汇', 结构与节奏: 'B章节' } as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }];
@@ -166,8 +164,8 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     });
     const m = mergeStyleProfiles(b, 1);
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(1);
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(2);
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2);
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
     // id 命名空间前缀且不改池内原对象
     expect(ids.every((id) => id.includes(':'))).toBe(true);
     expect(poolA[0].id).toBe('a0');
@@ -238,7 +236,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     for (const d of STYLE_DIMENSIONS) expect(norm[d]).toBe('p1');
   });
 
-  it('实际贡献计权：辅映射维文本空回落主 → 权归主、辅零贡献不参与轴', () => {
+  it('辅映射维文本空回落主（dims 语义不受退役影响）、轴均分 (70+56)/2=63', () => {
     const dimsA = { ...fullDims };
     const b = bundle({
       primaryProfileId: 'pA',
@@ -250,11 +248,11 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
       },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(70);
+    expect(m.axes['叙述温度']).toBe(63);
     expect(m.dims['叙述方式']).toBe('叙述方式的画像描述');
   });
 
-  it('轴参与需 w>0：主缺该轴且其余档案均零贡献 → 该轴不写入结果', () => {
+  it('等权下任一档案有轴值即参与：主缺该轴 → 取辅档原值 56；全员缺值 → 不写入', () => {
     const dimsB = { 结构与节奏: 'B节奏；B章节', 语言与描写: 'B对话；B描写', 情感基调: 'B情感', 叙述方式: 'B写作', 特色词汇: 'B词汇' } as Partial<Record<StyleDimension, string>>;
     const axesA = { ...fullAxes } as Partial<Record<StyleAxis, number>>;
     delete axesA['叙述温度'];
@@ -268,8 +266,26 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
       },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect('叙述温度' in m.axes).toBe(false);
+    expect(m.axes['叙述温度']).toBe(56);
     expect(m.axes['幽默']).toBe(50);
+    // 全员缺值 → 不写入
+    const axesA2 = { ...fullAxes } as Partial<Record<StyleAxis, number>>;
+    delete axesA2['幽默'];
+    delete axesA2['叙述温度'];
+    const axesB2 = { ...fullAxes, 叙述温度: 56 } as Partial<Record<StyleAxis, number>>;
+    delete axesB2['幽默'];
+    const b2 = bundle({
+      primaryProfileId: 'pA',
+      auxProfileIds: ['pB'],
+      dimsSource: {},
+      profiles: {
+        pA: prof({ dims: { 结构与节奏: 'A节奏' }, axes: axesA2 }),
+        pB: prof({ dims: dimsB, axes: axesB2 }),
+      },
+    });
+    const m2 = mergeStyleProfiles(b2, 1);
+    expect('幽默' in m2.axes).toBe(false);
+    expect(m2.axes['叙述温度']).toBe(56); // 仅 pB 有值 → 原值
   });
 
   it('规则多辅：B 行超预算 break、C 短行仍可补入', () => {
@@ -343,164 +359,119 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
   });
 });
 
-describe('weights 加权路径（DEC-2026-1117-05）', () => {
-  /** 与「双档案按贡献维数加权取整」同型的基准 fixture：主 pA 叙述温度 70（2 维实际贡献）、辅 pB 56（3 维实际贡献）。 */
-  function abProfiles(samplesA = false, samplesB = false, axesB?: Partial<Record<StyleAxis, number>>): Record<string, StyleProfileContent> {
+describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权退役）', () => {
+  /** 与「双档案均分」同型的基准 fixture：主 pA 叙述温度 70、辅 pB 56。 */
+  function abProfiles(samplesA = false, samplesB = false): Record<string, StyleProfileContent> {
     const dimsA = { 语言与描写: 'A对话；A描写', 结构与节奏: 'A节奏', 情感基调: 'A情感' } as Partial<Record<StyleDimension, string>>;
     const dimsB = { 叙述方式: 'B写作', 特色词汇: 'B词汇', 结构与节奏: 'B章节' } as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }, { id: 'a3', text: 'xa3' }];
     const poolB: StyleSample[] = [{ id: 'b0', text: 'xb0' }, { id: 'b1', text: 'xb1' }];
     return {
       pA: prof({ dims: dimsA, axes: { ...fullAxes, 叙述温度: 70 }, samples: samplesA ? poolA : [] }),
-      pB: prof({ dims: dimsB, axes: axesB ?? { ...fullAxes, 叙述温度: 56 }, samples: samplesB ? poolB : [] }),
+      pB: prof({ dims: dimsB, axes: { ...fullAxes, 叙述温度: 56 }, samples: samplesB ? poolB : [] }),
     };
   }
 
-  const DIMS_SRC_3B = { 叙述方式: 'pB', 特色词汇: 'pB', 结构与节奏: 'pB' };
-  const DIMS_SRC_ALL_B = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, 'pB']));
-
-  it('legacy 回归：mergeVersion=1 无 weights bundle 走贡献维数计权（主 2 维 70/辅 3 维 56 → 62）', () => {
-    // 手写字面量直喂（不经 buildStyleBundle，防 mergeVersion=2 污染）：无 weights 键 = legacy 路径
-    const legacyBundle: StyleBundleV2 = {
-      v: 2,
-      mergeVersion: 1,
-      boundAt: '2026-01-01T00:00:00.000Z',
-      primaryProfileId: 'pA',
-      auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
-      profiles: abProfiles(true, true),
-    };
-    const m = mergeStyleProfiles(legacyBundle, 1);
-    expect(m.axes['叙述温度']).toBe(62);
-    const parsed = parseStyleBundle(JSON.stringify(legacyBundle));
-    expect(parsed?.weights).toBeUndefined();
-  });
-
-  it('legacy 回归：主保底 1 生效（六维全辅 wA=1/wB=6 → 58）', () => {
-    // pB 六维文本俱全 → 六维实际来源全为 pB（主零实际贡献）→ legacy 主保底 1
-    const legacyBundle: StyleBundleV2 = {
-      v: 2,
-      mergeVersion: 1,
-      boundAt: '2026-01-01T00:00:00.000Z',
-      primaryProfileId: 'pA',
-      auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_ALL_B },
-      profiles: {
-        pA: prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: 70 } }),
-        pB: prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: 56 } }),
-      },
-    };
-    const m = mergeStyleProfiles(legacyBundle, 1);
-    expect(m.axes['叙述温度']).toBe(58);
-  });
-
-  it('加权六轴：weights {pA:70,pB:30} → (70×70+30×56)/100=65.8→66', () => {
+  it('均分六轴：(70+56)/2=63；七维文本不受影响（B 维照常注入）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
+      dimsSource: { 叙述方式: 'pB', 特色词汇: 'pB', 结构与节奏: 'pB' },
       profiles: abProfiles(),
-      weights: { pA: 70, pB: 30 },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(66);
-    expect(m.dims['叙述方式']).toBe('B写作'); // 七维不受比例影响
+    expect(m.axes['叙述温度']).toBe(63);
+    expect(m.dims['叙述方式']).toBe('B写作');
     expect(m.dims['结构与节奏']).toBe('B章节');
   });
 
-  it('加权样本席位：70/30 → pA 2 席 pB 1 席', () => {
+  it('均分样本席位：2 档案 3 席 → pA 2 席 pB 1 席（余数平手绑定序主先）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
+      dimsSource: { 叙述方式: 'pB', 特色词汇: 'pB', 结构与节奏: 'pB' },
       profiles: abProfiles(true, true),
-      weights: { pA: 70, pB: 30 },
     });
     const m = mergeStyleProfiles(b, 1);
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2); // exact 2.1 → floor 2
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1); // exact 0.9 → 余席 0.9>0.1 归 pB
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2);
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
   });
 
-  it('加权且辅缺轴 → 权重重归一：pB 无叙述温度 → 该轴仅 pA 参与 → 70', () => {
-    const axesB = { ...fullAxes } as Partial<Record<StyleAxis, number>>;
-    delete axesB['叙述温度'];
-    const b = bundle({
-      primaryProfileId: 'pA',
-      auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
-      profiles: abProfiles(false, false, axesB),
-      weights: { pA: 70, pB: 30 },
-    });
-    const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(70);
+  it('旧快照残留 weights 键 → parse 剥弃、合并结果与无键一致（dead key 钉）', () => {
+    const b = bundle({ primaryProfileId: 'pA', auxProfileIds: ['pB'], dimsSource: { 叙述方式: 'pB', 特色词汇: 'pB', 结构与节奏: 'pB' }, profiles: abProfiles(true, true) });
+    // 手写注入已退役的 weights 键（模拟 0011 时代旧快照）
+    const legacyRaw = JSON.stringify({ ...JSON.parse(JSON.stringify(b)), weights: { pA: 70, pB: 30 } });
+    const parsed = parseStyleBundle(legacyRaw);
+    expect(parsed).toBeDefined();
+    expect((parsed as unknown as Record<string, unknown>).weights).toBeUndefined();
+    expect(mergeStyleProfiles(parsed!, 1)).toEqual(mergeStyleProfiles(b, 1));
   });
 
-  it('主保底废除：加权路径六维全辅 weights {50,50} → 63（legacy 同输入为 58）', () => {
-    const b = bundle({
-      primaryProfileId: 'pA',
-      auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_ALL_B },
-      profiles: abProfiles(),
-      weights: { pA: 50, pB: 50 },
-    });
-    const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(63); // (70×50+56×50)/100=63，无主保底
+  it('新快照序列化：JSON 恒不含 weights 键（build 与 parse 往返后仍无键）', () => {
+    const b = bundle({ primaryProfileId: 'pA', auxProfileIds: ['pB'], dimsSource: {} });
+    expect(JSON.stringify(b)).not.toContain('"weights"');
+    const round = parseStyleBundle(JSON.stringify(b))!;
+    expect(JSON.stringify(round)).not.toContain('"weights"');
   });
 
-  it('weights 缺键/非法防御：{pA:100} 缺 pB → pB 权 0：六轴取 pA 原值 70、样本 3 席全 pA', () => {
+  it('三档案均分：轴=round(平均)（70/56/50 → 59），席位各 1', () => {
     const b = bundle({
       primaryProfileId: 'pA',
-      auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
-      profiles: abProfiles(true, true),
-      weights: { pA: 100 },
+      auxProfileIds: ['pB', 'pC'],
+      dimsSource: { 叙述方式: 'pB', 特色词汇: 'pC' },
+      profiles: {
+        pA: prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: 70 }, samples: [{ id: 'a0', text: 'xa0' }] }),
+        pB: prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: 56 }, samples: [{ id: 'b0', text: 'xb0' }] }),
+        pC: prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: 50 }, samples: [{ id: 'c0', text: 'xc0' }] }),
+      },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(70);
+    expect(m.axes['叙述温度']).toBe(59); // (70+56+50)/3=58.67 → 59
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(3);
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(0);
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith('pC:'))).toHaveLength(1);
   });
 
-  it('weights 全非法（W=0）防御：{pA:0,pB:0} → 六轴不写入、样本顺延主→辅补满', () => {
+  it('四档案均分：轴=round(平均)（70/56/56/70 → 63），3 席按绑定序归前三、第四档 0 席', () => {
+    const mk = (name: string, temp: number) => prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: temp }, samples: [{ id: `${name}-s0`, text: 'x' }] });
+    const b = bundle({
+      primaryProfileId: 'pA',
+      auxProfileIds: ['pB', 'pC', 'pD'],
+      dimsSource: { 特色词汇: 'pC', 叙述方式: 'pD' },
+      profiles: { pA: mk('pA', 70), pB: mk('pB', 56), pC: mk('pC', 56), pD: mk('pD', 70) },
+    });
+    const m = mergeStyleProfiles(b, 1);
+    expect(m.axes['叙述温度']).toBe(63); // (70+56+56+70)/4=63
+    const ids = m.samples.map((s) => s.id);
+    expect(ids).toEqual(['pA:pA-s0', 'pB:pB-s0', 'pC:pC-s0']); // exact 0.75×4 → floor 0，余 3 席按绑定序主先
+  });
+
+  it('均分下席位顺延：B 池空 → 其席顺延主池补满 3（A2+B1 形态消失为 A3）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
-      dimsSource: { ...DIMS_SRC_3B },
-      profiles: abProfiles(true, true),
-      weights: { pA: 0, pB: 0 },
+      dimsSource: { 叙述方式: 'pB' },
+      profiles: {
+        pA: prof({ dims: { ...fullDims }, axes: { ...fullAxes }, samples: [{ id: 'a0', text: 'x0' }, { id: 'a1', text: 'x1' }, { id: 'a2', text: 'x2' }, { id: 'a3', text: 'x3' }] }),
+        pB: prof({ dims: { ...fullDims }, axes: { ...fullAxes }, samples: [] }),
+      },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(Object.keys(m.axes)).toHaveLength(0);
-    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pB:b0']); // 顺延循环按主→辅补满
+    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pA:a2']);
   });
 
-  it('mergeVersion 与 weights 序列化门：带 weights → mergeVersion=2 且 JSON 含键、parse 回读；不带 → 无键 undefined；V1 → undefined', () => {
-    const withW = bundle({ primaryProfileId: 'pA', auxProfileIds: ['pB'], dimsSource: {}, weights: { pA: 70, pB: 30 } });
-    expect(withW.mergeVersion).toBe(2);
-    const raw = JSON.stringify(withW);
-    expect(raw).toContain('"weights"');
-    expect(parseStyleBundle(raw)?.weights).toEqual({ pA: 70, pB: 30 });
-
-    const noW = bundle({ primaryProfileId: 'pA', auxProfileIds: ['pB'], dimsSource: {} });
-    expect(JSON.stringify(noW)).not.toContain('"weights"');
-    expect(parseStyleBundle(JSON.stringify(noW))?.weights).toBeUndefined();
-
-    const v1raw = JSON.stringify({ profileId: 'p1', version: 1, rulesJson: '{"rulesText":"R"}', samplesJson: '[]', boundAt: '2026-01-02T00:00:00.000Z' });
-    expect(parseStyleBundle(v1raw)?.weights).toBeUndefined();
-  });
-
-  it('单档案加权 weights {p1:100}：输出与 legacy 单主 deep-equal（六轴原值/样本 3/dims 全主）', () => {
+  it('单档案：均分退化=原值、样本 3、dims 全主', () => {
     const p = prof({
       dims: { ...fullDims },
       axes: { ...fullAxes, 叙述温度: 70 },
       samples: [{ id: 's0', text: 'x0' }, { id: 's1', text: 'x1' }, { id: 's2', text: 'x2' }, { id: 's3', text: 'x3' }],
     });
-    const weighted = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: p }, weights: { p1: 100 } }), 1);
-    const legacy = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: p } }), 1);
-    expect(weighted).toEqual(legacy);
-    expect(weighted.samples).toHaveLength(3);
+    const m = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: p } }), 1);
+    expect(m.axes['叙述温度']).toBe(70);
+    expect(m.samples).toHaveLength(3);
+    for (const d of STYLE_DIMENSIONS) expect(m.dims[d]).toBe(`${d}的画像描述`);
   });
 });
 
@@ -517,7 +488,7 @@ describe('七维共存（DEC-2026-1118-03）', () => {
     expect(m.dims['结构与节奏']).toBe('A节奏');
   });
 
-  it('共存全等去重：辅文本与主全等 → 只出现一次，legacy 计权只记主（辅零贡献 → 该轴取主原值）', () => {
+  it('共存全等去重：辅文本与主全等 → 只出现一次（去重语义不受退役影响），轴均分 63（DEC-2026-1129-01④）', () => {
     const same = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, `${d}同文`])) as Partial<Record<StyleDimension, string>>;
     const b = bundle({
       primaryProfileId: 'pA',
@@ -527,10 +498,10 @@ describe('七维共存（DEC-2026-1118-03）', () => {
     });
     const m = mergeStyleProfiles(b, 1);
     expect(m.dims['特色词汇']).toBe('特色词汇同文'); // 无 '；' 拼接痕迹
-    expect(m.axes['叙述温度']).toBe(70); // 去重段不计辅贡献 → wB=0 不参与
+    expect(m.axes['叙述温度']).toBe(63); // 均分：贡献记录已退役，权重恒等
   });
 
-  it('共存计权：六维全共存主辅文本各异 → legacy wA=6/wB=6 → 轴 63、样本 A2+B1', () => {
+  it('共存均分：六维全共存主辅文本各异 → 恒等权 → 轴 63、样本 A2+B1（余数平手主先）', () => {
     const dimsA = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, `A${d}`])) as Partial<Record<StyleDimension, string>>;
     const dimsB = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, `B${d}`])) as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }];
@@ -561,16 +532,15 @@ describe('七维共存（DEC-2026-1118-03）', () => {
     expect(m.dims['结构与节奏']).toBe('');
   });
 
-  it('加权路径与共存正交：weights {pA:60,pB:40} + 共存维 → 轴 64、共存拼接照常', () => {
+  it('均分与共存正交：共存维拼接照常、轴均分 (70+56)/2=63（DEC-2026-1129-01④）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
       dimsSource: { 特色词汇: DIM_SOURCE_COEXIST },
-      weights: { pA: 60, pB: 40 },
       profiles: { pA: prof({ dims: { 特色词汇: 'A词汇' }, axes: { ...fullAxes, 叙述温度: 70 } }), pB: prof({ dims: { 特色词汇: 'B词汇' }, axes: { ...fullAxes, 叙述温度: 56 } }) },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.axes['叙述温度']).toBe(64); // (60×70+40×56)/100=64.4→64
+    expect(m.axes['叙述温度']).toBe(63);
     expect(m.dims['特色词汇']).toBe('A词汇；B词汇');
   });
 });

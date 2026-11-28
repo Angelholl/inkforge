@@ -20,7 +20,6 @@ export interface ConfirmDecisions {
     primaryProfileId: string;
     auxProfileIds: string[];
     dimsSource: Record<string, string>;
-    weights: Record<string, number>;
   };
   imitationProfileId?: string | null;
   plotProfileId?: string | null;
@@ -59,7 +58,7 @@ export function applyFusionConfirm(
     }
 
     if (decisions.styleBinding !== undefined) {
-      const { primaryProfileId, auxProfileIds, dimsSource, weights } = decisions.styleBinding;
+      const { primaryProfileId, auxProfileIds, dimsSource } = decisions.styleBinding;
       // 逐 id 存在性（事务体内；缺 → throw → 全回滚）——与 PUT /style 同构复用（写入口一致性钉）
       const profiles: Record<string, StyleProfileContent> = {};
       for (const id of [primaryProfileId, ...auxProfileIds]) {
@@ -74,9 +73,8 @@ export function applyFusionConfirm(
         auxProfileIds,
         dimsSource,
         profiles,
-        weights: Object.keys(weights).length > 0 ? weights : undefined,
       });
-      booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId, auxProfileIds, dimsSource, weights }, JSON.stringify(bundle));
+      booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId, auxProfileIds, dimsSource }, JSON.stringify(bundle));
       results.styleBinding = 'applied';
     }
 

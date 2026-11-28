@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import FusionGateDialog from './FusionGateDialog';
 import { STALE_GATE_MESSAGE } from '../fusionGate';
 import type { FusionGateConfirmBody, FusionGateReportDto, FusionTensionDto } from '@inkforge/shared';
-import { nudgeWeights } from '@inkforge/shared';
 
 /** Task-05 钉值夹具：A 类两行（可剥 strip / 不可剥）+ 绑定快照 + 三 planner 行 + fewshot + 档案名映射。 */
 const report: FusionGateReportDto = {
@@ -32,7 +31,7 @@ const report: FusionGateReportDto = {
   headWindowWarn: false,
   hasArchive: true,
   binding: {
-    styleBinding: { primaryProfileId: 'sp1', auxProfileIds: ['sp2'], dimsSource: { 结构与节奏: 'sp1', 尺度: 'sp1' }, weights: { sp1: 60, sp2: 40 } },
+    styleBinding: { primaryProfileId: 'sp1', auxProfileIds: ['sp2'], dimsSource: { 结构与节奏: 'sp1', 尺度: 'sp1' } },
     styleFewshotOn: true,
     snapshotPresent: true,
     plotProfileId: 'pp1',
@@ -45,8 +44,9 @@ const report: FusionGateReportDto = {
 const tension: FusionTensionDto = {
   degraded: false,
   rows: [
-    { entry: '尺度冲突', mdSide: '尺度直白', profileSide: '尺度含蓄', nature: '拉扯', suggestion: '偏向档案', lever: 'dim', dim: '尺度', profileId: 'sp2' },
-    { entry: '配比冲突', mdSide: '主线偏多', profileSide: '辅线偏多', nature: '拉扯', suggestion: '偏向档案', lever: 'weights', profileId: 'sp2' },
+    { entry: '尺度冲突', mdSide: '尺度直白', profileSide: '尺度含蓄', nature: '拉扯', suggestion: '偏向档案', lever: 'dim', dim: '尺度' },
+    // 占比行随 weights 退役归 none（DEC-2026-1129-01④）：行保留呈现冲突，无把手
+    { entry: '配比冲突', mdSide: '主线偏多', profileSide: '辅线偏多', nature: '拉扯', suggestion: '偏向档案', lever: 'none' },
     { entry: '孤例', mdSide: '去油腻', profileSide: '露骨密度', nature: '缺口', suggestion: '偏向 MD', lever: 'none' },
   ],
 };
@@ -149,15 +149,15 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect('description' in body).toBe(false);
   });
 
-  it('档案名替代 UUID：主辅名行/占比滑条/维度 select 均显示档案名且 title=完整 id', () => {
+  it('档案名替代 UUID：主辅名行/均分说明/维度 select 均显示档案名且 title=完整 id', () => {
     const { container } = renderDialog();
     expect(container.textContent).toContain('主参考《示例主档案》＋辅助《示例辅档案》');
-    // 主审直修⑤（Spec 半做）：首行与占比行的《名》同样要 title=完整 id（卡 B Produces 钉死）
-    expect(screen.getAllByTitle('sp1').length).toBeGreaterThanOrEqual(2);
-
-    fireEvent.click(screen.getByLabelText('文风调整：调整各档案占比'));
-    expect(screen.getByLabelText('占比：示例主档案')).toBeTruthy();
-    expect(screen.getAllByTitle('sp1').map((el) => el.textContent)).toContain('示例主档案');
+    // 主审直修⑤（Spec 半做）：《名》要 title=完整 id（卡 B Produces 钉死）；占比滑条随退役删除后仅名行携带
+    expect(screen.getAllByTitle('sp1').length).toBeGreaterThanOrEqual(1);
+    // 比例区随 weights 退役删除（DEC-2026-1129-01④）：均分说明在场、无占比滑条
+    expect(container.textContent).toContain('各档案占比恒按绑定档案数均分');
+    expect(screen.queryByLabelText(/占比：/)).toBeNull();
+    expect(screen.queryByLabelText('文风调整：调整各档案占比')).toBeNull();
 
     fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
     expect(screen.getByLabelText('跟随：结构与节奏')).toBeTruthy();
@@ -204,9 +204,8 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
   it('profileNames 缺失 → 回落 id 前 8 位灰字', () => {
     const { container } = renderDialog({ report: { ...report, binding: { ...report.binding, profileNames: {} } } });
     expect(container.textContent).toContain('主参考《sp1》＋辅助《sp2》');
-    fireEvent.click(screen.getByLabelText('文风调整：调整各档案占比'));
     const els = screen.getAllByTitle('sp1');
-    expect(els.some((el) => el.textContent === 'sp1' && el.className.includes('text-muted'))).toBe(true);
+    expect(els.some((el) => el.textContent === '《sp1》' && el.className.includes('text-muted'))).toBe(true);
   });
 
   it('未绑定行 radio 禁用', () => {
@@ -218,17 +217,16 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect((screen.getByLabelText('仿写档案：作为参考') as HTMLInputElement).disabled).toBe(false);
   });
 
-  it('三选：无剥 MD 假选项', () => {
+  it('二选：无剥 MD 假选项、无占比调整项；选 dims → styleBinding 三键提交', () => {
     const { onConfirm } = renderDialog({ report: { ...report, aClass: [] } });
     expect(screen.queryByText('剥 MD 文本')).toBeNull();
     expect(screen.getByLabelText('文风调整：保持现状')).toBeTruthy();
-    expect(screen.getByLabelText('文风调整：调整各档案占比')).toBeTruthy();
     expect(screen.getByLabelText('文风调整：逐维度选跟随哪本档案')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('文风调整：调整各档案占比'));
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
     fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
     const body = onConfirm.mock.calls[0][0];
     expect('description' in body).toBe(false);
-    expect(body.styleBinding?.weights).toEqual({ sp1: 60, sp2: 40 });
+    expect(Object.keys(body.styleBinding!).sort()).toEqual(['auxProfileIds', 'dimsSource', 'primaryProfileId']);
     expect(body.fingerprint).toBe('fp-test');
   });
 
@@ -253,22 +251,11 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     const { container } = renderDialog({
       report: {
         ...report,
-        binding: { ...report.binding, styleBinding: { primaryProfileId: 'sp1', auxProfileIds: [], dimsSource: {}, weights: { sp1: 100 } } },
+        binding: { ...report.binding, styleBinding: { primaryProfileId: 'sp1', auxProfileIds: [], dimsSource: {} } },
       },
     });
     expect(container.textContent).toContain('主参考《示例主档案》');
     expect(container.textContent).not.toContain('＋辅助');
-  });
-
-  it('主审直修②：weights 缺 id 时占比行回落滑条默认值 1、不印 undefined', () => {
-    const { container } = renderDialog({
-      report: {
-        ...report,
-        binding: { ...report.binding, styleBinding: { primaryProfileId: 'sp1', auxProfileIds: ['sp2'], dimsSource: { 结构与节奏: 'sp1' }, weights: { sp1: 60 } } },
-      },
-    });
-    expect(container.textContent).not.toContain('undefined');
-    expect(container.textContent).toContain('《示例辅档案》 1');
   });
 
   it('主审直修③：张力区块标题与行侧标签一并白话（原「张力对照/MD 侧/档案侧」）', () => {
@@ -286,15 +273,7 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(screen.queryByText(/剥节/)).toBeNull();
   });
 
-  // ===== TL-4：张力行三选把手（先红后绿）=====
-
-  const legacyReport: FusionGateReportDto = {
-    ...report,
-    binding: {
-      ...report.binding,
-      styleBinding: { primaryProfileId: 'sp1', auxProfileIds: ['sp2'], dimsSource: { 结构与节奏: 'sp1', 尺度: 'sp1' }, weights: {} },
-    },
-  };
+  // ===== TL-4：张力行把手（dim 行二选；占比行随 weights 退役归 none，DEC-2026-1129-01④）=====
 
   const allNoneTension: FusionTensionDto = {
     degraded: false,
@@ -314,16 +293,16 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(onConfirm.mock.calls[0][0].styleBinding?.dimsSource['尺度']).toBe('__none__');
   });
 
-  it('C2b dim 行「偏档案」→ 下拉默认 row.profileId，改名后写 dimsSource', () => {
+  it('C2b dim 行「偏档案」→ 下拉默认主档 id，改名后写 dimsSource', () => {
     const { onConfirm } = renderDialog();
     fireEvent.click(screen.getByLabelText('冲突裁决：尺度冲突：偏档案'));
     const select = screen.getByLabelText('冲突档案：尺度冲突') as HTMLSelectElement;
-    expect(select.value).toBe('sp2');
-    fireEvent.change(select, { target: { value: 'sp1' } });
-    // 选回快照值 sp1 → 差异归零，需借配方区 dims 选择触发提交以核对该行写入值
+    expect(select.value).toBe('sp1');
+    fireEvent.change(select, { target: { value: 'sp2' } });
+    // 行写入非快照值 → 与配方区共用 dimsSource，核对提交体
     fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
     fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
-    expect(onConfirm.mock.calls[0][0].styleBinding?.dimsSource['尺度']).toBe('sp1');
+    expect(onConfirm.mock.calls[0][0].styleBinding?.dimsSource['尺度']).toBe('sp2');
   });
 
   it('C2c dim 行「偏正文」后再点「不动」→ 还原施加前值（sp1）', () => {
@@ -343,59 +322,70 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(r2.onConfirm.mock.calls[0][0].styleBinding?.dimsSource['尺度']).toBe('sp1');
   });
 
-  it('C2d weights 行 ±20 → nudgeWeights 快照，Σ=100 且键集不变', () => {
-    const snapshot = { sp1: 60, sp2: 40 };
-    const { onConfirm } = renderDialog();
-    fireEvent.click(screen.getByLabelText('冲突裁决：配比冲突：偏档案'));
-    fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
-    const plus = onConfirm.mock.calls[0][0].styleBinding!.weights;
-    expect(plus).toEqual(nudgeWeights(snapshot, 'sp2', 20));
-    expect(Object.values(plus).reduce((a, b) => a + b, 0)).toBe(100);
-    expect(Object.keys(plus).sort()).toEqual(['sp1', 'sp2']);
-
-    cleanup();
-    const r2 = renderDialog();
-    fireEvent.click(screen.getByLabelText('冲突裁决：配比冲突：偏正文'));
-    fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
-    const minus = r2.onConfirm.mock.calls[0][0].styleBinding!.weights;
-    expect(minus).toEqual(nudgeWeights(snapshot, 'sp2', -20));
-    expect(Object.values(minus).reduce((a, b) => a + b, 0)).toBe(100);
+  it('C2d 占比行归 none（weights 退役）：无三选控件、无 profileId 泄漏、门外指引灰字（DEC-2026-1129-01④）', () => {
+    renderDialog();
+    expect(screen.queryByLabelText('冲突裁决：配比冲突：不动')).toBeNull();
+    expect(screen.queryByLabelText('冲突裁决：配比冲突：偏正文')).toBeNull();
+    expect(screen.queryByLabelText('冲突裁决：配比冲突：偏档案')).toBeNull();
+    // 行照常呈现冲突两侧与建议
+    expect(screen.getByText(/正文里：主线偏多/)).toBeTruthy();
+    expect(screen.getByText(/档案里：辅线偏多/)).toBeTruthy();
+    // none 行统一门外指引
+    expect(screen.getAllByText(/这条门里没有对应旋钮/).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('C2e weights 行「不动」→ 还原施加前整份 weights', () => {
-    const { onConfirm } = renderDialog();
-    fireEvent.click(screen.getByLabelText('冲突裁决：配比冲突：偏档案'));
-    fireEvent.click(screen.getByLabelText('冲突裁决：配比冲突：不动'));
-    fireEvent.click(screen.getByLabelText('文风调整：调整各档案占比'));
-    fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
-    expect(onConfirm.mock.calls[0][0].styleBinding?.weights).toEqual({ sp1: 60, sp2: 40 });
+  it('P-1 无绑定书 + dim 行 → 按 none 类渲染（无从组 styleBinding 即无把手）', () => {
+    renderDialog({
+      report: { ...report, binding: { ...report.binding, styleBinding: null } },
+    });
+    expect(screen.queryByLabelText('冲突裁决：尺度冲突：偏正文')).toBeNull();
+    expect(screen.queryByLabelText('冲突裁决：尺度冲突：偏档案')).toBeNull();
+    expect(screen.getAllByText(/这条门里没有对应旋钮/).length).toBe(3); // 三行全 none 类
   });
 
-  it('C2f legacy（weights={}）→ weights 行三选禁用 + 灰字', () => {
-    renderDialog({ report: legacyReport });
+  it('无绑定书文风配方区：未绑定文案 + 无二选 radio + fewshot 照常只读', () => {
+    renderDialog({
+      report: { ...report, binding: { ...report.binding, styleBinding: null } },
+    });
+    expect(screen.getByText('这本书还没绑定文风档案，生成时不会参考文风档案。')).toBeTruthy();
+    expect(screen.queryByLabelText('文风调整：保持现状')).toBeNull();
+    expect(screen.queryByLabelText('文风调整：逐维度选跟随哪本档案')).toBeNull();
+    expect(screen.getByText(/文风示例注入：开/)).toBeTruthy();
+  });
+
+  it('dim 行偏正文后再切偏档案 → __none__ 被覆盖写（先写哨兵再写档案 id，中间态不残留）', () => {
+    const { onConfirm } = renderDialog();
+    fireEvent.click(screen.getByLabelText('冲突裁决：尺度冲突：偏正文'));
+    fireEvent.click(screen.getByLabelText('冲突裁决：尺度冲突：偏档案'));
+    // 偏档案默认写主档（=快照值，差异归零）；改选 sp2 使最终态可观测
+    const select = screen.getByLabelText('冲突档案：尺度冲突') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'sp2' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
+    expect(onConfirm.mock.calls[0][0].styleBinding?.dimsSource['尺度']).toBe('sp2');
+    expect(onConfirm.mock.calls[0][0].styleBinding?.dimsSource['结构与节奏']).toBe('sp1'); // 其余维不受牵连
+  });
+
+  it('busy 时张力行三选与二选 radio 全禁用', () => {
+    renderDialog({ busy: true });
     for (const label of ['不动', '偏正文', '偏档案']) {
-      expect((screen.getByLabelText(`冲突裁决：配比冲突：${label}`) as HTMLInputElement).disabled).toBe(true);
+      expect((screen.getByLabelText(`冲突裁决：尺度冲突：${label}`) as HTMLInputElement).disabled).toBe(true);
     }
-    expect(screen.getByText('这本书按贡献维数计权，占比调整不可用')).toBeTruthy();
+    expect((screen.getByLabelText('文风调整：保持现状') as HTMLInputElement).disabled).toBe(true);
   });
 
   it('C2g none 行无控件 + 门外指引灰字', () => {
     renderDialog();
     expect(screen.queryByLabelText('冲突裁决：孤例：不动')).toBeNull();
-    expect(screen.getByText(/这条门里没有对应旋钮：要去顶部导航「蒸馏」页的「风格档案」区改档案/)).toBeTruthy();
+    // 占比行归 none 后两行（孤例+配比冲突）均带同款指引
+    expect(screen.getAllByText(/这条门里没有对应旋钮：要去顶部导航「蒸馏」页的「风格档案」区改档案/).length).toBe(2);
   });
 
-  it('C2h 汇总行两态', () => {
+  it('C2h 汇总行两态：仅 dim 行计 M（占比/孤例均 none）', () => {
     renderDialog();
-    expect(screen.getByText('本次 3 条冲突里，2 条可以在门里直接裁决。')).toBeTruthy();
+    expect(screen.getByText('本次 3 条冲突里，1 条可以在门里直接裁决。')).toBeTruthy();
     cleanup();
     renderDialog({ tension: allNoneTension });
     expect(screen.getByText('本次 2 条冲突都只能在门外解决（改文风档案或改正文）。')).toBeTruthy();
-  });
-
-  it('C2h2 legacy 书汇总按「控件可用」口径：被禁用的 weights 行不计 M（计划 §汇总钉；主审直修回归）', () => {
-    renderDialog({ report: legacyReport });
-    expect(screen.getByText('本次 3 条冲突里，1 条可以在门里直接裁决。')).toBeTruthy();
   });
 
   it('C2i 常驻说明行在场（永久 + 风格档案面板指路）', () => {
@@ -405,14 +395,14 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(container.textContent).toContain('书详情页「风格」节的「风格档案」面板');
   });
 
-  it('C2j 仅张力行改动 → styleBinding 四键全带；weights 快照为空且未动 → {}', () => {
-    const { onConfirm } = renderDialog({ report: legacyReport });
+  it('C2j 仅张力行改动 → styleBinding 恰三键（无 weights 键，DEC-2026-1129-01④）', () => {
+    const { onConfirm } = renderDialog();
     fireEvent.click(screen.getByLabelText('冲突裁决：尺度冲突：偏正文'));
     fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
     const body = onConfirm.mock.calls[0][0];
     const sb = body.styleBinding!;
-    expect(Object.keys(sb).sort()).toEqual(['auxProfileIds', 'dimsSource', 'primaryProfileId', 'weights']);
-    expect(sb.weights).toEqual({});
+    expect(Object.keys(sb).sort()).toEqual(['auxProfileIds', 'dimsSource', 'primaryProfileId']);
+    expect('weights' in sb).toBe(false);
     expect(sb.dimsSource['尺度']).toBe('__none__');
     expect(body.fingerprint).toBe('fp-test');
   });

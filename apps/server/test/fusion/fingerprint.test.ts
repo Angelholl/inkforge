@@ -7,7 +7,6 @@ const FACE: InjectionFace = {
     primaryProfileId: 'p-main',
     auxProfileIds: ['p-aux'],
     dimsSource: { 对白: 'p-aux' },
-    weights: { 'p-main': 60, 'p-aux': 40 },
   },
   styleFewshotOn: true,
   styleSnapshotJson: '{"profileId":"p-main","version":1}',
@@ -25,7 +24,6 @@ describe('injectionFaceFingerprint（规格 §3.5 触发指纹钉）', () => {
     const base = injectionFaceFingerprint(FACE);
     const variants: Array<[string, InjectionFace]> = [
       ['description 变一字符', { ...FACE, description: FACE.description + '。' }],
-      ['weights 变一值', { ...FACE, styleBinding: { ...FACE.styleBinding!, weights: { 'p-main': 70, 'p-aux': 30 } } }],
       ['dimsSource 变一映射', { ...FACE, styleBinding: { ...FACE.styleBinding!, dimsSource: { 对白: 'p-main' } } }],
       ['styleFewshotOn 翻转', { ...FACE, styleFewshotOn: false }],
       ['styleSnapshotJson 变', { ...FACE, styleSnapshotJson: '{"profileId":"p-main","version":2}' }],
@@ -45,5 +43,10 @@ describe('injectionFaceFingerprint（规格 §3.5 触发指纹钉）', () => {
     );
     expect(Object.keys(FACE)).not.toContain('landingMandateJson');
     expect(Object.keys(FACE)).not.toContain('landingWords');
+  });
+
+  it('FACE 钉值哈希：weights 退役后注入面形态的指纹值（DEC-2026-1129-01④；改动 FACE 键集/键序/序列化语义必改此钉）', () => {
+    // 0011 时代含 weights 键的旧序列化指纹必然不同——此处钉退役后的新值，防算法/键序无意识漂移
+    expect(injectionFaceFingerprint(FACE)).toBe('2603f83378d45af8b74a749519688801cae551e4388dbbcfd20ad58bef101a74');
   });
 });

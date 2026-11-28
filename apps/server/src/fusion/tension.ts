@@ -13,18 +13,16 @@ const CANDIDATE_CHARS = 400; // 候选 rulesText / structure
 const LIST_CAP = 8; // bound / candidates 各列表上限
 const ROWS_CAP = 20; // 解析产出行数上限
 
-/** 同 shared TensionRowDto 六键 + 协议层原始档案名（profileName 不透出响应，留给 routes 映射）。 */
+/** 同 shared TensionRowDto 五键（占比= 落点随 weights 退役恒归 none，DEC-2026-1129-01④）。 */
 export interface TensionRow {
   entry: string;
   mdSide: string;
   profileSide: string;
   nature: '拉扯' | '冗余' | '缺口';
   suggestion: string;
-  lever: 'dim' | 'weights' | 'none';
+  lever: 'dim' | 'none';
   /** lever='dim' 时必有：∈ STYLE_DIMENSIONS 六维名（兼容旧名与视角/人称/POV 折算） */
   dim?: string;
-  /** 占比类原始档案名，映射到 id 留给 routes 层 */
-  profileName?: string;
 }
 
 const TENSION_PREFIX = 'TENSION:';
@@ -91,17 +89,14 @@ function foldDimName(raw: string): StyleDimension | undefined {
 /**
  * 落点归一化：只认 维度=/占比= 两类前缀；模型给空或给不认的写法一律视为门外。
  */
-function normalizeLanding(landing: string): Pick<TensionRow, 'lever' | 'dim' | 'profileName'> {
+function normalizeLanding(landing: string): Pick<TensionRow, 'lever' | 'dim'> {
   const value = landing.trim();
   if (!value) return { lever: 'none' };
   if (value.startsWith('维度=')) {
     const dim = foldDimName(value.slice('维度='.length).trim());
     return dim ? { lever: 'dim', dim } : { lever: 'none' };
   }
-  if (value.startsWith('占比=')) {
-    const profileName = value.slice('占比='.length).trim();
-    return profileName ? { lever: 'weights', profileName } : { lever: 'none' };
-  }
+  // 占比= 落点随 weights 退役恒归 none（DEC-2026-1129-01④）：行保留呈现冲突，仅无把手
   return { lever: 'none' };
 }
 

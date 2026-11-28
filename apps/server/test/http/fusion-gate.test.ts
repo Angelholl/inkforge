@@ -137,9 +137,9 @@ describe('POST /api/books/:bookId/fusion-gate/analyze（Task-03；可见降级�
     expect(plannerCalls.length).toBe(before);
   });
 
-  // 占比落点映射（TL-1）：档案在下方 beforeAll 才入库，故本 suite 排在上方直接用例之后，
-  // 避免污染「无绑无候选空书」的候选面。
-  describe('占比落点映射（已绑集合内按名唯一命中）', () => {
+  // 占比= 落点归 none（TL-1 后继；weights 退役 DEC-2026-1129-01④）：档案在下方 beforeAll 才入库，
+  // 故本 suite 排在上方直接用例之后，避免污染「无绑无候选空书」的候选面。
+  describe('占比= 落点归 none（比例恒均分，无单档把手）', () => {
     let primaryId: string;
     let auxId: string;
     let duplicateId: string;
@@ -166,7 +166,7 @@ describe('POST /api/books/:bookId/fusion-gate/analyze（Task-03；可见降级�
       const put = await app.inject({
         method: 'PUT',
         url: `/api/books/${mappedBookId}/style`,
-        payload: { primaryProfileId, auxProfileIds, dimsSource: {}, weights: { [primaryProfileId]: 50, [auxProfileIds[0] ?? primaryProfileId]: 50 } },
+        payload: { primaryProfileId, auxProfileIds, dimsSource: {} },
       });
       expect(put.statusCode).toBe(200);
     };
@@ -193,7 +193,7 @@ describe('POST /api/books/:bookId/fusion-gate/analyze（Task-03；可见降级�
       await bind(primaryId, [auxId]);
     });
 
-    it('占比=主档名（集合内唯一）→ row {lever:weights, profileId:主档id}', async () => {
+    it('占比=主档名（已绑集合内）→ row {lever:none}，无 profileId 泄漏（toEqual 钉五键整对象）', async () => {
       const body = await analyzeWith(
         `TENSION: 场景推进 | 甲侧 | 乙侧 | 冗余 | 保持现状 | 占比=${MAIN_PROFILE_NAME}`,
         mappedBookId,
@@ -202,11 +202,11 @@ describe('POST /api/books/:bookId/fusion-gate/analyze（Task-03；可见降级�
       expect(body.rows).toHaveLength(1);
       expect(body.rows[0]).toEqual({
         entry: '场景推进', mdSide: '甲侧', profileSide: '乙侧', nature: '冗余',
-        suggestion: '保持现状', lever: 'weights', profileId: primaryId,
+        suggestion: '保持现状', lever: 'none',
       });
     });
 
-    it('同名两档案（第二档与主档同名）→ lever:none（集合内多义）', async () => {
+    it('同名两档案（第二档与主档同名）→ lever:none（与唯一命中同形，无 profileId）', async () => {
       await bind(primaryId, [duplicateId]);
       const body = await analyzeWith(
         `TENSION: 场景推进 | 甲侧 | 乙侧 | 冗余 | 保持现状 | 占比=${MAIN_PROFILE_NAME}`,
@@ -360,7 +360,7 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
     const plain = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '素书', description: '素书简介。' } });
     plainBookId = (plain.json() as { id: string }).id;
 
-    // 中性风格档案 + 留存原文 + 绑定（权重 60/40，供 suppress 后改 weights 重弹用例）
+    // 中性风格档案 + 留存原文 + 绑定（重绑改快照触发指纹变化，供三态闭环用例）
     const now = new Date().toISOString();
     for (const id of [PROFILE_A, PROFILE_B]) {
       db.prepare('INSERT INTO style_profiles(id,name,source_path,source_hash,version,rules_json,samples_json,metrics_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(
@@ -375,7 +375,6 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
       primaryProfileId: PROFILE_A,
       auxProfileIds: [PROFILE_B],
       dimsSource: {},
-      weights: { [PROFILE_A]: 60, [PROFILE_B]: 40 },
     }, '{}');
   });
 
@@ -415,7 +414,7 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
     const before = booksRepo.getBook(db, bookId)!;
     const res = await confirm(bookId, {
       description: '故障注入应先被回滚',
-      styleBinding: { primaryProfileId: '不存在', auxProfileIds: [], dimsSource: {}, weights: { '不存在': 100 } },
+      styleBinding: { primaryProfileId: '不存在', auxProfileIds: [], dimsSource: {}, weights: { '不存在': 100 } }, // weights 键剥弃，400 由主档不存在触发
     });
     expect(res.statusCode).toBe(400);
     const after = booksRepo.getBook(db, bookId)!;
@@ -470,7 +469,7 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
     expect(after.landingMandateJson).toBe(before.landingMandateJson);
   });
 
-  it('confirm { suppress: true } → gen_gate suppressed:true + 指纹 → GET pass；改 weights → GET show（三态闭环）', async () => {
+  it('confirm { suppress: true } → gen_gate suppressed:true + 指纹 → GET pass；重绑（快照 boundAt 变）→ GET show（三态闭环）', async () => {
     const res = await confirm(bookId, { suppress: true });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { results: Record<string, unknown> }).results).toMatchObject({ suppressed: true, fingerprintStored: true });
@@ -484,7 +483,6 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
         primaryProfileId: PROFILE_A,
         auxProfileIds: [PROFILE_B],
         dimsSource: {},
-        weights: { [PROFILE_A]: 50, [PROFILE_B]: 50 },
       },
     });
     expect(put.statusCode).toBe(200);
@@ -549,6 +547,21 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
     expect(booksRepo.parseGenGate(after.genGateJson)?.fingerprint).toBe(booksRepo.parseGenGate(before.genGateJson)?.fingerprint);
   });
 
+  it('409 后 GET 刷新新指纹 → confirm 200（weights 退役指纹重锚闭环，DEC-2026-1129-01④）', async () => {
+    // 旧指纹（如升级前客户端持有的含 weights 序列化指纹）→ 409 零写
+    const stale = await confirm(bookId, { fingerprint: 'pre-upgrade-fp', suppress: true });
+    expect(stale.statusCode).toBe(409);
+    // GET 刷新 → 现行指纹（与陈旧值必然不同）
+    const fresh = (await gate(bookId)).json() as { action: string; fingerprint: string };
+    expect(fresh.fingerprint).toBeTruthy();
+    expect(fresh.fingerprint).not.toBe('pre-upgrade-fp');
+    // 刷新后 confirm 携新指纹 → 200 正常写
+    const ok = await confirm(bookId, { fingerprint: fresh.fingerprint, suppress: true });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as { results: Record<string, unknown> }).results.fingerprintStored).toBe(true);
+    expect((await gate(bookId)).json()).toMatchObject({ action: 'pass' });
+  });
+
   it('confirm 带正确 fingerprint → 200 正常写', async () => {
     const fp = ((await gate(bookId)).json() as { fingerprint: string }).fingerprint;
     const res = await confirm(bookId, { fingerprint: fp, suppress: true });
@@ -557,12 +570,12 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
     expect(booksRepo.parseGenGate(booksRepo.getBook(db, bookId)!.genGateJson)?.suppressed).toBe(true);
   });
 
-  it('confirm 放行哨兵 + 空 weights（DEC-2026-1124-04）：200 applied、回显 weights={} 且快照无 weights 键', async () => {
+  it('confirm styleBinding 剥键兼容 + DIM_SOURCE_NONE 落库（DEC-2026-1129-01④）：200 applied、回显无 weights 键、快照无 weights 键', async () => {
     // 两档案已在夹具内绑主+辅；PUT 重置为已知绑定后取指纹
     const put = await app.inject({
       method: 'PUT',
       url: `/api/books/${bookId}/style`,
-      payload: { primaryProfileId: PROFILE_A, auxProfileIds: [PROFILE_B], dimsSource: {}, weights: { [PROFILE_A]: 60, [PROFILE_B]: 40 } },
+      payload: { primaryProfileId: PROFILE_A, auxProfileIds: [PROFILE_B], dimsSource: {} },
     });
     expect(put.statusCode).toBe(200);
     const fp = ((await gate(bookId)).json() as { fingerprint: string }).fingerprint;
@@ -572,18 +585,18 @@ describe('GET/POST /api/books/:bookId/fusion-gate（Task-04；指纹三态 + 单
         primaryProfileId: PROFILE_A,
         auxProfileIds: [PROFILE_B],
         dimsSource: { ['语言与描写']: '__none__' },
-        weights: {},
+        weights: {}, // 旧客户端残留键：zod 剥弃
       },
     });
     expect(res.statusCode).toBe(200);
     expect((res.json() as { results: Record<string, unknown> }).results.styleBinding).toBe('applied');
 
     const g = (await app.inject({ method: 'GET', url: `/api/books/${bookId}` })).json() as {
-      styleBinding: { dimsSource: Record<string, string>; weights: Record<string, number> };
+      styleBinding: Record<string, unknown>;
       styleSnapshotJson: string;
     };
-    expect(g.styleBinding.weights).toEqual({});
-    expect(g.styleBinding.dimsSource['语言与描写']).toBe('__none__');
+    expect('weights' in g.styleBinding).toBe(false);
+    expect((g.styleBinding as { dimsSource: Record<string, string> }).dimsSource['语言与描写']).toBe('__none__');
     const snap = JSON.parse(g.styleSnapshotJson) as Record<string, unknown>;
     expect('weights' in snap).toBe(false);
   });

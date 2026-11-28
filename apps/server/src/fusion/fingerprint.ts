@@ -8,7 +8,7 @@ import type { StyleBinding } from '../db/repositories/books';
  */
 export interface InjectionFace {
   description: string;
-  /** booksRepo.getBookStyleBinding 直接产物（含 dimsSource/weights） */
+  /** booksRepo.getBookStyleBinding 直接产物（含 dimsSource；比例字段已退役 DEC-2026-1129-01④） */
   styleBinding: StyleBinding | null;
   styleFewshotOn: boolean;
   styleSnapshotJson: string | null;

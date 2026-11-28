@@ -2,7 +2,7 @@ import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import BookDetailPage, { normalizeWeights } from './BookDetailPage';
+import BookDetailPage from './BookDetailPage';
 import type { SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
 
 // 回归：original 章须有「补摘要」按钮（手动触发，零自动模型调用——DEC-2026-1113-05 第 3 条）
@@ -1337,15 +1337,15 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
     );
   }
 
-  it('风格多选面板：勾 2 档案保存 → PUT body 为 1 主 1 辅 + 六键 dimsSource + weights 均分', async () => {
+  it('风格多选面板：勾 2 档案保存 → PUT body 为 1 主 1 辅 + 六键 dimsSource，恰三键无 weights（DEC-2026-1129-01④）', async () => {
     installBindStub({});
     renderPanel();
     fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
     fireEvent.click(screen.getByLabelText('风格档案勾选-风格B'));
     expect((screen.getByLabelText('基准档案') as HTMLSelectElement).value).toBe('p1');
-    // 比例区（≥2 勾选渲染）：默认均分余数归基准
-    expect((screen.getByLabelText('比例-风格A') as HTMLInputElement).value).toBe('50');
-    expect((screen.getByLabelText('比例-风格B') as HTMLInputElement).value).toBe('50');
+    // 比例区随 weights 退役删除：均分说明在场、无比例输入
+    expect(screen.getByText(/六轴画像与范例取样恒按绑定档案数均分/)).toBeTruthy();
+    expect(screen.queryByLabelText('比例-风格A')).toBeNull();
     (screen.getByText('高级设置').closest('details') as HTMLDetailsElement).open = true;
     fireEvent.change(screen.getByLabelText('维度来源-语言与描写'), { target: { value: 'p2' } });
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
@@ -1358,7 +1358,6 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
       primaryProfileId: 'p1',
       auxProfileIds: ['p2'],
       dimsSource: { 语言与描写: 'p2', 特色词汇: 'p1', 结构与节奏: 'p1', 情感基调: 'p1', 尺度: 'p1', 叙述方式: 'p1' },
-      weights: { p1: 50, p2: 50 },
     });
   });
 
@@ -1494,62 +1493,47 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
     await waitFor(() => expect((screen.getByLabelText('基准档案') as HTMLSelectElement).value).toBe('p1'));
     expect((screen.getByLabelText('风格档案勾选-风格A') as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText('风格档案勾选-风格B') as HTMLInputElement).checked).toBe(true);
-    // 旧绑定（无 weights）= legacy：提示在场、比例不预填
-    expect(screen.getByText('旧绑定：按贡献维数计权（保持原行为）')).toBeTruthy();
-    expect((screen.getByLabelText('比例-风格A') as HTMLInputElement).value).toBe('');
+    // 旧绑定回显：无比例区（weights 退役），高级设置维度来源按快照回显
+    expect(screen.queryByText('旧绑定：按贡献维数计权（保持原行为）')).toBeNull();
+    expect(screen.queryByLabelText('比例-风格A')).toBeNull();
     (screen.getByText('高级设置').closest('details') as HTMLDetailsElement).open = true;
     expect((screen.getByLabelText('维度来源-语言与描写') as HTMLSelectElement).value).toBe('p2');
     expect((screen.getByLabelText('维度来源-结构与节奏') as HTMLSelectElement).value).toBe('p1');
     expect((screen.getByRole('button', { name: '保存绑定' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('三档默认均分平手余数归基准：勾 3 档比例显示 34/33/33，保存 weights {p1:34,p2:33,p3:33}', async () => {
+  it('勾 3 档保存 → body 恰三键、无 weights 键（均分语义服务端承接，DEC-2026-1129-01④）', async () => {
     installBindStub({});
     renderPanel();
     for (const name of ['风格A', '风格B', '风格C']) {
       fireEvent.click(await screen.findByLabelText(`风格档案勾选-${name}`));
     }
-    expect((screen.getByLabelText('比例-风格A') as HTMLInputElement).value).toBe('34');
-    expect((screen.getByLabelText('比例-风格B') as HTMLInputElement).value).toBe('33');
-    expect((screen.getByLabelText('比例-风格C') as HTMLInputElement).value).toBe('33');
+    expect(screen.queryByLabelText('比例-风格A')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
     const put = await waitFor(() => {
       const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
       expect(c).toBeTruthy();
       return c!;
     });
-    expect(JSON.parse(String(put.init?.body)).weights).toEqual({ p1: 34, p2: 33, p3: 33 });
-  });
-
-  it('比例输入 0 按 1 处理：回显 \'1\'，保存归一 {p1:2,p2:98}', async () => {
-    installBindStub({});
-    renderPanel();
-    fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
-    fireEvent.click(screen.getByLabelText('风格档案勾选-风格B'));
-    fireEvent.change(screen.getByLabelText('比例-风格A'), { target: { value: '0' } });
-    expect((screen.getByLabelText('比例-风格A') as HTMLInputElement).value).toBe('1');
-    fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
-    const put = await waitFor(() => {
-      const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
-      expect(c).toBeTruthy();
-      return c!;
+    expect(JSON.parse(String(put.init?.body))).toEqual({
+      primaryProfileId: 'p1',
+      auxProfileIds: ['p2', 'p3'],
+      dimsSource: { 语言与描写: 'p1', 特色词汇: 'p1', 结构与节奏: 'p1', 情感基调: 'p1', 尺度: 'p1', 叙述方式: 'p1' },
     });
-    expect(JSON.parse(String(put.init?.body)).weights).toEqual({ p1: 2, p2: 98 });
   });
 
-  it('legacy 行未触碰：提示在场、比例不预填、勾选变化后保存 body 无 weights 键', async () => {
+  it('绑定回显兼容：dimsSource 有值档案回显勾选与基准，保存 body 三键无 weights', async () => {
     installBindStub({
       bookOverride: {
         styleProfileId: 'p1',
         styleFewshotOn: false,
-        styleBinding: { primaryProfileId: 'p1', auxProfileIds: ['p2'], dimsSource: { 语言与描写: 'p2' }, weights: {} },
+        styleBinding: { primaryProfileId: 'p1', auxProfileIds: ['p2'], dimsSource: { 语言与描写: 'p2' } },
       },
     });
     renderPanel();
+    expect((await screen.findByLabelText('风格档案勾选-风格A') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('风格档案勾选-风格B') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(await screen.findByLabelText('风格档案勾选-风格C'));
-    expect(screen.getByText('旧绑定：按贡献维数计权（保持原行为）')).toBeTruthy();
-    expect((screen.getByLabelText('比例-风格A') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('比例-风格C') as HTMLInputElement).value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
     const put = await waitFor(() => {
       const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
@@ -1564,27 +1548,26 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
     });
   });
 
-  it('legacy 行触碰比例后保存带 weights：70/30 原样归一 {p1:70,p2:30}', async () => {
-    installBindStub({
-      bookOverride: {
-        styleProfileId: 'p1',
-        styleFewshotOn: false,
-        styleBinding: { primaryProfileId: 'p1', auxProfileIds: ['p2'], dimsSource: {}, weights: {} },
-      },
-    });
+  it('勾满 4 档上限：第 5 档禁勾，保存 body aux 恰 3 档', async () => {
+    installBindStub({});
     renderPanel();
-    fireEvent.change(await screen.findByLabelText('比例-风格A'), { target: { value: '70' } });
-    fireEvent.change(screen.getByLabelText('比例-风格B'), { target: { value: '30' } });
+    for (const name of ['风格A', '风格B', '风格C', '风格D']) {
+      fireEvent.click(await screen.findByLabelText(`风格档案勾选-${name}`));
+    }
+    expect((screen.getByLabelText('风格档案勾选-风格E') as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
     const put = await waitFor(() => {
       const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
       expect(c).toBeTruthy();
       return c!;
     });
-    expect(JSON.parse(String(put.init?.body)).weights).toEqual({ p1: 70, p2: 30 });
+    const body = JSON.parse(String(put.init?.body)) as { primaryProfileId: string; auxProfileIds: string[]; weights?: unknown };
+    expect(body.primaryProfileId).toBe('p1');
+    expect(body.auxProfileIds).toHaveLength(3);
+    expect('weights' in body).toBe(false);
   });
 
-  it('单档案保存 weights {p1:100}：无比例区渲染', async () => {
+  it('单档案保存：无比例区、body 恰三键', async () => {
     installBindStub({});
     renderPanel();
     fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
@@ -1595,32 +1578,68 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
       expect(c).toBeTruthy();
       return c!;
     });
-    expect(JSON.parse(String(put.init?.body)).weights).toEqual({ p1: 100 });
+    expect(JSON.parse(String(put.init?.body))).toEqual({
+      primaryProfileId: 'p1',
+      auxProfileIds: [],
+      dimsSource: { 语言与描写: 'p1', 特色词汇: 'p1', 结构与节奏: 'p1', 情感基调: 'p1', 尺度: 'p1', 叙述方式: 'p1' },
+    });
   });
 
-  it('加权行回显：binding.weights {p1:60,p2:40} → 输入 60/40，未触碰保存原样带出', async () => {
-    installBindStub({
-      bookOverride: {
-        styleProfileId: 'p1',
-        styleFewshotOn: false,
-        styleBinding: { primaryProfileId: 'p1', auxProfileIds: ['p2'], dimsSource: {}, weights: { p1: 60, p2: 40 } },
-      },
-    });
+  it('解绑按钮：PUT body 恰 {profileId:null}（无 weights 键）', async () => {
+    installBindStub({});
     renderPanel();
-    expect(((await screen.findByLabelText('比例-风格A')) as HTMLInputElement).value).toBe('60');
-    expect((screen.getByLabelText('比例-风格B') as HTMLInputElement).value).toBe('40');
-    expect(screen.queryByText('旧绑定：按贡献维数计权（保持原行为）')).toBeNull();
+    fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
+    fireEvent.click(screen.getByRole('button', { name: '解绑' }));
+    const put = await waitFor(() => {
+      const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
+      expect(c).toBeTruthy();
+      return c!;
+    });
+    expect(JSON.parse(String(put.init?.body))).toEqual({ profileId: null });
+  });
+
+  it('零勾选时保存按钮禁用（critic 2.4 防空 primary 400）；勾选后启用', async () => {
+    installBindStub({});
+    renderPanel();
+    const save = () => screen.getByRole('button', { name: '保存绑定' }) as HTMLButtonElement;
+    expect((await screen.findByRole('button', { name: '保存绑定' })).disabled).toBe(true);
+    fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
+    expect(save().disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText('风格档案勾选-风格A')); // 失勾回零
+    expect(save().disabled).toBe(true);
+  });
+
+  it('基准档案 select 选项序=主先辅后：勾选顺序无关，主档恒首位', async () => {
+    installBindStub({});
+    renderPanel();
+    fireEvent.click(await screen.findByLabelText('风格档案勾选-风格B'));
+    fireEvent.click(screen.getByLabelText('风格档案勾选-风格A'));
+    // B 先勾暂为主，A 后勾为辅
+    expect((screen.getByLabelText('基准档案') as HTMLSelectElement).value).toBe('p2');
+    const options = Array.from((screen.getByLabelText('基准档案') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options.filter((v) => v !== '')).toEqual(['p2', 'p1']);
+  });
+
+  it('换基准档案：未 touched 维键跟随重映射，touched 维保持（critic 2.4 语义钉）', async () => {
+    installBindStub({});
+    renderPanel();
+    fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
+    fireEvent.click(screen.getByLabelText('风格档案勾选-风格B'));
+    (screen.getByText('高级设置').closest('details') as HTMLDetailsElement).open = true;
+    // touched 语言与描写 → p2；其余缺省=主（p1）
+    fireEvent.change(screen.getByLabelText('维度来源-语言与描写'), { target: { value: 'p2' } });
+    fireEvent.change(screen.getByLabelText('基准档案'), { target: { value: 'p2' } });
+    expect((screen.getByLabelText('维度来源-语言与描写') as HTMLSelectElement).value).toBe('p2'); // touched 保持
+    expect((screen.getByLabelText('维度来源-特色词汇') as HTMLSelectElement).value).toBe('p2'); // 未 touched 跟随新主
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
     const put = await waitFor(() => {
       const c = calls.find((c) => c.url.endsWith('/api/books/b1/style') && c.init?.method === 'PUT');
       expect(c).toBeTruthy();
       return c!;
     });
-    expect(JSON.parse(String(put.init?.body)).weights).toEqual({ p1: 60, p2: 40 });
-  });
-
-  it('normalizeWeights 纯函数：悬殊输入钳底循环；已归一输入幂等', () => {
-    expect(normalizeWeights({ a: 1000, b: 1, c: 1, d: 1 }, ['a', 'b', 'c', 'd'])).toEqual({ a: 97, b: 1, c: 1, d: 1 });
-    expect(normalizeWeights({ x: 50, y: 50 }, ['x', 'y'])).toEqual({ x: 50, y: 50 });
+    const body = JSON.parse(String(put.init?.body)) as { dimsSource: Record<string, string> };
+    expect(body.dimsSource['语言与描写']).toBe('p2');
+    expect(body.dimsSource['特色词汇']).toBe('p2');
+    expect(body.dimsSource['结构与节奏']).toBe('p2');
   });
 });

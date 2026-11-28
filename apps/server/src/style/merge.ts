@@ -41,15 +41,13 @@ export interface StyleProfileContent {
 
 export interface StyleBundleV2 {
   v: 2;
-  /** 恒 2（buildStyleBundle）；parse 缺省容忍=1 → 无 weights 即 legacy——bundle 冻结的是内容非合并语义 */
+  /** 恒 2（buildStyleBundle）——bundle 冻结的是内容非合并语义 */
   mergeVersion: number;
   boundAt: string;
   primaryProfileId: string;
   auxProfileIds: string[];
   dimsSource: Record<string, string>;
-  /** 融合比例（DEC-2026-1117-05）：Record<profileId, 整数≥1>，键集=绑定全集、Σ=100（服务端 zod 保证）；
-   *  缺席/空对象=legacy（贡献维数计权+主保底1）。buildStyleBundle 仅在非空对象时写入本键。 */
-  weights?: Record<string, number>;
+  /** 比例字段已退役（DEC-2026-1129-01④）：旧快照残留键被 parse 剥弃，合并恒按绑定全集均分 */
   profiles: Record<string, StyleProfileContent>;
 }
 
@@ -80,7 +78,6 @@ export function buildStyleBundle(input: {
   dimsSource: Record<string, string>;
   profiles: Record<string, StyleProfileContent>;
   boundAt?: string;
-  weights?: Record<string, number>;
 }): StyleBundleV2 {
   return {
     v: 2,
@@ -89,8 +86,6 @@ export function buildStyleBundle(input: {
     primaryProfileId: input.primaryProfileId,
     auxProfileIds: input.auxProfileIds,
     dimsSource: input.dimsSource,
-    // legacy 语义由键缺席承载：空/缺省不写 weights 键，序列化后与改前快照逐字节同形
-    ...(input.weights && Object.keys(input.weights).length > 0 ? { weights: input.weights } : {}),
     profiles: input.profiles,
   };
 }
@@ -143,8 +138,7 @@ export function parseStyleBundle(raw: string | null | undefined): StyleBundleV2 
   const boundAt = typeof obj.boundAt === 'string' ? obj.boundAt : '';
   const auxProfileIds = Array.isArray(obj.auxProfileIds) ? (obj.auxProfileIds as unknown[]).filter((x): x is string => typeof x === 'string') : [];
   const dimsSource = obj.dimsSource && typeof obj.dimsSource === 'object' && !Array.isArray(obj.dimsSource) ? (obj.dimsSource as Record<string, string>) : {};
-  // weights 容错读：非对象/数组 → undefined（=legacy），V1 适配路径恒无 weights
-  const weights = obj.weights && typeof obj.weights === 'object' && !Array.isArray(obj.weights) ? (obj.weights as Record<string, number>) : undefined;
+  // weights 键随退役忽略（DEC-2026-1129-01④）：旧快照残留键不再读入，合并恒均分
 
   // V1 旧快照适配：字符串键 rulesJson → 单主 bundle
   if (typeof obj.rulesJson === 'string') {
@@ -159,7 +153,7 @@ export function parseStyleBundle(raw: string | null | undefined): StyleBundleV2 
       freqTerms: Array.isArray(rulesData.freqTerms) ? (rulesData.freqTerms as StyleTermDto[]) : [],
       samples: tolerantSamples(typeof obj.samplesJson === 'string' ? obj.samplesJson : undefined),
     };
-    return { v: 2, mergeVersion, boundAt, primaryProfileId, auxProfileIds: [], dimsSource: mapLegacyDimSource(dimsSource, primaryProfileId).dimsSource, weights: undefined, profiles: { [primaryProfileId]: content } };
+    return { v: 2, mergeVersion, boundAt, primaryProfileId, auxProfileIds: [], dimsSource: mapLegacyDimSource(dimsSource, primaryProfileId).dimsSource, profiles: { [primaryProfileId]: content } };
   }
 
   const profilesRaw = obj.profiles && typeof obj.profiles === 'object' && !Array.isArray(obj.profiles) ? (obj.profiles as Record<string, StyleProfileContent>) : {};
@@ -167,7 +161,7 @@ export function parseStyleBundle(raw: string | null | undefined): StyleBundleV2 
   for (const [id, c] of Object.entries(profilesRaw)) {
     profiles[id] = { ...c, dims: mergeLegacyDimTexts(c?.dims ?? {}) };
   }
-  return { v: 2, mergeVersion, boundAt, primaryProfileId, auxProfileIds, dimsSource: mapLegacyDimSource(dimsSource, primaryProfileId).dimsSource, weights, profiles };
+  return { v: 2, mergeVersion, boundAt, primaryProfileId, auxProfileIds, dimsSource: mapLegacyDimSource(dimsSource, primaryProfileId).dimsSource, profiles };
 }
 
 /** 绑定读取：快照优先回落 live 行（快照缺/坏时按单主组装），无绑定/无行 → undefined。 */
@@ -188,32 +182,28 @@ export function mergeStyleProfiles(bundle: StyleBundleV2, chapterNo: number): Me
   const profiles = bundle.profiles ?? {};
   const ids = [primaryProfileId, ...auxProfileIds];
 
-  // 1-2. 七维来源判定 + dims 文本（实际贡献记录）：缺键/空串/越权值 → primary（normalizeDimsSource 同语义，此处按 ids 集合放宽合法辅映射）；
+  // 1-2. 七维来源判定 + dims 文本：缺键/空串/越权值 → primary（normalizeDimsSource 同语义，此处按 ids 集合放宽合法辅映射）；
   //      共存哨兵 → 按绑定序拼接各档案非空文本（全等段去重，'；' 连接，保持注入单行格式）
+  //      （实际贡献记录 contributors 随 legacy 计权退役删除，DEC-2026-1129-01④——权重不再由维数派生）
   const dims = {} as Record<StyleDimension, string>;
-  const contributors = {} as Record<StyleDimension, string[]>;
   const validIds = new Set(ids);
   for (const dim of STYLE_DIMENSIONS) {
     const raw = bundle.dimsSource?.[dim];
     if (raw === DIM_SOURCE_COEXIST) {
       const segs: string[] = [];
-      const contrib: string[] = [];
       for (const id of ids) {
         const c = profiles[id];
         const t = c ? (c.dims?.[dim] ?? '').trim() : '';
         if (t === '' || segs.includes(t)) continue;
         segs.push(t);
-        contrib.push(id);
       }
       dims[dim] = segs.join('；');
-      contributors[dim] = contrib;
       continue;
     }
     // 「不采用」哨兵（DEC-2026-1124-04）：该维不采用任何档案风格、按正文与设定走；
     // 必须先于下方越权回落判定，否则 __none__ 被 validIds 三元静默回落主档（红线①）
     if (raw === DIM_SOURCE_NONE) {
       dims[dim] = '';
-      contributors[dim] = [];
       continue;
     }
     const src = typeof raw === 'string' && raw !== '' && validIds.has(raw) ? raw : primaryProfileId;
@@ -221,38 +211,20 @@ export function mergeStyleProfiles(bundle: StyleBundleV2, chapterNo: number): Me
     const srcText = srcContent ? (srcContent.dims?.[dim] ?? '').trim() : '';
     if (srcContent && srcText !== '') {
       dims[dim] = srcText;
-      contributors[dim] = [src];
       continue;
     }
     const primaryText = profiles[primaryProfileId] ? (profiles[primaryProfileId].dims?.[dim] ?? '').trim() : '';
     if (primaryText !== '') {
       dims[dim] = primaryText;
-      contributors[dim] = [primaryProfileId];
     } else {
       dims[dim] = '';
-      contributors[dim] = [];
     }
   }
 
-  // 3. 权重（双分支，DEC-2026-1117-05）：bundle.weights 键集非空 → 加权路径（w_p=正有限数，缺键/非法=0，主保底废除）；
-  //    缺席/空对象 → legacy 路径（w_p=实际贡献维数、主 max(w,1) 保底，改前行为逐字节保留）
-  const weightsInput = bundle.weights;
-  const useWeights = weightsInput != null && Object.keys(weightsInput).length > 0;
+  // 3. 权重：混合档案恒按绑定档案全集均分（DEC-2026-1129-01④）；
+  //    legacy 贡献维数计权与 Σ=100 加权路径整套退役，六轴加权（步骤 4）与席位分配（步骤 7）在等权下自动退化为平均/均席
   const weights = new Map<string, number>();
-  for (const id of ids) weights.set(id, 0);
-  if (useWeights) {
-    for (const id of ids) {
-      const w = weightsInput![id];
-      weights.set(id, typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : 0);
-    }
-  } else {
-    for (const dim of STYLE_DIMENSIONS) {
-      for (const src of contributors[dim]) {
-        if (weights.has(src)) weights.set(src, weights.get(src)! + 1);
-      }
-    }
-    weights.set(primaryProfileId, Math.max(weights.get(primaryProfileId) ?? 0, 1));
-  }
+  for (const id of ids) weights.set(id, 1);
   const W = ids.reduce((sum, id) => sum + (weights.get(id) ?? 0), 0);
 
   // 4. 六轴加权：参与需 w_p > 0 且值为有限数字；P 空 → 不写入

@@ -30,7 +30,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
     const indexes = (
       db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?)").all(
         'idx_chapter_versions_chapter',
@@ -88,7 +88,7 @@ describe('migrate', () => {
     db.exec('ALTER TABLE characters DROP COLUMN aliases');
     db.pragma('user_version = 2');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
     expect(snapshot()).toEqual(before);
     expect(db.prepare("SELECT name FROM pragma_table_info('books') WHERE name = 'outline'").all()).toHaveLength(1);
 
@@ -100,7 +100,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
     const newTables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('outline_nodes','imitation_profiles')").all() as Array<{ name: string }>)
       .map((r) => r.name)
       .sort();
@@ -138,7 +138,7 @@ describe('migrate', () => {
     const before = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     db.pragma('user_version = 4');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
     const after = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     expect(after).toEqual(before);
     expect((db.prepare("SELECT kind FROM runs WHERE id = 'r5'").get() as { kind: string }).kind).toBe('pipeline');
@@ -164,14 +164,14 @@ describe('migrate', () => {
     db.prepare("INSERT INTO books(id, title, style_profile_id, created_at, updated_at) VALUES('b10','书十', 'p-legacy', ?, ?)").run(now, now);
     db.pragma('user_version = 9');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
-    const bound = db.prepare("SELECT profile_id, is_primary, dims_json, weights_json FROM book_style_profiles WHERE book_id = 'b10'").get() as {
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
+    // 0017 列已删：回填行仅三键可读（DEC-2026-1129-01④）
+    const bound = db.prepare("SELECT profile_id, is_primary, dims_json FROM book_style_profiles WHERE book_id = 'b10'").get() as {
       profile_id: string;
       is_primary: number;
       dims_json: string;
-      weights_json: string;
     };
-    expect(bound).toEqual({ profile_id: 'p-legacy', is_primary: 1, dims_json: '{}', weights_json: '{}' });
+    expect(bound).toEqual({ profile_id: 'p-legacy', is_primary: 1, dims_json: '{}' });
     const book = db.prepare("SELECT id, title, style_profile_id, created_at FROM books WHERE id = 'b10'").get() as {
       id: string;
       title: string;
@@ -184,7 +184,7 @@ describe('migrate', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('0011 weights 列：v10 旧库升级，存量绑定行 weights_json 存在且=\'{}\'', () => {
+  it('0011+0017 串联：v10 旧库升级至 17，weights_json 加后即删、存量绑定行 dims_json 完整保留（DEC-2026-1129-01④）', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
@@ -202,13 +202,19 @@ describe('migrate', () => {
     db.exec('ALTER TABLE characters DROP COLUMN aliases');
     db.exec('ALTER TABLE books DROP COLUMN gen_gate_json');
     db.prepare("INSERT INTO books(id, title, style_profile_id, created_at, updated_at) VALUES('b11','书十一','p-old',?,?)").run(now, now);
-    db.prepare("INSERT INTO book_style_profiles(book_id, profile_id, is_primary, dims_json, created_at) VALUES('b11','p-old',1,'{}',?)").run(now);
+    db.prepare("INSERT INTO book_style_profiles(book_id, profile_id, is_primary, dims_json, created_at) VALUES('b11','p-old',1,'{\"语言与描写\":\"p-old\"}',?)").run(now);
     db.pragma('user_version = 10');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(16);
-    expect(db.prepare("SELECT name FROM pragma_table_info('book_style_profiles') WHERE name = 'weights_json'").all()).toHaveLength(1);
-    const row = db.prepare("SELECT weights_json FROM book_style_profiles WHERE book_id = 'b11'").get() as { weights_json: string };
-    expect(row.weights_json).toBe('{}'); // 存量行由列默认值回填=legacy 口径
+    expect(db.pragma('user_version', { simple: true })).toBe(17);
+    // 0011 加列 → 0017 删列：终态无 weights_json
+    expect(db.prepare("SELECT name FROM pragma_table_info('book_style_profiles') WHERE name = 'weights_json'").all()).toHaveLength(0);
+    // 存量绑定行升级后完整可读（dims_json 原文保留）
+    const row = db.prepare("SELECT profile_id, is_primary, dims_json FROM book_style_profiles WHERE book_id = 'b11'").get() as {
+      profile_id: string;
+      is_primary: number;
+      dims_json: string;
+    };
+    expect(row).toEqual({ profile_id: 'p-old', is_primary: 1, dims_json: '{"语言与描写":"p-old"}' });
 
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -368,7 +368,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
             dimsSource: {},
             profiles: { [profileId]: contentFromProfileRow(row) },
           });
-          booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId: profileId, auxProfileIds: [], dimsSource: {}, weights: {} }, JSON.stringify(bundle));
+          booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId: profileId, auxProfileIds: [], dimsSource: {} }, JSON.stringify(bundle));
           styleProfileId = profileId;
         } catch (e) {
           warnings.push(`文风节导入风格档案失败：${(e as Error).message}（书已建成，可在蒸馏工作台手动蒸馏）`);
@@ -935,12 +935,10 @@ ${repairPrompt(first.errors)}`))).text,
       booksRepo.setBookStyleBinding(db, bookId, null, null);
       return reply.send({ ok: true, styleProfileId: null });
     }
-    // legacy {profileId: 字符串} 归一单主六维全主；新 body 走 primary/aux/dimsSource/weights
+    // legacy {profileId: 字符串} 归一单主六维全主；新 body 走 primary/aux/dimsSource（比例字段已退役，DEC-2026-1129-01④）
     const primaryProfileId = typeof body.profileId === 'string' ? body.profileId : body.primaryProfileId!;
     const auxProfileIds = typeof body.profileId === 'string' ? [] : (body.auxProfileIds ?? []);
     const dimsSource = typeof body.profileId === 'string' ? {} : (body.dimsSource ?? {});
-    // 融合比例（DEC-2026-1117-05）：legacy 单绑无比例；新绑定缺省=legacy 口径（空对象，按贡献维数计权）
-    const weights = typeof body.profileId === 'string' ? {} : (body.weights ?? {});
     // 逐 id 存在性 + 内容冻结（容错解析：坏 JSON 降级空内容，对齐 polish.ts 语义，不整绑失败）
     const profiles: Record<string, StyleProfileContent> = {};
     for (const id of [primaryProfileId, ...auxProfileIds]) {
@@ -956,9 +954,8 @@ ${repairPrompt(first.errors)}`))).text,
       auxProfileIds,
       dimsSource,
       profiles,
-      weights: Object.keys(weights).length > 0 ? weights : undefined,
     });
-    booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId, auxProfileIds, dimsSource, weights }, JSON.stringify(bundle));
+    booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId, auxProfileIds, dimsSource }, JSON.stringify(bundle));
     reply.send({ ok: true, styleProfileId: primaryProfileId });
   });
 
@@ -1296,8 +1293,6 @@ ${repairPrompt(first.errors)}`))).text,
     // bound=绑定现状：主辅档案 rulesText + 三类已绑 structure
     const boundStyles: Array<{ name: string; rulesText: string }> = [];
     const binding = booksRepo.getBookStyleBinding(db, bookId);
-    // 键=trimmed name，值=id 数组；同名多义自然收多值，供占比落点精确匹配（不透出给 prompt）
-    const nameToIds = new Map<string, string[]>();
     if (binding) {
       for (const profileId of [binding.primaryProfileId, ...binding.auxProfileIds]) {
         const row = db
@@ -1305,10 +1300,6 @@ ${repairPrompt(first.errors)}`))).text,
           .get(profileId) as { id: string; name: string; rules_json: string } | undefined;
         if (row) {
           boundStyles.push({ name: row.name, rulesText: styleRulesText(row) });
-          const key = row.name.trim();
-          const ids = nameToIds.get(key) ?? [];
-          ids.push(row.id);
-          nameToIds.set(key, ids);
         }
       }
     }
@@ -1393,14 +1384,9 @@ ${repairPrompt(first.errors)}`))).text,
               : '模型输出无张力协议行，本次未做张力对照',
         });
       }
-      // 响应不透出 profileName；仅已绑集合（主+辅）内按名精确匹配；未命中/同名多义/无绑定降 none 行保留
-      const dtoRows = rows.map((row) => {
-        const { profileName, ...rest } = row;
-        if (row.lever !== 'weights') return rest;
-        const ids = binding ? nameToIds.get((profileName ?? '').trim()) : undefined;
-        return ids?.length === 1 ? { ...rest, profileId: ids[0] } : { ...rest, lever: 'none' as const };
-      });
-      return reply.send({ rows: dtoRows, degraded: false });
+      // 占比= 落点随 weights 退役恒归 none（DEC-2026-1129-01④）：行保留呈现冲突，仅无把手；
+      // profileName 映射层已退役，TensionRow 与 TensionRowDto 同形，直发即可
+      return reply.send({ rows, degraded: false });
     } catch (e) {
       return reply.send({ rows: [], degraded: true, degradeReason: `张力对照调用失败：${(e as Error).message}` });
     }

@@ -176,7 +176,7 @@ describe('polishBenchmarks（混合档案基准）', () => {
     setBookStyleBinding(
       db,
       bid,
-      { primaryProfileId: 'pb-main', auxProfileIds: ['pb-aux'], dimsSource: { 叙述方式: 'pb-aux', 特色词汇: 'pb-aux', 结构与节奏: 'pb-aux' }, weights: {} },
+      { primaryProfileId: 'pb-main', auxProfileIds: ['pb-aux'], dimsSource: { 叙述方式: 'pb-aux', 特色词汇: 'pb-aux', 结构与节奏: 'pb-aux' } },
       JSON.stringify(bundle),
     );
     return bid;
@@ -249,7 +249,7 @@ describe('polishBenchmarks（混合档案基准）', () => {
         },
       } satisfies Record<string, StyleProfileContent>,
     });
-    setBookStyleBinding(db, bid, { primaryProfileId: 'pb-main', auxProfileIds: ['pb-aux'], dimsSource, weights: {} }, JSON.stringify(bundle));
+    setBookStyleBinding(db, bid, { primaryProfileId: 'pb-main', auxProfileIds: ['pb-aux'], dimsSource }, JSON.stringify(bundle));
 
     const book = booksRepo.getBook(db, bid)!;
     const merged = mergeStyleProfiles(JSON.parse(book.styleSnapshotJson!) as Parameters<typeof mergeStyleProfiles>[0], 2);

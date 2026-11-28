@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState } from 'react';
 import type { FusionAClassRowDto, FusionGateConfirmBody, FusionGateReportDto, FusionTensionDto } from '@inkforge/shared';
-import { DIM_SOURCE_NONE, nudgeWeights } from '@inkforge/shared';
+import { DIM_SOURCE_NONE } from '@inkforge/shared';
 import { Button } from './ui';
 import { checkboxBase, selectBase } from './Field';
 import { STALE_GATE_MESSAGE } from '../fusionGate';
@@ -9,7 +9,7 @@ import { STALE_GATE_MESSAGE } from '../fusionGate';
  * 生成前融合确认门对话框（Task-05，规格 v3.1 §3.5）。
  *
  * MVP 简化钉死（前端零引擎）：剥后文本唯一来源 = report.previewDescription，仅由片段勾选触发；
- * 风格行三选（保持现状 / 调整各档案占比 / 逐维度选跟随哪本档案）；
+ * 风格行二选（保持现状 / 逐维度选跟随哪本档案；占比调整随 weights 退役删除 DEC-2026-1129-01④）；
  * 档案名 = profileNames 查名，缺失回落 id 前 8 位（title 保留完整 id）；
  * 409 stale 文案由 fusionGate 映射（STALE_GATE_MESSAGE 单一来源）。
  */
@@ -24,7 +24,7 @@ export interface FusionGateDialogProps {
   error?: string;
 }
 
-type StyleChoice = 'keep' | 'weights' | 'dims';
+type StyleChoice = 'keep' | 'dims';
 type PlannerKey = 'plotProfileId' | 'spectrumProfileId' | 'imitationProfileId';
 
 const VERDICT_LABELS: Record<FusionAClassRowDto['verdict'], string> = {
@@ -54,19 +54,14 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
   const [stripped, setStripped] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(report.aClass.filter((r) => r.preset === 'strip' && r.removable).map((r) => [r.heading, true])),
   );
-  // style 快照行三选：保持现状（默认）/ 调整各档案占比 / 逐维度选跟随哪本档案
+  // style 快照行二选：保持现状（默认）/ 逐维度选跟随哪本档案
   const [styleChoice, setStyleChoice] = useState<StyleChoice>('keep');
-  const [weights, setWeights] = useState<Record<string, number>>(() => ({ ...(binding.styleBinding?.weights ?? {}) }));
   const [dimsSource, setDimsSource] = useState<Record<string, string>>(() => ({ ...(binding.styleBinding?.dimsSource ?? {}) }));
   // 张力行「施加前快照」：挂载一次；buildBody 差异检测 + 行级「不动」还原共用
-  const [snapshotWeights] = useState<Record<string, number>>(() => ({ ...(binding.styleBinding?.weights ?? {}) }));
   const [snapshotDimsSource] = useState<Record<string, string>>(() => ({ ...(binding.styleBinding?.dimsSource ?? {}) }));
-  // 行 entry → 该行施加前值（dim 按维存、weights 存整份副本），各行互不干扰
+  // 行 entry → 该行施加前值（dim 按维存），各行互不干扰
   const dimBefore = useRef<Record<string, Record<string, string>>>({});
-  const weightsBefore = useRef<Record<string, Record<string, number>>>({});
   const [rowChoices, setRowChoices] = useState<Record<string, 'none' | 'md' | 'profile'>>({});
-  // legacy 书（weights 快照空=按贡献维数计权）：weights 行三选禁用——汇总 M 按「控件可用」口径同样不计
-  const legacyWeights = Object.keys(snapshotWeights).length === 0;
   // planner 三行绑/不绑（按快照现状预置）
   const [plannerBound, setPlannerBound] = useState<Record<PlannerKey, boolean>>(() => ({
     plotProfileId: binding.plotProfileId !== null,
@@ -85,16 +80,14 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
     if (Object.values(stripped).some(Boolean)) {
       body.description = report.previewDescription;
     }
-    // 提交条件：配方区选了非 keep，或张力行改动使 dimsSource/weights 相对挂载快照有差异
+    // 提交条件：配方区选了非 keep，或张力行改动使 dimsSource 相对挂载快照有差异
     const dimsDirty = JSON.stringify(dimsSource) !== JSON.stringify(snapshotDimsSource);
-    const weightsDirty = JSON.stringify(weights) !== JSON.stringify(snapshotWeights);
-    if ((styleChoice !== 'keep' || dimsDirty || weightsDirty) && binding.styleBinding) {
-      // 四键恒取当前 state（初值即快照，未改时与旧逻辑等价；weights 原本空且未动 → {}）
+    if ((styleChoice !== 'keep' || dimsDirty) && binding.styleBinding) {
+      // 三键恒取当前 state（初值即快照，未改时与旧逻辑等价）
       body.styleBinding = {
         primaryProfileId: binding.styleBinding.primaryProfileId,
         auxProfileIds: binding.styleBinding.auxProfileIds,
         dimsSource,
-        weights,
       };
     }
     // planner 三行：绑→当前 id（string|null）；不绑→null
@@ -123,7 +116,7 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
         {analyzing && <p className="mt-3 text-sm text-muted">正在对照正文与档案…</p>}
         {headWindowWarnTip(report.headWindowWarn)}
 
-        {/* 张力行：按 lever 三选，改动直写与配方区共用的 dimsSource/weights state */}
+        {/* 张力行：dim 行二选裁决，改动直写与配方区共用的 dimsSource state */}
         {(tension?.rows.length ?? 0) > 0 && (
           <section className="mt-4">
             <h3 className="text-sm font-medium">正文与档案的冲突对照</h3>
@@ -132,26 +125,19 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
             </p>
             <ul className="mt-2 space-y-2">
               {tension!.rows.map((row, i) => {
-                // 无绑定无从组 styleBinding → dim/weights 行一律按 none 类渲染（P-1）
+                // 无绑定无从组 styleBinding → dim 行一律按 none 类渲染（P-1）
                 const lever = binding.styleBinding ? row.lever : 'none';
                 const choice = rowChoices[row.entry] ?? 'none';
-                const disabled = busy || (lever === 'weights' && legacyWeights);
+                const disabled = busy;
                 const setChoice = (next: 'none' | 'md' | 'profile') => setRowChoices((c) => ({ ...c, [row.entry]: next }));
-                // 首次从「不动」切偏X：存施加前值（dim 按维、weights 整份副本）
+                // 首次从「不动」切偏X：存施加前值（dim 按维存）
                 const applyDim = (value: string) => {
                   dimBefore.current[row.entry] ??= { [row.dim!]: dimsSource[row.dim!] };
                   setDimsSource((d) => ({ ...d, [row.dim!]: value }));
                 };
-                const applyWeights = (delta: number) => {
-                  weightsBefore.current[row.entry] ??= { ...weights };
-                  setWeights((w) => nudgeWeights(w, row.profileId!, delta));
-                };
                 const revert = () => {
                   if (lever === 'dim' && dimBefore.current[row.entry]) {
                     setDimsSource((d) => ({ ...d, ...dimBefore.current[row.entry] }));
-                  }
-                  if (lever === 'weights' && weightsBefore.current[row.entry]) {
-                    setWeights(weightsBefore.current[row.entry]);
                   }
                   setChoice('none');
                 };
@@ -186,9 +172,7 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                                   if (value === 'none') revert();
                                   else {
                                     if (lever === 'dim') {
-                                      applyDim(value === 'md' ? DIM_SOURCE_NONE : row.profileId ?? styleBinding!.primaryProfileId);
-                                    } else {
-                                      applyWeights(value === 'md' ? -20 : 20);
+                                      applyDim(value === 'md' ? DIM_SOURCE_NONE : styleBinding!.primaryProfileId);
                                     }
                                     setChoice(value);
                                   }
@@ -203,7 +187,7 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                             <span>冲突档案</span>
                             <select
                               className={`${selectBase} w-full`}
-                              value={dimsSource[row.dim!] ?? row.profileId ?? styleBinding!.primaryProfileId}
+                              value={dimsSource[row.dim!] ?? styleBinding!.primaryProfileId}
                               aria-label={`冲突档案：${row.entry}`}
                               disabled={busy}
                               onChange={(e) => setDimsSource((d) => ({ ...d, [row.dim!]: e.target.value }))}
@@ -217,12 +201,6 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                             </select>
                           </label>
                         )}
-                        {lever === 'weights' && (
-                          <>
-                            <p className="mt-1 text-muted">这条只改六轴画像与样本配比，不改各档案的文风规则文本；要精调请回上面「调整各档案占比」滑条。</p>
-                            {legacyWeights && <p className="mt-1 text-muted">这本书按贡献维数计权，占比调整不可用</p>}
-                          </>
-                        )}
                       </>
                     )}
                   </li>
@@ -232,7 +210,7 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
             <p className="mt-2 text-xs text-muted">
               {(() => {
                 const N = tension!.rows.length;
-                const M = tension!.rows.filter((r) => r.lever !== 'none' && binding.styleBinding && !(r.lever === 'weights' && legacyWeights)).length;
+                const M = tension!.rows.filter((r) => r.lever !== 'none' && binding.styleBinding).length;
                 return M > 0
                   ? `本次 ${N} 条冲突里，${M} 条可以在门里直接裁决。`
                   : `本次 ${N} 条冲突都只能在门外解决（改文风档案或改正文）。`;
@@ -273,7 +251,7 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
           )}
         </section>
 
-        {/* 文风配方：当前绑定快照 + 三选调整 */}
+        {/* 文风配方：当前绑定快照 + 二选调整（占比随 weights 退役恒均分，无调整控件） */}
         <section className="mt-4">
           <h3 className="text-sm font-medium">文风配方（当前绑定）</h3>
           {styleBinding === null ? (
@@ -284,25 +262,11 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                 主参考{nameEl(styleBinding.primaryProfileId)}
                 {styleBinding.auxProfileIds.length > 0 && <>＋辅助{styleBinding.auxProfileIds.map((id) => <Fragment key={id}>{nameEl(id)}</Fragment>)}</>}
               </p>
-              <p className="mt-1 text-xs text-muted">
-                {Object.keys(styleBinding.weights).length > 0 ? (
-                  <>
-                    占比：{styleIds.map((id, i) => (
-                      <Fragment key={id}>
-                        {i > 0 ? '、' : ''}
-                        {nameEl(id)} {styleChoice === 'weights' ? (weights[id] ?? 1) : (styleBinding.weights[id] ?? 1)}
-                      </Fragment>
-                    ))}
-                  </>
-                ) : (
-                  '（旧绑定：按贡献维数计权）'
-                )}
-              </p>
+              <p className="mt-1 text-xs text-muted">各档案占比恒按绑定档案数均分，不单独调配比。</p>
               <div className="mt-2 flex flex-wrap gap-3 text-sm">
                 {(
                   [
                     ['keep', '保持现状'],
-                    ['weights', '调整各档案占比'],
                     ['dims', '逐维度选跟随哪本档案'],
                   ] as Array<[StyleChoice, string]>
                 ).map(([value, label]) => (
@@ -320,27 +284,6 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                   </label>
                 ))}
               </div>
-              {styleChoice === 'weights' && (
-                <>
-                  <p className="mt-2 text-xs text-muted">数字越大越像那本档案</p>
-                  <div className="mt-2 space-y-1">
-                    {styleIds.map((id) => (
-                      <label key={id} className="flex items-center gap-2 text-xs">
-                        <span className={`w-24 truncate ${muted(id)}`} title={id}>{nameOf(id)}</span>
-                        <input
-                          type="range"
-                          min={1}
-                          max={100}
-                          value={weights[id] ?? 1}
-                          aria-label={`占比：${nameOf(id)}`}
-                          onChange={(e) => setWeights((w) => ({ ...w, [id]: Number(e.target.value) }))}
-                        />
-                        <span>{weights[id] ?? 1}</span>
-                      </label>
-                    ))}
-                  </div>
-                </>
-              )}
               {styleChoice === 'dims' && (
                 <>
                   <p className="mt-2 text-xs text-muted">为每个风格维度单独指定跟随哪本档案</p>

@@ -412,7 +412,7 @@ describe('档案删除与逐书文风示例开关（B4 裁决②④，DEC-2026-1
       styleBinding: { primaryProfileId: string; auxProfileIds: string[]; dimsSource: Record<string, string> };
     };
     expect(g.styleProfileId).toBe(p1);
-    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [p2, p3], dimsSource: { ['语言与描写']: p2, ['结构与节奏']: p3 }, weights: {} });
+    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [p2, p3], dimsSource: { ['语言与描写']: p2, ['结构与节奏']: p3 } });
     const row = db.prepare('SELECT style_fewshot_on FROM books WHERE id = ?').get(book.id) as { style_fewshot_on: number };
     expect(row.style_fewshot_on).toBe(1); // 绑定/重绑置 1（DEC-2026-1122-03③）
 
@@ -493,31 +493,27 @@ describe('档案删除与逐书文风示例开关（B4 裁决②④，DEC-2026-1
     }
   });
 
-  it('空 weights={}（DEC-2026-1124-04）：legacy 语义放行 200；非空 weights 规则不变（Σ≠100 → 400）', async () => {
-    const p1 = await newProfile('空权重主档');
-    const book = await newBook('空权重书');
+  it('weights 键剥弃兼容（DEC-2026-1129-01④）：旧客户端带 weights 提交 → 200 zod 剥键、回读无 weights（均分语义）', async () => {
+    const p1 = await newProfile('剥键主档');
+    const p2 = await newProfile('剥键辅档');
+    const book = await newBook('剥键书');
 
     const ok = await app.inject({
       method: 'PUT',
       url: `/api/books/${book.id}/style`,
-      payload: { primaryProfileId: p1, dimsSource: {}, weights: {} },
+      payload: { primaryProfileId: p1, auxProfileIds: [p2], dimsSource: {}, weights: { [p1]: 60, [p2]: 40 } },
     });
     expect(ok.statusCode).toBe(200);
     const g = (await app.inject({ method: 'GET', url: `/api/books/${book.id}` })).json() as {
-      styleBinding: { weights: Record<string, number> };
+      styleBinding: Record<string, unknown>;
     };
-    expect(g.styleBinding.weights).toEqual({});
-
-    const bad = await app.inject({
-      method: 'PUT',
-      url: `/api/books/${book.id}/style`,
-      payload: { primaryProfileId: p1, weights: { [p1]: 50 } },
-    });
-    expect(bad.statusCode).toBe(400);
-    expect((bad.json() as { error: string }).error).toContain('比例之和必须为 100');
+    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [p2], dimsSource: {} });
+    expect('weights' in g.styleBinding).toBe(false);
 
     await app.inject({ method: 'PUT', url: `/api/books/${book.id}/style`, payload: { profileId: null } });
-    expect((await app.inject({ method: 'DELETE', url: `/api/style-profiles/${p1}` })).statusCode).toBe(200);
+    for (const pid of [p1, p2]) {
+      expect((await app.inject({ method: 'DELETE', url: `/api/style-profiles/${pid}` })).statusCode).toBe(200);
+    }
   });
 
   it('多绑校验矩阵：超 4 档案/主不在勾选/维度来源越权/未知维度/主辅重复 → 400 人话', async () => {
@@ -561,7 +557,7 @@ describe('档案删除与逐书文风示例开关（B4 裁决②④，DEC-2026-1
       styleBinding: { primaryProfileId: string; auxProfileIds: string[]; dimsSource: Record<string, string> };
       styleSnapshotJson: string;
     };
-    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [], dimsSource: {}, weights: {} }); // 七键缺省=全主，消费方归一
+    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [], dimsSource: {} }); // 七键缺省=全主，消费方归一
     const snap = JSON.parse(g.styleSnapshotJson) as { v: number };
     expect(snap.v).toBe(2);
 
@@ -586,37 +582,40 @@ describe('档案删除与逐书文风示例开关（B4 裁决②④，DEC-2026-1
     }
   });
 
-  it('weights 校验矩阵：和≠100/键集多余/键集缺失/值 0/辅内部重复/解绑带 weights → 400 人话', async () => {
-    const p1 = await newProfile('比例矩阵主档');
-    const p2 = await newProfile('比例矩阵辅档');
-    const p3 = await newProfile('比例矩阵未勾档');
-    const book = await newBook('比例矩阵书');
+  it('weights 剥弃矩阵：Σ≠100/键集错/值 0/解绑带 weights 一律 200 剥键放行（比例校验随字段退役）；辅重复仍 400', async () => {
+    const p1 = await newProfile('剥键矩阵主档');
+    const p2 = await newProfile('剥键矩阵辅档');
+    const book = await newBook('剥键矩阵书');
 
-    const cases: Array<{ payload: Record<string, unknown>; msg: string | null }> = [
-      { payload: { primaryProfileId: p1, auxProfileIds: [p2], weights: { [p1]: 60, [p2]: 39 } }, msg: '比例之和必须为 100' },
-      { payload: { primaryProfileId: p1, auxProfileIds: [p2], weights: { [p1]: 50, [p2]: 40, [p3]: 10 } }, msg: '比例键集必须恰为基准档案与辅档案全集' },
-      { payload: { primaryProfileId: p1, auxProfileIds: [p2, p3], weights: { [p1]: 60, [p2]: 40 } }, msg: '比例键集必须恰为基准档案与辅档案全集' },
-      { payload: { primaryProfileId: p1, auxProfileIds: [p2], weights: { [p1]: 0, [p2]: 100 } }, msg: null }, // 值 0：zod int().min(1) 内建文案
-      { payload: { primaryProfileId: p1, auxProfileIds: [p2, p2] }, msg: '辅档案不可重复勾选' }, // D4 回归：此前落库撞 UNIQUE 出 500
-      { payload: { profileId: null, weights: { [p1]: 100 } }, msg: '解绑请求不得携带绑定字段' },
+    // 比例非法形态全部随 zod 剥键退化为均分语义（DEC-2026-1129-01④）
+    const stripCases: Array<Record<string, unknown>> = [
+      { primaryProfileId: p1, auxProfileIds: [p2], weights: { [p1]: 60, [p2]: 39 } },
+      { primaryProfileId: p1, auxProfileIds: [p2], weights: { [p1]: 0 } },
+      { primaryProfileId: p1, auxProfileIds: [p2], weights: {} },
     ];
-    for (const c of cases) {
-      const r = await app.inject({ method: 'PUT', url: `/api/books/${book.id}/style`, payload: c.payload });
-      expect(r.statusCode, `payload ${JSON.stringify(c.payload)} 应 400`).toBe(400);
-      const err = (r.json() as { error: string }).error;
-      expect(err).toContain('请求参数不合法');
-      if (c.msg) expect(err, `payload ${JSON.stringify(c.payload)} 应含文案「${c.msg}」`).toContain(c.msg);
+    for (const payload of stripCases) {
+      const r = await app.inject({ method: 'PUT', url: `/api/books/${book.id}/style`, payload });
+      expect(r.statusCode, `payload ${JSON.stringify(payload)} 应 200 剥键`).toBe(200);
     }
+    // 解绑带 weights：weights 不再计入绑定字段判定 → 解绑照常 200
+    const unbind = await app.inject({ method: 'PUT', url: `/api/books/${book.id}/style`, payload: { profileId: null, weights: { [p1]: 100 } } });
+    expect(unbind.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `/api/books/${book.id}` })).json().styleProfileId).toBeNull();
 
-    for (const pid of [p1, p2, p3]) {
+    // 与 weights 无关的真实 400 语义保留：辅内部重复（D4 回归）
+    const dup = await app.inject({ method: 'PUT', url: `/api/books/${book.id}/style`, payload: { primaryProfileId: p1, auxProfileIds: [p2, p2] } });
+    expect(dup.statusCode).toBe(400);
+    expect((dup.json() as { error: string }).error).toContain('辅档案不可重复勾选');
+
+    for (const pid of [p1, p2]) {
       expect((await app.inject({ method: 'DELETE', url: `/api/style-profiles/${pid}` })).statusCode).toBe(200);
     }
   });
 
-  it('weights 成功路径：回显带 weights+快照 mergeVersion=2 带 weights；legacy body 快照无 weights 键', async () => {
-    const p1 = await newProfile('比例成功主档');
-    const p2 = await newProfile('比例成功辅档');
-    const b1 = await newBook('比例成功书');
+  it('绑定成功路径：回显无 weights 键、快照恒无 weights 键；legacy body 同形（DEC-2026-1129-01④）', async () => {
+    const p1 = await newProfile('成功主档');
+    const p2 = await newProfile('成功辅档');
+    const b1 = await newBook('成功书');
     const bind = await app.inject({
       method: 'PUT',
       url: `/api/books/${b1.id}/style`,
@@ -625,27 +624,25 @@ describe('档案删除与逐书文风示例开关（B4 裁决②④，DEC-2026-1
     expect(bind.statusCode).toBe(200);
 
     const g = (await app.inject({ method: 'GET', url: `/api/books/${b1.id}` })).json() as {
-      styleBinding: { primaryProfileId: string; auxProfileIds: string[]; dimsSource: Record<string, string>; weights: Record<string, number> };
+      styleBinding: Record<string, unknown>;
       styleSnapshotJson: string;
     };
-    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [p2], dimsSource: {}, weights: { [p1]: 60, [p2]: 40 } });
-    const snap = JSON.parse(g.styleSnapshotJson) as { v: number; mergeVersion: number; weights: Record<string, number> };
+    expect(g.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [p2], dimsSource: {} });
+    const snap = JSON.parse(g.styleSnapshotJson) as { v: number; mergeVersion: number };
     expect(snap.v).toBe(2);
     expect(snap.mergeVersion).toBe(2);
-    expect(snap.weights).toEqual({ [p1]: 60, [p2]: 40 });
+    expect('weights' in snap).toBe(false);
 
-    // legacy body {profileId}：新快照 mergeVersion=2 但无 weights 键（空权重不写键），回显 weights={}
-    const b2 = await newBook('比例legacy书');
+    // legacy body {profileId}：同形（回显/快照均无 weights 键）
+    const b2 = await newBook('legacy成功书');
     const bind2 = await app.inject({ method: 'PUT', url: `/api/books/${b2.id}/style`, payload: { profileId: p1 } });
     expect(bind2.statusCode).toBe(200);
     const g2 = (await app.inject({ method: 'GET', url: `/api/books/${b2.id}` })).json() as {
-      styleBinding: { weights: Record<string, number> };
+      styleBinding: Record<string, unknown>;
       styleSnapshotJson: string;
     };
-    expect(g2.styleBinding.weights).toEqual({});
-    const snap2 = JSON.parse(g2.styleSnapshotJson) as { mergeVersion: number; weights?: Record<string, number> };
-    expect(snap2.mergeVersion).toBe(2);
-    expect('weights' in snap2).toBe(false);
+    expect(g2.styleBinding).toEqual({ primaryProfileId: p1, auxProfileIds: [], dimsSource: {} });
+    expect('weights' in (JSON.parse(g2.styleSnapshotJson) as Record<string, unknown>)).toBe(false);
 
     // 清理：解绑两书 + 删档案，不留脏引用
     await app.inject({ method: 'PUT', url: `/api/books/${b1.id}/style`, payload: { profileId: null } });
