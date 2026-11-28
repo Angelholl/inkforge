@@ -895,3 +895,7 @@ verify: docs-only 归档无执行步骤；计划自审五查 code-planner 已过
 **拍板 [PROXY-DECISION]：** owner 呈问未答（授权按最佳判断），四门核验——owner 缺位✓、全 agent 一致推荐✓（decision-critic 立场 F1+F2 最小批、F3 判范围蔓延入下批 UI 债）、方向进度一致✓（本批即文本化批实测点位销号）、无未决 HIGH_RISK_OBJECTION✓（critic 异议级别普通）。采纳 critic 条件落卡面：F1 注入措辞软化「覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接」+用户原文围栏包裹（防 GOAL:/BEATS: 行协议回环）+预算对齐 draftText 沿用截断 warning；F2 seed∪model 去重（模型侧恒产空数组，测试用 mock 或非空分支）。载体=并入文本化批收口等 owner 点头，远程基线不动。计划真值=docs/plans/2026-11-28-seed-planner-inject.md；执行通道=hy4 限时窗（至 2026-12-02）按 dispatch-discipline 派卡。挂账两项入下批：goal 栏多行粘贴防呆（F3）、draftText 死通道去留裁决（DEC-2026-1127-04 技术债，与本批新槽语义重叠须统一口径）。
 
 verify: docs-only 归档；根因链 file:line 全部经 code-reader 两轮核证+critic 独立复核。Refs: DEC-2026-1128-01
+
+**修正（2026-11-28 重新呈报，owner 改口）：** 范围由「F1+F2 最小批（F3 判范围蔓延）」改为 **F1+F2+F3 含防呆**；载体确认=并入文本化批收口等 owner 点头。F3 边界主审钉：仅前端 goal 栏粘贴防呆提示（非阻断），不改后端解析/合并语义、不动 C0 计划决策钉值2——F1 注入槽已覆盖四字段，贴 goal 的内容 planner 可见，F3 纯补 UX。挂账余项=draftText 死通道裁决。
+
+verify: AskUserQuestion 重新呈板留痕（跳答后改口）；docs-only 修正。Refs: DEC-2026-1128-01
