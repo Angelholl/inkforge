@@ -762,7 +762,7 @@ describe('BookDetailPage', () => {
       const post = calls.filter((c) => c.url.includes('/blueprint-suggest')).at(-1)!;
       const body = JSON.parse(String(post.init?.body));
       expect(body.seedText.mustHaveBeats).toBe('[H] 玄关冲突 | 铜锁，门槛');
-      expect(body.draftText).toBeUndefined();
+      expect(Object.keys(body)).not.toContain('draftText');
     });
     await waitFor(() => expect((screen.getByLabelText('蓝图目标') as HTMLInputElement).value).toContain('建议目标'));
     expect(await screen.findByText(/已按草稿扩展/)).toBeTruthy();
