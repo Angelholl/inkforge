@@ -3,11 +3,11 @@
 **目标：** 修复「基于已有草稿扩展」未按手写剧情扩写（AI 自编全新场景）的已实证根因。通道=`POST /api/books/:bookId/blueprint-suggest`，`body.seedText`=前端四栏纯文本表单原文（`apps/web/src/pages/BookDetailPage.tsx:541-558` suggest、`:1285-1287` 按钮；shared 解析 `packages/shared/src/blueprint-text.ts:28-105` parseBlueprintFields）。owner 实测把整段散文贴进蓝图目标(goal)栏后 planner 全编新场景。根因链（全部已核证）：
 - **F1（主根因）**：`apps/server/src/http/routes.ts:530-541` planner 注入槽清单无 seed 槽——seedText 路径用户内容零进 planner prompt，planner 空任务全编新 beats；对照 draftText 散文通道 `routes.ts:526-528` 有注入槽（预算 3000、head 截断、超限 warning :564）。
 - **F2（确定 bug）**：`apps/server/src/http/blueprint-merge.ts:7-19` mergeSeedIntoBlueprint 不消费 `seed.bannedTopics`（:6 注释明说保持 model 侧），`routes.ts:461` 解析出来传入后静默丢失。
-- 结构性放大器（本批不动、只记账）：drafter blueprint 槽预算 1000（`apps/server/src/config.ts:114`）、task 槽 800（`:118`）、assembler 单槽 head 截断静默（`apps/server/src/context/assembler.ts:17-26`）；goal 前端单行 input 剥换行（F3 不做，挂账）。
+- 结构性放大器（本批不动、只记账）：drafter blueprint 槽预算 1000（`apps/server/src/config.ts:114`）、task 槽 800（`:118`）、assembler 单槽 head 截断静默（`apps/server/src/context/assembler.ts:17-26`）；goal 前端单行 input 剥换行（F3=owner 2026-11-28 改口纳入本批，任务 T2）。
 
 **架构：** F1=复用既有 slots 装配机制加一个条件槽：路由 handler 在 seedText 解析成功后，用新增局部函数 `renderSeedBrief`（消费 shared `renderBlueprintText`，`blueprint-text.ts:108-117`）把解析后四栏回写成「围栏包裹的用户原文+软化指令」文本，经 `suggestBlueprintCore` 新增可选末参 `seedBrief` 进入 slots（槽名 `seedText`、预算 3000、volatile、keep:'head'，插在 draftText 槽 :539 之后 task 槽 :540 之前——手写要点贴近指令尾部）；超 3000 沿 :564 先例 push warning。F2=`mergeSeedIntoBlueprint` 增 bannedTopics 并集分支（seed∪model，trim 全等去重，seed 置前）。两改均为加法：shared 类型、前端、draftText 通道、批量路由、PUT/text 路由零改动。
 
-**规格：** 已拍板范围（decision-critic 评议通过，决策 ID DEC-2026-1128-01，计划不得推翻）：① F1 注入槽**独立新建**，不复用 draftText 槽；预算对齐 draftText=3000，head 截断+超限 warning 先例沿用；硬指令措辞**软化钉死**为「覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接」，不得写死逐条对应（防模型输出超 `apps/server/src/llm/plainproto.ts:144` MAX_BLUEPRINT_BEATS=6 被截断报错→502 换姿势惹恼 owner）；注入用户原文加「用户原文开始/结束」围栏（防 plainproto.ts:161-196 按 GOAL:/HOOK:/LANDING:/BEATS: 行首前缀切分、:195 `/^[A-Z]+\s*[:：]/` 终止 inBeats 的协议字符回环污染）。② F2 补 bannedTopics 合并（seed∪model 去重）；parseBlueprint 模型侧恒产 `bannedTopics:[]`（plainproto.ts:209），并集语义实际=seed 覆盖——单测用 mock 注入非空 model 侧覆盖真并集分支。③ F3 不做（goal 栏粘贴防呆→下一批 UI 债）；全局槽预算不动；merge 保留确定性兜底（宁重复不丢失）。④ critic 建议级可选项「合并后 beats 显著膨胀 push warning」**不采纳**（理由=决策钉值 6）。
+**规格：** 已拍板范围（decision-critic 评议通过，决策 ID DEC-2026-1128-01，计划不得推翻）：① F1 注入槽**独立新建**，不复用 draftText 槽；预算对齐 draftText=3000，head 截断+超限 warning 先例沿用；硬指令措辞**软化钉死**为「覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接」，不得写死逐条对应（防模型输出超 `apps/server/src/llm/plainproto.ts:144` MAX_BLUEPRINT_BEATS=6 被截断报错→502 换姿势惹恼 owner）；注入用户原文加「用户原文开始/结束」围栏（防 plainproto.ts:161-196 按 GOAL:/HOOK:/LANDING:/BEATS: 行首前缀切分、:195 `/^[A-Z]+\s*[:：]/` 终止 inBeats 的协议字符回环污染）。② F2 补 bannedTopics 合并（seed∪model 去重）；parseBlueprint 模型侧恒产 `bannedTopics:[]`（plainproto.ts:209），并集语义实际=seed 覆盖——单测用 mock 注入非空 model 侧覆盖真并集分支。③ F3 goal 栏粘贴防呆**纳入本批**（owner 2026-11-28 AskUserQuestion 重新呈报改口，修正条目已归档 DEC-2026-1128-01）：仅前端非阻断提示，不改后端解析/合并语义、不动 C0 计划决策钉值 2（goal 仍单行 input）；全局槽预算不动；merge 保留确定性兜底（宁重复不丢失）。④ critic 建议级可选项「合并后 beats 显著膨胀 push warning」**不采纳**（理由=决策钉值 6）。
 
 ## 全局约束
 
@@ -58,10 +58,10 @@ function renderSeedBrief(fields: BlueprintTextFields): string {
   }
 ```
   同时把头注释 `:6` 的 `bannedTopics 不在合并范围保持 model 侧。` 改为 `bannedTopics=seed∪model trim 全等并集（seed 置前）。`（:3-5 其余注释零改动）。seed 空 bannedTopics/键缺省 → model 侧保持（`if` 卫语句），undefined seed 恒等分支 :9 不受影响。
-- **决策钉值 4（不动清单=回归护栏）**：draftText 槽 :526-528/:539/:564 一字不动（死通道去留见挂账②）；`blueprintTextFieldsSchema`（routes.ts:66 blueprintSuggestSchema）零改动；`packages/shared` 全目录零改动（F2 不改类型——seed.bannedTopics 已在 `BlueprintSuggestBody` api.ts:244）；前端 `apps/web` 全目录零改动（F3 挂账）；批量路由 blueprint-batch.ts、assembler.ts、config.ts、plainproto.ts 零改动。
-- **决策钉值 5（测试基线与红线）**：红线=修 bug 必带回归测试、基线只增不减（**改写不算减**）。开卡第一步实测三处基线并记入卡面：`pnpm --filter @inkforge/server exec vitest run`、`pnpm --filter @inkforge/web exec vitest run`、`pnpm --filter @inkforge/shared exec vitest run` 输出末尾用例数；owner 实测预期 server≈716 / web≈231 / shared≈34（本计划静态核对：server 713 个 it(/test( 声明 / 86 文件、web 225 / 27 文件、shared 34 / 5 文件，量级吻合；**以执行者实测值为准**）。本批 server 预期 **+5**（T0 改写 1 例净零 + 新增 1 例；T1 新增 4 例 F1 + 1 例 F2 集成）、web ±0、shared ±0。
+- **决策钉值 4（不动清单=回归护栏）**：draftText 槽 :526-528/:539/:564 一字不动（死通道去留见挂账②）；`blueprintTextFieldsSchema`（routes.ts:66 blueprintSuggestSchema）零改动；`packages/shared` 全目录零改动（F2 不改类型——seed.bannedTopics 已在 `BlueprintSuggestBody` api.ts:244）；前端 `apps/web` 仅任务 T2 两文件（BookDetailPage.tsx/.test.tsx）改动、其余全目录零改动；批量路由 blueprint-batch.ts、assembler.ts、config.ts、plainproto.ts 零改动。
+- **决策钉值 5（测试基线与红线）**：红线=修 bug 必带回归测试、基线只增不减（**改写不算减**）。开卡第一步实测三处基线并记入卡面：`pnpm --filter @inkforge/server exec vitest run`、`pnpm --filter @inkforge/web exec vitest run`、`pnpm --filter @inkforge/shared exec vitest run` 输出末尾用例数；owner 实测预期 server≈716 / web≈231 / shared≈34（本计划静态核对：server 713 个 it(/test( 声明 / 86 文件、web 225 / 27 文件、shared 34 / 5 文件，量级吻合；**以执行者实测值为准**）。本批 server 预期 **+5**（T0 改写 1 例净零 + 新增 1 例；T1 新增 4 例 F1 + 1 例 F2 集成）、web +3（T2 三例）、shared ±0。
 - **决策钉值 6（膨胀 warning 不采纳理由）**：planner 遵循软化指令后，响应 beats=seed 置前+模型去重追加是确定性合并的既定语义（宁重复不丢失，拍板③），「显著膨胀」无拍板阈值、贸然 warning 会把正常路径变告警噪音；真超限场景由 F1 预算 warning（钉值 1 第 5 条）与 L0/质量门兜底。critic 建议记录在案、本批不做。
-- **验证链**：每卡定向 vitest → `pnpm -w typecheck` 零错 → `pnpm --filter @inkforge/server exec vitest run` 全量只增不减 → 冒烟（server 可起、`POST /blueprint-suggest` 带 seedText 200）；任一环失败即停。本批无 GUI 变更（web 零改动），不触发 web-gui-tester；提交信息注明「GUI 未涉及」。
+- **验证链**：每卡定向 vitest → `pnpm -w typecheck` 零错 → `pnpm --filter @inkforge/server exec vitest run` 全量只增不减 → 冒烟（server 可起、`POST /blueprint-suggest` 带 seedText 200）；任一环失败即停。T2 为 GUI 变更：执行者提交信息注明「GUI 未验证（主审收口黑盒）」，主审收口时跑 web-gui-tester 黑盒（目验前先调 lessons）；T0/T1 提交信息注明「GUI 未涉及」。
 - **执行者纪律**：卡派给对代码库零上下文的独立执行者——本计划自足、步骤 2-5 分钟粒度、执行者零决策；两卡严格串行 T0→T1（文件集互斥：blueprint-merge.ts+blueprint-merge.test.ts 归 T0，routes.ts+blueprint-suggest.test.ts+blueprint-text.test.ts 归 T1）；执行者只 commit 不 push；提交信息 Conventional 前缀+中文描述，正文 `verify:` 验证结果 + `Refs: DEC-2026-1128-01`。
 - **夹具纪律**：新增测试夹具一律中性自造字符串（夜探旧宅/玄关对峙/铜锁/门槛/玉佩等），**禁引任何 H 书正文原文**（含《少年阿磊》/阿美；既有夹具 blueprint-suggest.test.ts:13-17 不在本批整改范围）。
 
@@ -71,6 +71,7 @@ function renderSeedBrief(fields: BlueprintTextFields): string {
 | --- | --- | --- | --- |
 | C0 | T0 F2：mergeSeedIntoBlueprint 补 bannedTopics 并集 | `apps/server/src/http/blueprint-merge.ts`、`apps/server/test/http/blueprint-merge.test.ts` | 先行，全卡无代码依赖 |
 | C1 | T1 F1：seedText 注入 planner 独立槽 + F2 路由级集成测试 | `apps/server/src/http/routes.ts`、`apps/server/test/http/blueprint-suggest.test.ts`、`apps/server/test/http/blueprint-text.test.ts` | T0 完成后串行（文件集互斥） |
+| C2 | T2 F3：goal 栏粘贴防呆提示 | `apps/web/src/pages/BookDetailPage.tsx`、`apps/web/src/pages/BookDetailPage.test.tsx` | 与 T0/T1 文件集互斥，可并行 |
 
 ---
 
@@ -131,13 +132,33 @@ LANDING: H（玄关场：铜锁，门槛）`;
 - [ ] 回归护栏定向跑：`pnpm --filter @inkforge/server exec vitest run test/http/blueprint-suggest.test.ts test/http/blueprint-text.test.ts test/http/blueprint-merge.test.ts test/http/blueprint-batch.test.ts test/http/api.test.ts test/e2e/phaseA.mock.e2e.test.ts` 全绿零改动（draftText 通道/批量/无 seedText 路径不变证据）。
 - [ ] server 全量只增不减（基线+5）；`pnpm -w typecheck` 零错；冒烟：`pnpm dev:server` 起服务，`POST /api/books/:id/blueprint-suggest` 带 seedText（goal 填一句散文）得 200 且 blueprint.goal=该散文。commit：`fix(server): blueprint-suggest seedText 注入 planner 独立槽（围栏+软化指令+3000 预算 warning）`，正文 `verify: server 全量 <实测基线+5> 例全绿，typecheck 零错，冒烟通过；GUI 未涉及` + `Refs: DEC-2026-1128-01`（不 push）。
 
+## 任务 T2：goal 栏粘贴防呆提示（F3，owner 改口纳入本批）
+
+**文件：** Modify `apps/web/src/pages/BookDetailPage.tsx`（蓝图四栏 goal 栏控件区）/ Modify `apps/web/src/pages/BookDetailPage.test.tsx`（新增 describe 3 例）
+**接口：**
+- Consumes：既有四栏表单结构（蓝图编辑区 goal input，label「蓝图目标」）。
+- Produces：goal 粘贴防呆提示行为（非阻断、不影响粘贴本身）；后端/shared 零改动（C0 计划决策钉值 2 不动：goal 仍单行 input）。
+**钉死值：**
+- 触发：goal input `paste` 事件，`e.clipboardData.getData('text')` 结果**含 `\n` 或 length ≥ 200**。
+- 提示文案（逐字）：`检测到多行或超长粘贴：将合并为单行。场景序列请逐行填入下方「节拍」栏，本栏建议只留一句话目标。`
+- 消失时机：goal input `blur` 或其值发生 `input` 变更即收。
+- 渲染：条件提示行挂在 goal 栏下方，`data-testid="goal-paste-hint"`；实现形态=组件内 state+onPaste handler，无新依赖。
+**测试（3 例，fireEvent.paste 注入 clipboardData）：**
+1. `goal 粘贴含换行文本→防呆提示出现`——getData 返 `'第一行\n第二行'` → `getByTestId('goal-paste-hint')` 在场且文案逐字。
+2. `goal 粘贴超 200 字单行→提示出现`——getData 返 `'甲'.repeat(200)` → hint 在场。
+3. `goal 粘贴短单行→无提示`——getData 返 `'一句话目标'` → `queryByTestId('goal-paste-hint')` 为 null。
+**步骤：**
+- [ ] 实测 web 基线记入卡面（`pnpm --filter @inkforge/web exec vitest run` 末尾用例数）。
+- [ ] 3 例测试先行落盘（实现未动即红：queryByTestId 为 null）→ `pnpm --filter @inkforge/web exec vitest run src/pages/BookDetailPage.test.tsx` 确认恰 3 红、既有例零改动绿。
+- [ ] 实现 state+onPaste+提示行（钉死值逐字）→ 3 例绿、既有例零改动绿。
+- [ ] web 全量只增不减（基线+3）；`pnpm -w typecheck` 零错；`npx eslint apps/web/src/pages/BookDetailPage.tsx apps/web/src/pages/BookDetailPage.test.tsx` 零告警。commit：`fix(web): 蓝图 goal 栏粘贴防呆提示（多行/超长引导节拍栏）`，正文 `verify: web 全量 <实测基线+3> 例全绿，typecheck 零错；GUI 未验证（主审收口黑盒）` + `Refs: DEC-2026-1128-01`（不 push）。
+
 ---
 
 ## 挂账/下一批（本批不做，逐条记账）
 
-1. **F3 goal 栏多行粘贴防呆（UI 债）**：goal 为单行 input，整段散文/多行粘贴被剥换行且无提示（BookDetailPage.tsx 蓝图目标控件）；下一批 UI 债统一处理（候选项：paste 时检测换行改引导到节拍栏或转 textarea）。
-2. **draftText 死通道去留裁决（C0 批 json-textify 挂账顺延）**：UI 散文模式消亡后 `draftText` 仅 API 可达（routes.ts:526-528/:539/:564），本批 F1 新槽与其语义重叠（同为「用户手写内容→planner 槽」），后续批须统一口径：或删通道、或明确双通道分工并改注释。
-3. **beats 膨胀 warning（critic 建议级）**：本批不采纳，理由=决策钉值 6；若后续 owner 反馈合并节拍过多，再议阈值与文案。
+1. **draftText 死通道去留裁决（C0 批 json-textify 挂账顺延）**：UI 散文模式消亡后 `draftText` 仅 API 可达（routes.ts:526-528/:539/:564），本批 F1 新槽与其语义重叠（同为「用户手写内容→planner 槽」），后续批须统一口径：或删通道、或明确双通道分工并改注释。
+2. **beats 膨胀 warning（critic 建议级）**：本批不采纳，理由=决策钉值 6；若后续 owner 反馈合并节拍过多，再议阈值与文案。
 
 ## 自审五查记录
 
@@ -146,6 +167,7 @@ LANDING: H（玄关场：铜锁，门槛）`;
 3. **类型一致**：`seedBrief: string | undefined` 在路由体、core 签名（可选末参）、槽卫语句三处同名同型；`BlueprintTextFields` 从 `renderBlueprintText` 返回值流入 `renderSeedBrief` 形参（shared api.ts:238 群既有类型，shared 零改动）；`seed.bannedTopics?: string[]` 与合并分支 `seed.bannedTopics ?? []` 相容；槽对象形状（name/content/budgetChars/stable/keep）与 slots 数组既有成员同构（:539 同款）；批量端点 :478 两参调用对可选参数天然兼容。
 4. **五类咬人输入**：协议前缀行（GOAL:/BEATS:/`- `/全大写行）混入用户原文→围栏隔离+钉值 2 防 Format 同化，例 1 断言围栏存在；超长内容→例 4 截断+warning；空 seedText（四栏全空）→renderSeedBrief 返 ''→`|| undefined` 不入槽、合并恒等（既有行为，例 5 与护栏例覆盖空栏组合）；structured seed（非 seedText）→seedBrief undefined 不入槽（范围=拍板①钉死 seedText 路径，护栏=批量/无 seedText 例）；mock planner 输出超 6 beats 风险→软化指令不写死逐条对应+例 2 断言 200 单次调用。挂账三条显式留痕。
 5. **比例**：两卡均为签名/钉值/步骤串与逐字代码块，未抄写既有实现正文（仅行号引用）；计划体量约为规格（两拍板+一否决+一建议级取舍）的必要展开，与 docs/plans 既有同批文档同型。
+6. **T2 增补留痕（主审 2026-11-28）**：原 planner 的 F3 纳入增补消息未落盘（完成终态仍为两任务版），按 L-20261116-01 纪律由主审依已归档 owner 改口事实直接补写任务 T2 与六处联动修订（规格③/钉值4/钉值5/验证链/拆卡表/挂账节）；T2 设计边界=仅前端非阻断提示，不改后端、不动 C0 钉值 2（F1 注入槽已覆盖四栏，贴 goal 内容 planner 可见）。
 
 ## Refs
 
