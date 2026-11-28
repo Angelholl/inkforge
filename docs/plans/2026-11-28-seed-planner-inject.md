@@ -57,7 +57,7 @@ function renderSeedBrief(fields: BlueprintTextFields): string {
     clone.bannedTopics = [...seedBanned, ...clone.bannedTopics.filter((t) => !seedBanned.some((s) => s.trim() === t.trim()))];
   }
 ```
-  同时把头注释 `:6` 的 `bannedTopics 不在合并范围保持 model 侧。` 改为 `bannedTopics=seed∪model trim 全等并集（seed 置前）。`（:3-5 其余注释零改动）。seed 空 bannedTopics/键缺省 → model 侧保持（`if` 卫语句），undefined seed 恒等分支 :9 不受影响。
+  同时把头注释 `:6` 的 `bannedTopics 不在合并范围保持 model 侧。` 改为 `bannedTopics=seed 条目原样置前 + model 侧按 trim 全等去重追加并集（F2，DEC-2026-1128-01）；seed 侧空/缺省保持 model 侧。`（双轴评审裁决回写：实现措辞语义等价且更全，以此为准；:3-5 其余注释零改动）。seed 空 bannedTopics/键缺省 → model 侧保持（`if` 卫语句），undefined seed 恒等分支 :9 不受影响。
 - **决策钉值 4（不动清单=回归护栏）**：draftText 槽 :526-528/:539/:564 一字不动（死通道去留见挂账②）；`blueprintTextFieldsSchema`（routes.ts:66 blueprintSuggestSchema）零改动；`packages/shared` 全目录零改动（F2 不改类型——seed.bannedTopics 已在 `BlueprintSuggestBody` api.ts:244）；前端 `apps/web` 仅任务 T2 两文件（BookDetailPage.tsx/.test.tsx）改动、其余全目录零改动；批量路由 blueprint-batch.ts、assembler.ts、config.ts、plainproto.ts 零改动。
 - **决策钉值 5（测试基线与红线）**：红线=修 bug 必带回归测试、基线只增不减（**改写不算减**）。开卡第一步实测三处基线并记入卡面：`pnpm --filter @inkforge/server exec vitest run`、`pnpm --filter @inkforge/web exec vitest run`、`pnpm --filter @inkforge/shared exec vitest run` 输出末尾用例数；owner 实测预期 server≈716 / web≈231 / shared≈34（本计划静态核对：server 713 个 it(/test( 声明 / 86 文件、web 225 / 27 文件、shared 34 / 5 文件，量级吻合；**以执行者实测值为准**）。本批 server 预期 **+5**（T0 改写 1 例净零 + 新增 1 例；T1 新增 4 例 F1 + 1 例 F2 集成）、web +3（T2 三例）、shared ±0。
 - **决策钉值 6（膨胀 warning 不采纳理由）**：planner 遵循软化指令后，响应 beats=seed 置前+模型去重追加是确定性合并的既定语义（宁重复不丢失，拍板③），「显著膨胀」无拍板阈值、贸然 warning 会把正常路径变告警噪音；真超限场景由 F1 预算 warning（钉值 1 第 5 条）与 L0/质量门兜底。critic 建议记录在案、本批不做。

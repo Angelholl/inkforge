@@ -899,3 +899,12 @@ verify: docs-only 归档；根因链 file:line 全部经 code-reader 两轮核�
 **修正（2026-11-28 重新呈报，owner 改口）：** 范围由「F1+F2 最小批（F3 判范围蔓延）」改为 **F1+F2+F3 含防呆**；载体确认=并入文本化批收口等 owner 点头。F3 边界主审钉：仅前端 goal 栏粘贴防呆提示（非阻断），不改后端解析/合并语义、不动 C0 计划决策钉值2——F1 注入槽已覆盖四字段，贴 goal 的内容 planner 可见，F3 纯补 UX。挂账余项=draftText 死通道裁决。
 
 verify: AskUserQuestion 重新呈板留痕（跳答后改口）；docs-only 修正。Refs: DEC-2026-1128-01
+
+**执行留痕（2026-11-28 批收口，待 push）：**
+- 派卡台账三行在 artifacts/dispatch-ledger-20261128.txt。T0=hy4 run1 验收过 c450ee1（F2 并集去重+改写钉值例+新增 1 例，server 716→717）；T1=hy4 run1 验收过 3d4eb5e（F1 独立槽 seedText/围栏/3000 预算/warning，717→722）；T2=hy4 run1 验收过 a253157（F3 web 防呆提示，amend 注 GUI 已验证，231→234）。三卡零轮转零 flags，files_touched 恰在卡面文件集内。
+- 主审亲跑验证链全绿：typecheck（server/web 双包）/定向/全量（server 722、web 234，基线只增）/eslint/pnpm audit 零新增；T1 冒烟由执行者完成（dev server POST 200）。GUI 黑盒五点全 PASS（puppeteer-core+系统 Chrome，隔离四件套 8799/5188+INKFORGE_CONFIG_FILE；证据图 t2-evidence.png；首轮 FAIL 系脚手架合成 paste 不聚焦→无焦点 blur 不发事件，修正 focus→blur 后全过，非实现缺陷）。
+- 双轴 code-review（基线 b3212da）：Standards=硬违规 0+judgement call 3（去重实现异构可提取共享/core 5 位置参数可捆 options/renderSeedBrief 判空谓词重复）均非阻塞入重构 backlog，draftText 同构槽按同构豁免；Spec=缺失 0/越界 0/逐字偏差仅钉值 3 头注释（语义等价，裁决回写计划「以实现为准」）+计划算术 +5→+6 修正。
+- 教训留痕：planner 的 F3 纳入增补消息未落盘，按 L-20261116-01 主审依 owner 改口事实直接补写计划 T2；卡面验收命令 npm -w 口径笔误（本仓 pnpm 工程），执行者自适应，T1 起卡面改 pnpm。
+- push：**未推**——并入文本化批（DEC-2026-1127-04 六枚）一起等 owner 实测点头；本地八枚 58b037a→a253157。
+
+verify: server 722/web 234/shared 34 全绿亲跑只增不减+typecheck×2/lint/audit；GUI 黑盒五点全 PASS。Refs: DEC-2026-1128-01
