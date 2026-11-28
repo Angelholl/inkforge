@@ -15,6 +15,7 @@ describe('mergeSeedIntoBlueprint（FB-F4-2，DEC-2026-1125-03）', () => {
       goal: '手写目标',
       beats: ['甲'],
       mustHaveBeats: [{ text: ' 甲 ', keywords: ['手'], grade: 'L' as const }],
+      bannedTopics: ['手写禁题'],
     };
     const merged = mergeSeedIntoBlueprint(seed, MODEL);
     // seed.beats 原样置前；模型补充按 trim 全等去重追加 → 甲重复被去、乙保留
@@ -26,8 +27,8 @@ describe('mergeSeedIntoBlueprint（FB-F4-2，DEC-2026-1125-03）', () => {
       { text: '甲', keywords: ['手'], grade: 'L' },
       { text: '模型硬要求', keywords: ['模'], grade: 'H' },
     ]);
-    // bannedTopics 不在合并范围，保持 model 侧
-    expect(merged.bannedTopics).toEqual(['禁题1']);
+    // bannedTopics：seed∪model 并集，seed 置前（F2，DEC-2026-1128-01）
+    expect(merged.bannedTopics).toEqual(['手写禁题', '禁题1']);
   });
 
   it('seed 缺省/全空 → 恒等返回 model 的深拷贝形态，不抛异常', () => {
@@ -48,5 +49,15 @@ describe('mergeSeedIntoBlueprint（FB-F4-2，DEC-2026-1125-03）', () => {
     expect(merged.mustHaveBeats[0]).toEqual({ text: '无键硬要求', keywords: [], grade: undefined });
     expect(model.beats).toEqual(['丙']);
     expect(MODEL.beats).toEqual(['甲', '乙']);
+  });
+
+  it('bannedTopics：seed∪model trim 全等去重、seed 缺省保持 model 侧（F2，DEC-2026-1128-01）', () => {
+    // 口径二选一：此处用 mock 注入非空 model 侧（MODEL.bannedTopics=['禁题1']），
+    // 因真实 parseBlueprint 恒产 []（plainproto.ts:209），以此覆盖并集+trim 去重语义。
+    const merged = mergeSeedIntoBlueprint({ bannedTopics: [' 禁题1 ', '新禁题'] }, MODEL);
+    // seed 条目原样置前；模型 '禁题1' 与 ' 禁题1 ' trim 全等被去重 → 不重不丢
+    expect(merged.bannedTopics).toEqual([' 禁题1 ', '新禁题']);
+    // seed 无 bannedTopics 键 → model 侧保持（回归护栏）
+    expect(mergeSeedIntoBlueprint({ goal: 'g' }, MODEL).bannedTopics).toEqual(['禁题1']);
   });
 });
