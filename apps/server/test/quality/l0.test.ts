@@ -322,3 +322,60 @@ describe('loadCliches 容错（audit 2026-11-23 F-1）', () => {
     fs.rmSync(p, { force: true });
   });
 });
+
+describe('L0 script_consistency（DEC-2026-1129-01③）', () => {
+  // 自造中性字形夹具（配对表取字拼句，无真实小说文本）
+  const TRAD = '我們說話時見開關頭個過還進動聽對氣經來讓談錯覺車馬門風飛龍愛樂實條認識應該體間點給與詞語'.repeat(6);
+  const SIMP = '我们说话时见开关头个过还进动听对气经来让谈错觉车马门风飞龙爱乐实条认识应该体间点给与词语'.repeat(6);
+  const base = { prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches };
+
+  it('硬失败：ref=simp + draft=trad → 产检查项且 hardFail=true', () => {
+    const r = runL0Checks({ ...base, draft: TRAD, targetChars: countChars(TRAD), referenceText: SIMP });
+    const c = r.checks.find((x) => x.name === 'script_consistency')!;
+    expect(c.pass).toBe(false);
+    expect(c.details).toContain('脚本不一致');
+    expect(r.hardFail).toBe(true);
+  });
+
+  it('softMajor：相反脚本超阈 → softMajors+1 且 hardFail 不翻转', () => {
+    const residue = '後'.repeat(Math.ceil(countChars(SIMP) * 0.06));
+    const draft = SIMP + residue;
+    const r = runL0Checks({ ...base, draft, targetChars: countChars(draft), referenceText: SIMP });
+    const c = r.checks.find((x) => x.name === 'script_consistency')!;
+    expect(c.details).toContain('脚本残留超阈');
+    expect(r.softMajors).toBe(1);
+    expect(r.hardFail).toBe(false);
+  });
+
+  it('referenceText 缺省/空串 → 不产检查项', () => {
+    for (const referenceText of [undefined, '']) {
+      const r = runL0Checks({ ...base, draft: HAPPY_DRAFT, targetChars: 120, referenceText });
+      expect(r.checks.some((x) => x.name === 'script_consistency')).toBe(false);
+    }
+  });
+});
+
+describe('L0 shrink_guard（DEC-2026-1129-01③）', () => {
+  const base = { targetChars: 2156, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches };
+
+  it('revised=2156 < 下限=2864（60%×4774）→ 挂且 hardFail=true', () => {
+    const r = runL0Checks({ ...base, draft: '字'.repeat(2156), minCharsFloor: 2864 });
+    const c = r.checks.find((x) => x.name === 'shrink_guard')!;
+    expect(c.pass).toBe(false);
+    expect(c.details).toBe('revised=2156 < 下限=2864（原草稿 60% 观测线升硬门，DEC-2026-1129-01③）');
+    expect(r.hardFail).toBe(true);
+  });
+
+  it('revised=2864 ≥ 下限=2864 → pass 且 details 钉值', () => {
+    const r = runL0Checks({ ...base, draft: '字'.repeat(2864), targetChars: 2864, minCharsFloor: 2864 });
+    const c = r.checks.find((x) => x.name === 'shrink_guard')!;
+    expect(c.pass).toBe(true);
+    expect(c.details).toBe('revised=2864 ≥ 下限=2864');
+    expect(r.hardFail).toBe(false);
+  });
+
+  it('minCharsFloor 缺省（起草轮）→ 不产该项', () => {
+    const r = runL0Checks({ ...base, draft: HAPPY_DRAFT, targetChars: 120 });
+    expect(r.checks.some((x) => x.name === 'shrink_guard')).toBe(false);
+  });
+});

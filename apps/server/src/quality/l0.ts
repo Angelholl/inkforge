@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import { countChars, type ChapterBlueprint } from '@inkforge/shared';
 import { parseLandingWordsText } from './landing-words';
+import { checkScriptConsistency } from './scriptCheck';
 
 interface L0Check {
-  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram';
+  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard';
   pass: boolean;
   details: string;
 }
@@ -131,6 +132,10 @@ export function runL0Checks(input: {
   continuity: { characters: Array<{ name: string; state: object }> };
   referenceTexts?: string[];
   voiceRefMetrics?: StyleMetrics;
+  /** 脚本一致性参考语料（续写=前文）；缺省/空串不产 script_consistency 检查项 */
+  referenceText?: string;
+  /** 修订版缩水硬门下限（仅修订轮传入）；缺省不产 shrink_guard 检查项 */
+  minCharsFloor?: number;
   cliches?: { hard: RegExp[]; soft: RegExp[] };
   landingWords?: LandingWords;
 }): L0Report {
@@ -142,6 +147,18 @@ export function runL0Checks(input: {
   const band = input.targetChars * 0.2;
   const lengthPass = Math.abs(charCount - input.targetChars) <= band;
   checks.push({ name: 'length', pass: lengthPass, details: `charCount=${charCount} target=${input.targetChars} band=±${band}` });
+
+  // 1b. shrink_guard（DEC-2026-1129-01③）：revised ≥ 原草稿 60% 观测线升硬门；起草轮不传 minCharsFloor=不产项
+  if (input.minCharsFloor !== undefined) {
+    const floor = input.minCharsFloor;
+    checks.push({
+      name: 'shrink_guard',
+      pass: charCount >= floor,
+      details: charCount < floor
+        ? `revised=${charCount} < 下限=${floor}（原草稿 60% 观测线升硬门，DEC-2026-1129-01③）`
+        : `revised=${charCount} ≥ 下限=${floor}`,
+    });
+  }
 
   // 2. cliche：硬禁命中 fail；建议级命中仅记 details
   const clicheHits: string[] = [];
@@ -213,6 +230,14 @@ export function runL0Checks(input: {
     .filter((name) => input.draft.includes(name));
   checks.push({ name: 'continuity_facts', pass: ghosts.length === 0, details: ghosts.length === 0 ? '无已故/离场角色现身' : `已故/离场角色出现: ${ghosts.join('、')}` });
 
+  // 6b. script_consistency（DEC-2026-1129-01③；referenceText 存在才启用，与 voiceRefMetrics 同款守卫）
+  if (input.referenceText) {
+    const script = checkScriptConsistency(input.draft, input.referenceText);
+    if (script.softMajor) softMajors += 1;
+    // 本项在硬失败名单内：softMajor 仅计数、不翻硬门（与 style_drift 同口径），故 softMajor 项 pass 置 true。
+    checks.push({ name: 'script_consistency', pass: script.softMajor ? true : script.pass, details: script.details });
+  }
+
   // 7. style_drift（T32 接线；voiceRefMetrics 存在才启用）
   if (input.voiceRefMetrics) {
     const drift = checkStyleDrift(input.draft, input.voiceRefMetrics);
@@ -220,7 +245,7 @@ export function runL0Checks(input: {
     checks.push({ name: 'style_drift', pass: drift.overBandItems === 0, details: drift.details });
   }
 
-  const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts'].includes(c.name));
+  const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts', 'script_consistency', 'shrink_guard'].includes(c.name));
   return { checks, hardFail, softMajors, metrics: { charCount, replayRatio: ratio }, clicheHits };
 }
 
