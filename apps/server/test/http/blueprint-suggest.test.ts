@@ -273,3 +273,117 @@ describe('planner LANDING 落地格槽（DEC-2026-1122-01）', () => {
     ]);
   });
 });
+
+// F1（DEC-2026-1128-01）：seedText 进 planner 独立槽——夹具全中性自造，不引任何作品原文
+const NEUTRAL_BP = `GOAL: 主角夜探旧宅
+BEATS:
+- 玄关对峙
+- 借口周旋
+HOOK: 门内传来响动
+LANDING: H（玄关场：铜锁，门槛）`;
+
+describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
+  type Harness = {
+    app: Awaited<ReturnType<typeof buildApp>>;
+    bookId: string;
+    plannerCalls: CompletionRequest[];
+  };
+  let h: Harness;
+
+  afterEach(async () => { await h?.app.close(); });
+
+  const makeHarness = async (): Promise<Harness> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-bp-seed-'));
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: path.join(dir, 'srv'),
+    });
+    const plannerCalls: CompletionRequest[] = [];
+    const inner = createMockProvider({ summarize: { text: NEUTRAL_BP } });
+    const plannerProvider: LlmProvider = {
+      async complete(req) { plannerCalls.push(req); return inner.complete(req); },
+    };
+    const db = openDb(path.join(config.dataDir, 'inkforge.db'));
+    const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: 'seed 注入测书' } });
+    const bookId = (created.json() as { id: string }).id;
+    return { app, bookId, plannerCalls };
+  };
+
+  it('seedText 四栏→planner user 含围栏包裹原文+软化指令；不复用 draftText 槽', async () => {
+    h = await makeHarness();
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: {
+        chapterNo: 9,
+        seedText: {
+          goal: '主角夜探旧宅',
+          beats: '玄关对峙\n铜锁拨动',
+          mustHaveBeats: '[H] 玄关对峙 | 铜锁',
+          bannedTopics: '不写鬼怪',
+        },
+      },
+    });
+    expect(sug.statusCode).toBe(200);
+    expect(h.plannerCalls.length).toBe(1);
+    const user = h.plannerCalls[h.plannerCalls.length - 1].user as string;
+    for (const token of [
+      '—— 用户原文开始 ——', '—— 用户原文结束 ——', '【用户蓝图草稿】',
+      '目标：主角夜探旧宅', '场景要点：', '玄关对峙', '铜锁拨动',
+      '必含节拍：', '[H] 玄关对峙 | 铜锁', '禁写话题：', '不写鬼怪',
+      '覆盖用户场景要点', '可合并相近场景', '新增节拍仅限衔接',
+    ]) {
+      expect(user).toContain(token);
+    }
+    expect(user).not.toContain('【散文草稿】');
+    expect((sug.json() as { blueprint: { goal: string } }).blueprint.goal).toBe('主角夜探旧宅');
+  });
+
+  it('8 条场景长 seed→200、seed 节拍置前、无超限 warning', async () => {
+    h = await makeHarness();
+    const eight = ['场景要点一', '场景要点二', '场景要点三', '场景要点四', '场景要点五', '场景要点六', '场景要点七', '场景要点八'];
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9, seedText: { goal: '', beats: eight.join('\n'), mustHaveBeats: '', bannedTopics: '' } },
+    });
+    expect(sug.statusCode).toBe(200);
+    expect(h.plannerCalls.length).toBe(1);
+    const body = sug.json() as { blueprint: { beats: string[] }; warnings?: string[] };
+    expect(body.blueprint.beats.slice(0, 8)).toEqual(eight);
+    expect(Object.prototype.hasOwnProperty.call(body, 'warnings')).toBe(false);
+    expect(h.plannerCalls[0].user).toContain('场景要点一');
+  });
+
+  it('owner 原景复现：整段散文贴 goal 栏→散文原文进注入槽', async () => {
+    h = await makeHarness();
+    const prose = '主角深夜潜入旧宅阁楼，发现一只上锁的木匣；匣中是一封未寄出的信，落款是早已搬走的邻居；她决定按信中地址寻访，却在门口被拦下。';
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9, seedText: { goal: prose, beats: '', mustHaveBeats: '', bannedTopics: '' } },
+    });
+    expect(sug.statusCode).toBe(200);
+    const user = h.plannerCalls[h.plannerCalls.length - 1].user as string;
+    expect(user).toContain(prose);
+    expect(user).toContain('用户原文开始');
+    expect((sug.json() as { blueprint: { goal: string } }).blueprint.goal).toBe(prose);
+  });
+
+  it('seed 超 3000→head 截断可观测+warning', async () => {
+    h = await makeHarness();
+    const beats = '头部存活标' + '甲'.repeat(3100) + '尾部牺牲标';
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9, seedText: { goal: '', beats, mustHaveBeats: '', bannedTopics: '' } },
+    });
+    expect(sug.statusCode).toBe(200);
+    const body = sug.json() as { warnings?: string[] };
+    expect(body.warnings).toContain('蓝图草稿超 3000 字，planner seed 槽已按 head 截断');
+    const user = h.plannerCalls[0].user as string;
+    expect(user).toContain('头部存活标');
+    expect(user).not.toContain('尾部牺牲标');
+  });
+});

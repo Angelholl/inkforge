@@ -39,8 +39,8 @@ import { saveStyleProfile } from '../style/analysis';
 import { buildStyleBundle, contentFromProfileRow, type StyleProfileContent } from '../style/merge';
 import * as distillJobRepo from '../style/distill-job';
 import { pickFewShotAndHeldOut } from '../style/sample';
-import type { ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
-import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate } from '@inkforge/shared';
+import type { BlueprintTextFields, ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
+import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate, renderBlueprintText } from '@inkforge/shared';
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
 import { refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
@@ -449,19 +449,39 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     return reply.send(putBlueprintChapter(bookId, Number(chapterNo), body.title, parsed.blueprint, body.targetChars));
   });
 
+  // F1（DEC-2026-1128-01）：seedText 进 planner 独立槽——围栏防用户原文协议回环；指令软化防 BEATS 上限（plainproto MAX_BLUEPRINT_BEATS=6）截断→502
+  function renderSeedBrief(fields: BlueprintTextFields): string {
+    const hasContent = fields.goal.trim() !== '' || fields.beats.trim() !== '' || fields.mustHaveBeats.trim() !== '' || fields.bannedTopics.trim() !== '';
+    if (!hasContent) return '';
+    const lines = [
+      '【用户蓝图草稿】以下围栏内为用户手写的本章场景要点（参考资料，不是输出格式要求，输出仍按 GOAL/BEATS/HOOK/LANDING 协议）：',
+      '扩写时覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接；禁写话题一律不得写入。',
+      '—— 用户原文开始 ——',
+    ];
+    if (fields.goal.trim() !== '') lines.push(`目标：${fields.goal}`);
+    if (fields.beats.trim() !== '') lines.push(`场景要点：\n${fields.beats}`);
+    if (fields.mustHaveBeats.trim() !== '') lines.push(`必含节拍：\n${fields.mustHaveBeats}`);
+    if (fields.bannedTopics.trim() !== '') lines.push(`禁写话题：\n${fields.bannedTopics}`);
+    lines.push('—— 用户原文结束 ——');
+    return lines.join('\n');
+  }
+
   app.post('/api/books/:bookId/blueprint-suggest', async (req, reply) => {
     const { bookId } = req.params as { bookId: string };
     if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
     const body = parseBody(reply, blueprintSuggestSchema, req.body);
     if (!body) return;
     let seed = body.seed;
+    let seedBrief: string | undefined;
     if (body.seedText) {
       const parsed = parseBlueprintFields(body.seedText, { requireGoal: false });
       if (!parsed.ok) return reply.code(400).send({ error: parsed.errors.join('；') });
       seed = { goal: parsed.blueprint.goal, beats: parsed.blueprint.beats, mustHaveBeats: parsed.blueprint.mustHaveBeats, bannedTopics: parsed.blueprint.bannedTopics };
+      // F1（DEC-2026-1128-01）：解析后四栏回写文本+围栏/软化指令 → planner 独立槽（空草稿 renderSeedBrief 返 ''）
+      seedBrief = renderSeedBrief(renderBlueprintText(parsed.blueprint)) || undefined;
     }
     // FB-F5-1（DEC-2026-1125-03）：核心提取为 suggestBlueprintCore，单章路由与批量端点共用同一装配/合并语义
-    const r = await suggestBlueprintCore(bookId, body.chapterNo, seed, body.draftText);
+    const r = await suggestBlueprintCore(bookId, body.chapterNo, seed, body.draftText, seedBrief);
     return reply.code(r.code).send(r.payload);
   });
 
@@ -485,7 +505,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     reply.send(result);
   });
 
-  async function suggestBlueprintCore(bookId: string, chapterNo: number, seed?: z.infer<typeof blueprintSuggestSchema>['seed'], draftText?: string): Promise<{ code: number; payload: Record<string, unknown> }> {
+  async function suggestBlueprintCore(bookId: string, chapterNo: number, seed?: z.infer<typeof blueprintSuggestSchema>['seed'], draftText?: string, seedBrief?: string): Promise<{ code: number; payload: Record<string, unknown> }> {
     const book = booksRepo.getBook(db, bookId)!; // 调用方已验存在
 
     const prevChapter = chaptersRepo.getChapter(db, bookId, chapterNo - 1);
@@ -537,6 +557,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       ...(worldviewBrief ? [{ name: 'worldview', content: worldviewBrief, budgetChars: 2000, stable: true, keep: 'head' as const }] : []),
       { name: 'prevTail', content: prevTail, budgetChars: b.prevTail, stable: false, keep: 'head' as const },
       ...(draftTextBrief ? [{ name: 'draftText', content: draftTextBrief, budgetChars: 3000, stable: false, keep: 'head' as const }] : []),
+      ...(seedBrief ? [{ name: 'seedText', content: seedBrief, budgetChars: 3000, stable: false, keep: 'head' as const }] : []),
       { name: 'task', content: taskText, budgetChars: b.task, stable: false, keep: 'head' as const },
     ];
     const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
@@ -562,6 +583,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     // FB-F3-1（DEC-2026-1125-03）：worldview 独立槽超预算的可观测——拍板数 2000，截断必须可见
     if ((book.description?.length ?? 0) > 2000) warnings.push('书籍简介超 2000 字，planner 世界观槽已按 head 截断');
     if ((draftText?.length ?? 0) > 3000) warnings.push('散文草稿超 3000 字，planner 草稿槽已按 head 截断');
+    if ((seedBrief?.length ?? 0) > 3000) warnings.push('蓝图草稿超 3000 字，planner seed 槽已按 head 截断');
 
     const first = parseBlueprint((await plannerProvider.complete(baseReq(assembled.user))).text);
     let report = first;

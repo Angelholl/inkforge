@@ -190,4 +190,18 @@ describe('blueprint/text 路由与 suggest seedText（DEC-2026-1127-04）', () =
     expect(sug.statusCode).toBe(200);
     expect((sug.json() as { blueprint: SavedBlueprint }).blueprint.beats).not.toContain('手写节拍甲');
   });
+
+  it('suggest seedText：bannedTopics 直保进响应不再静默丢失（F2 路由级）', async () => {
+    const sug = await app.inject({
+      method: 'POST',
+      url: `/api/books/${bookId}/blueprint-suggest`,
+      payload: {
+        chapterNo: 8,
+        seedText: { goal: '', beats: '', mustHaveBeats: '', bannedTopics: '不写鬼怪\n不写重生' },
+      },
+    });
+    expect(sug.statusCode).toBe(200);
+    const bp = (sug.json() as { blueprint: SavedBlueprint }).blueprint;
+    expect(bp.bannedTopics).toEqual(['不写鬼怪', '不写重生']);
+  });
 });
