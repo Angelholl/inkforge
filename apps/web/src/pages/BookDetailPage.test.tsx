@@ -335,6 +335,58 @@ describe('BookDetailPage', () => {
     expect(body.states.find((s) => s.name === '李四')?.include).toBe(false);
   });
 
+  it('摘要确认落库后再次拉取人物卡列表（commit POST 之后出现 characters GET）', async () => {
+    installFetchStub(); // characters GET 固定返回 CHARACTER_FIXTURE，并统一记入 calls
+    const baseFetch = globalThis.fetch;
+    let commitCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.endsWith('/api/books/b1/foreshadowings')) return jsonResponse(FORESHADOW_FIXTURE);
+        if (/\/chapters\/\d+\/summarize$/.test(u) && init?.method === 'POST') return jsonResponse(SUMMARY_RESULT);
+        if (u.endsWith('/summarize/commit') && init?.method === 'POST') {
+          commitCount += 1;
+          calls.push({ url: u, init }); // commit POST 也入 calls，供有序断言取 index
+          return jsonResponse({ ok: true });
+        }
+        return baseFetch(url, init);
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '补摘要' }).length).toBe(1));
+    // 挂载初次的 characters GET（固定 fixture）必须先于 commit
+    await waitFor(() => {
+      expect(calls.some((c) => c.url.endsWith('/api/books/b1/characters') && c.init?.method !== 'POST')).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: '补摘要' }));
+    const dialog = await waitFor(() => screen.getByRole('dialog'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认落库' }));
+    await waitFor(() => expect(commitCount).toBe(1));
+    const commitIdx = calls.findIndex((c) => c.url.endsWith('/summarize/commit') && c.init?.method === 'POST');
+    expect(commitIdx).toBeGreaterThanOrEqual(0);
+    const initialCharacterIdx = calls.findIndex(
+      (c) => c.url.endsWith('/api/books/b1/characters') && c.init?.method !== 'POST',
+    );
+    expect(initialCharacterIdx).toBeLessThan(commitIdx);
+    // 断言：commit POST 之后出现新的 characters GET（再次拉取，非挂载初次）
+    await waitFor(() => {
+      expect(
+        calls
+          .slice(commitIdx + 1)
+          .some((c) => c.url.endsWith('/api/books/b1/characters') && c.init?.method !== 'POST'),
+      ).toBe(true);
+    });
+  });
+
   it('alias 命中显示为命中并保留 checkbox', async () => {
     installFetchStub();
     const baseFetch = globalThis.fetch;

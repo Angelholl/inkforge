@@ -724,6 +724,7 @@ export default function BookDetailPage() {
       setGen(null);
       setMsg(`第${current.chapterNo}章摘要已生成`);
       void refetch();
+      void refetchCharacters();
     } catch (e) {
       setMsg(`摘要失败：${apiErrorText(e)}`);
     } finally {
