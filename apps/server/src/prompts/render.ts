@@ -73,6 +73,17 @@ export function renderPlannerCharacterBrief(cards: Array<{ name: string; baseSet
   return lines.join('\n');
 }
 
+/**
+ * 世界观归纳任务三行（DEC-2026-1130-01 C 卡）：素材由路由侧分段注入，此处只钉任务/素材/要求三行。
+ */
+export function renderDescriptionSuggestTask(args: { bookTitle: string }): string {
+  return [
+    `【任务】为《${args.bookTitle}》归纳世界观与剧情简介（后续 AI 续写将以此为背景参考）。`,
+    '【素材】见上文分段：章节首尾采样 / 逐章摘要 / 在册人物名单。',
+    '【要求】用不超过 1500 字的简体中文纯文本，覆盖世界观设定、主要人物及其关系、截至最新章的主线进展与未决悬念；只输出简介正文本身，不要输出任何标题、编号、markdown、代码块或解释。',
+  ].join('\n');
+}
+
 /** qc 步输出协议块：评审任务 + 七维度清单 + 输出格式与示例 + 负约束。不嵌入正文（正文由槽承载）。 */
 export function renderQcTask(): string {
   return [

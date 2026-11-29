@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppConfig, ProviderConfig } from '../src/config';
 import type { CompletionRequest, CompletionResult, LlmProvider } from '../src/llm/types';
-import { estimateRefineTokens, refineDescriptionWithLlm, splitRefineSegments } from '../src/refine';
+import { estimateRefineTokens, normalizeDescriptionDraft, refineDescriptionWithLlm, splitRefineSegments } from '../src/refine';
 
 const LOCAL_MAX_OUTPUT = 8192;
 const TIMEOUT = 180000;
@@ -285,5 +285,31 @@ describe('refine map-reduce 容错三件套', () => {
       }),
     ).rejects.toThrow('pre-cancel');
     expect(calls.length).toBe(1);
+  });
+});
+
+describe('normalizeDescriptionDraft 归一纯函数（DEC-2026-1130-01 C 卡）', () => {
+  it('纯文本透传', () => {
+    expect(normalizeDescriptionDraft('普通简介正文')).toBe('普通简介正文');
+  });
+
+  it('剥 text 围栏', () => {
+    expect(normalizeDescriptionDraft('```text\n简介正文\n```')).toBe('简介正文');
+  });
+
+  it('前后空白剥离', () => {
+    expect(normalizeDescriptionDraft('  \n简介正文 \n ')).toBe('简介正文');
+  });
+
+  it('超长 1501 字 → 截 1500 字', () => {
+    expect(normalizeDescriptionDraft('简'.repeat(1501))).toBe('简'.repeat(1500));
+  });
+
+  it('残围栏 "   \\n```" → 空串', () => {
+    expect(normalizeDescriptionDraft('   \n```')).toBe('');
+  });
+
+  it('空串 → 空串', () => {
+    expect(normalizeDescriptionDraft('')).toBe('');
   });
 });

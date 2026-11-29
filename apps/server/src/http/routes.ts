@@ -21,7 +21,7 @@ import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { runBlueprintGate } from '../quality/blueprintGate';
-import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
@@ -43,12 +43,12 @@ import { pickFewShotAndHeldOut } from '../style/sample';
 import type { BlueprintTextFields, ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
 import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate, renderBlueprintText } from '@inkforge/shared';
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
-import { refineDescriptionWithLlm } from '../refine';
+import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
 import { createRoleProvider, pickProviderForRole } from '../llm/factory';
 import { parseBlueprint, parseOutline, parseOutlineTree, type ParsedBlueprint } from '../llm/plainproto';
 import { repairPrompt } from '../quality/l1';
-import { renderBlueprintTask, renderCharacterCards, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask, renderPlannerCharacterBrief } from '../prompts/render';
+import { renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask, renderPlannerCharacterBrief } from '../prompts/render';
 import type { AppConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
 
@@ -504,6 +504,63 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       { bookId },
     );
     reply.send(result);
+  });
+
+  // DEC-2026-1130-01 C 卡：AI 归纳世界观——章节采样+逐章摘要+人物名单→planner→可编辑预览；全程不写库。
+  app.post('/api/books/:bookId/description-suggest', async (req, reply) => {
+    const { bookId } = req.params as { bookId: string };
+    const book = booksRepo.getBook(db, bookId);
+    if (!book) return reply.code(404).send({ error: 'not found' });
+    const body = parseBody(reply, descriptionSuggestSchema, req.body);
+    if (body === null) return;
+
+    // 采样：每章头 800 +（超长时）尾 800，行前缀计入累计；24000 封顶，早章优先；跳过无当前版本/空正文的章。
+    const sampleLines: string[] = [];
+    let sampleLen = 0;
+    for (const ch of chaptersRepo.listChapters(db, bookId)) {
+      if (sampleLen >= 24000) break;
+      if (!ch.currentVersionId) continue;
+      const content = chaptersRepo.getVersion(db, ch.currentVersionId)?.content ?? '';
+      if (content.length === 0) continue;
+      const head = content.slice(0, 800);
+      const tailPart = content.length > 800 ? '……' + content.slice(-800) : '';
+      const line = `【第${ch.chapterNo}章采样】${head}${tailPart}`;
+      sampleLines.push(line);
+      sampleLen += line.length;
+    }
+    const samplesText = sampleLines.join('\n');
+    const summariesText = continuityRepo
+      .listSummaries(db, bookId)
+      .map((s) => `[第${s.chapterNo}章摘要] ${s.summary}`)
+      .join('\n');
+    // 全书视角：listCharacters 含离场人物，state=null 统一短行格式控预算。
+    const charactersText = renderPlannerCharacterBrief(
+      booksRepo.listCharacters(db, bookId).map((c) => ({ name: c.name, baseSetting: c.baseSetting, state: null })),
+    );
+    const taskText = renderDescriptionSuggestTask({ bookTitle: book.title });
+    const slots = [
+      { name: 'samples', content: samplesText, budgetChars: 24000, stable: false, keep: 'head' as const },
+      { name: 'summaries', content: summariesText, budgetChars: 4000, stable: false, keep: 'tail' as const },
+      { name: 'characters', content: charactersText, budgetChars: 1500, stable: false, keep: 'head' as const },
+      { name: 'task', content: taskText, budgetChars: 800, stable: false, keep: 'head' as const },
+    ].filter((s) => s.content !== '');
+    const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+    const assembled = assembleContext(slots, totalBudget);
+
+    const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    const res = await plannerProvider.complete({
+      system: assembled.system,
+      user: assembled.user,
+      temperature: 0.3,
+      topP: 0.9,
+      maxOutputTokens: config.providers.local.maxOutput,
+      timeoutMs: 180000,
+      meta: { step: 'summarize' as const },
+    });
+    const description = normalizeDescriptionDraft(res.text);
+    if (description === '') return reply.code(502).send({ error: 'description suggest failed: empty output' });
+    // 只回草稿供预览；落库仍走 PUT /meta，本端点任何路径不写库。
+    return reply.send({ description });
   });
 
   async function suggestBlueprintCore(bookId: string, chapterNo: number, seed?: z.infer<typeof blueprintSuggestSchema>['seed'], seedBrief?: string): Promise<{ code: number; payload: Record<string, unknown> }> {

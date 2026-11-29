@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIMENSIONS, type ChapterBlueprint } from '@inkforge/shared';
-import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDraft, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
+import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderDraft, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
 import { parseBlueprint, parseOutline } from '../../src/llm/plainproto';
 import { MANDATE_TEXT_PREFIX } from '../../src/pipeline/mandate';
 
@@ -306,5 +306,14 @@ describe('renderPlannerCharacterBrief 格式钉值（DEC-2026-1130-01 A 卡）',
     const out = renderPlannerCharacterBrief([{ name: '甲', baseSetting: '', state: { x: '状'.repeat(73) } }]);
     const stateStr = out.slice(out.indexOf('｜状态 ') + 4);
     expect(stateStr).toHaveLength(80);
+  });
+});
+
+describe('renderDescriptionSuggestTask 三行（DEC-2026-1130-01 C 卡）', () => {
+  it('含任务行、1500 字要求，不含蓝图协议行', () => {
+    const out = renderDescriptionSuggestTask({ bookTitle: '测书' });
+    expect(out).toContain('【任务】为《测书》归纳世界观');
+    expect(out).toContain('不超过 1500 字');
+    expect(out).not.toContain('GOAL:');
   });
 });

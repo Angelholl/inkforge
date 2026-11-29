@@ -363,6 +363,9 @@ export const settingsImportApplySchema = z.object({
 /** 融合门张力对照（Task-03）：不收请求字段，全部服务端取数；optional 兼容空 body。 */
 export const fusionGateAnalyzeSchema = z.object({}).optional();
 
+/** AI 归纳世界观（DEC-2026-1130-01 C 卡）：不收请求字段，optional 兼容空 body。 */
+export const descriptionSuggestSchema = z.object({}).optional();
+
 /**
  * 融合门确认（Task-04）：逐项裁决，全部字段 optional（undefined=该项不动）。
  * styleBinding 三键必填；辅档不重复/dimsSource 规则沿抄 styleBindSchema 既有口径，不另造。

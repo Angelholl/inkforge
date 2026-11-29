@@ -48,6 +48,19 @@ export function getRecentSummaries(db: Database, bookId: string, beforeChapterNo
   }));
 }
 
+/** 全书摘要升序全量（DEC-2026-1130-01 C 卡）：归纳世界观按章先后供稿；行映射与 getRecentSummaries 同构。 */
+export function listSummaries(db: Database, bookId: string): Summary[] {
+  const rows = db
+    .prepare('SELECT * FROM chapter_summaries WHERE book_id = ? ORDER BY chapter_no ASC')
+    .all(bookId) as SummaryRow[];
+  return rows.map((r) => ({
+    chapterNo: r.chapter_no,
+    summary: r.summary,
+    beats: JSON.parse(r.beats_json) as string[],
+    openThreads: JSON.parse(r.open_threads_json) as string[],
+  }));
+}
+
 export function upsertCharacterState(db: Database, input: { characterId: string; chapterNo: number; state: object }): void {
   db.prepare(
     `INSERT INTO character_states(id, character_id, chapter_no, state_json, created_at)

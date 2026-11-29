@@ -105,6 +105,7 @@ function installFetchStub() {
       if (u.includes('/blueprint-suggest')) {
         return jsonResponse({ blueprint: { goal: '建议目标：入城遇阻', beats: ['守卫盘查'], mustHaveBeats: [], bannedTopics: [] }, source: 'llm' });
       }
+      if (u.endsWith('/description-suggest') && init?.method === 'POST') return jsonResponse({ description: '归纳文本甲' });
       const bpPut = u.match(/\/api\/books\/b1\/chapters\/(\d+)\/blueprint\/text$/);
       if (bpPut && init?.method === 'PUT') {
         const body = JSON.parse(String(init.body)) as { title: string; blueprintText: Record<string, string>; targetChars?: number };
@@ -1742,5 +1743,57 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
     expect(body.dimsSource['语言与描写']).toBe('p2');
     expect(body.dimsSource['特色词汇']).toBe('p2');
     expect(body.dimsSource['结构与节奏']).toBe('p2');
+  });
+});
+
+describe('AI 归纳世界观按钮 + dirty 覆盖确认门（DEC-2026-1130-01 C 卡）', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function renderPage() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+  const worldArea = () => screen.getByLabelText('世界观') as HTMLTextAreaElement;
+  const aiButton = () => screen.getByRole('button', { name: 'AI 归纳' });
+
+  it('① 直填：点 AI 归纳 → 编辑区变归纳文本、消息提示保存、不发 /meta PUT', async () => {
+    installFetchStub();
+    renderPage();
+    await waitFor(() => expect(worldArea().value).toBe('旧世界观'));
+    fireEvent.click(aiButton());
+    await waitFor(() => expect(worldArea().value).toBe('归纳文本甲'));
+    expect(screen.getByText(/AI 归纳完成.*保存设定/)).toBeTruthy();
+    expect(calls.some((c) => c.url.endsWith('/api/books/b1/meta') && c.init?.method === 'PUT')).toBe(false);
+  });
+
+  it('② dirty 确认放行：confirm(true) → confirm 被调 1 次、编辑区变归纳文本', async () => {
+    installFetchStub();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+    await waitFor(() => expect(worldArea().value).toBe('旧世界观'));
+    setInput(worldArea(), '手写内容');
+    fireEvent.click(aiButton());
+    await waitFor(() => expect(worldArea().value).toBe('归纳文本甲'));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).toHaveBeenCalledWith('世界观编辑区已有未保存内容，AI 归纳将覆盖当前文本，确定继续？');
+  });
+
+  it('③ dirty 确认拦截：confirm(false) → 编辑区仍手写内容、未发 suggest 请求', async () => {
+    installFetchStub();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+    await waitFor(() => expect(worldArea().value).toBe('旧世界观'));
+    setInput(worldArea(), '手写内容');
+    fireEvent.click(aiButton());
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(worldArea().value).toBe('手写内容');
+    expect(calls.some((c) => c.url.endsWith('/description-suggest'))).toBe(false);
   });
 });

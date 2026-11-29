@@ -144,3 +144,11 @@ export async function refineDescriptionWithLlm(
     truncated: segmentTruncated || reducedText.length > budgetChars,
   };
 }
+
+/**
+ * 简介草稿归一（DEC-2026-1130-01 C 卡）：纯函数，不写库。
+ * trim → 剥首尾代码围栏（首尾 ``` 及可选语言标识）→ trim → slice(0, 1500)。
+ */
+export function normalizeDescriptionDraft(raw: string): string {
+  return raw.trim().replace(/^```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim().slice(0, 1500);
+}

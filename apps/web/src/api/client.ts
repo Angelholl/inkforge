@@ -139,6 +139,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // DEC-2026-1130-01 C 卡：AI 归纳世界观——只回草稿供预览，落库仍走 putBookMeta。
+  descriptionSuggest: (bookId: string) =>
+    req<{ description: string }>(`/api/books/${bookId}/description-suggest`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   // FB-F5-2（DEC-2026-1125-03）：批量蓝图建议——逐章串行、只落蓝图不跑正文
   batchBlueprintSuggest: (bookId: string) =>
     req<{ generated: number; failed: number; items: Array<{ chapterNo: number; ok: boolean; error?: string }> }>(`/api/books/${bookId}/blueprint-suggest/batch`, { method: 'POST' }),

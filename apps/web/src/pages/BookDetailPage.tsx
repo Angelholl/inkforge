@@ -368,6 +368,7 @@ export default function BookDetailPage() {
   const [committing, setCommitting] = useState(false);
   const [queuedRunId, setQueuedRunId] = useState('');
   const [worldText, setWorldText] = useState('');
+  const [describing, setDescribing] = useState(false); // DEC-2026-1130-01 C 卡：AI 归纳在途
   const [outlineText, setOutlineText] = useState('');
   const [newCardName, setNewCardName] = useState('');
   const [newCardSetting, setNewCardSetting] = useState('');
@@ -583,6 +584,22 @@ export default function BookDetailPage() {
       void refetch();
     } catch (e) {
       setMsg(`仿写档案绑定失败：${apiErrorText(e)}`);
+    }
+  };
+
+  // DEC-2026-1130-01 C 卡：AI 归纳世界观——dirty→确认门→只填编辑区、不自动落库；保存仍走「保存设定」。
+  const suggestDescription = async () => {
+    const dirty = worldText.trim() !== '' && worldText !== (book?.description ?? '');
+    if (dirty && !window.confirm('世界观编辑区已有未保存内容，AI 归纳将覆盖当前文本，确定继续？')) return;
+    setDescribing(true);
+    try {
+      const r = await api.descriptionSuggest(bookId);
+      setWorldText(r.description);
+      setMsg('AI 归纳完成：已填入编辑区，请检查后点「保存设定」落库');
+    } catch (e) {
+      setMsg(`AI 归纳失败：${apiErrorText(e)}`);
+    } finally {
+      setDescribing(false);
     }
   };
 
@@ -892,9 +909,12 @@ export default function BookDetailPage() {
             boundId={book?.plotProfileId ?? null}
             onBind={(id) => void bindPlotProfile(id)}
           />
-          <div>
+          <div className="flex gap-2">
             <Button variant="primary" onClick={() => void saveMeta()}>
               保存设定
+            </Button>
+            <Button variant="secondary" disabled={describing} onClick={() => void suggestDescription()}>
+              AI 归纳
             </Button>
           </div>
         </div>

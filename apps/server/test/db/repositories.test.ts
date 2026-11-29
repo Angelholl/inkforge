@@ -354,3 +354,17 @@ describe('getActiveCharacterBriefs + 摘要窗口可选参（DEC-2026-1130-01 A 
     expect(continuityRepo.getContinuitySnapshot(db, bid, 7, 6).summaries.length).toBe(6);
   });
 });
+
+describe('listSummaries 全量升序（DEC-2026-1130-01 C 卡）', () => {
+  it('乱序 upsert 3 章摘要 → 升序全量', () => {
+    const bid = booksRepo.createBook(db, { title: '全量摘要之书' }).id;
+    continuityRepo.upsertChapterSummary(db, { bookId: bid, chapterNo: 3, summary: '摘三', beats: [], openThreads: [] });
+    continuityRepo.upsertChapterSummary(db, { bookId: bid, chapterNo: 1, summary: '摘一', beats: ['b1'], openThreads: ['t1'] });
+    continuityRepo.upsertChapterSummary(db, { bookId: bid, chapterNo: 2, summary: '摘二', beats: [], openThreads: [] });
+    const all = continuityRepo.listSummaries(db, bid);
+    expect(all.map((s) => s.chapterNo)).toEqual([1, 2, 3]);
+    expect(all.map((s) => s.summary)).toEqual(['摘一', '摘二', '摘三']);
+    expect(all[0].beats).toEqual(['b1']);
+    expect(all[0].openThreads).toEqual(['t1']);
+  });
+});
