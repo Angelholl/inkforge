@@ -162,7 +162,12 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
     expect(screen.getByLabelText('跟随：结构与节奏')).toBeTruthy();
     const select = screen.getByLabelText('跟随：结构与节奏') as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['示例主档案', '示例辅档案', '不采用档案风格（按正文走）']);
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      '示例主档案',
+      '示例辅档案',
+      '共存（各档案拼接）',
+      '不采用档案风格（按正文走）',
+    ]);
   });
 
   it('legacySplits 在场：六组逐维 label + 旧结构分裂灰字 + 哨兵项共存', () => {
@@ -197,6 +202,7 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
       '示例主档案',
       '示例辅档案',
+      '共存（各档案拼接）',
       '不采用档案风格（按正文走）',
     ]);
   });
@@ -405,5 +411,58 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect('weights' in sb).toBe(false);
     expect(sb.dimsSource['尺度']).toBe('__none__');
     expect(body.fingerprint).toBe('fp-test');
+  });
+
+  // ===== 共存选项回填（DEC-2026-1129-02）：门内逐维度下拉与书详情高级设置同口径 =====
+
+  it('共存选项 1：门内逐维度下拉出现「共存」选项 + 白话提示行（≥2 绑定档案）', () => {
+    renderDialog();
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
+    const select = screen.getByLabelText('跟随：结构与节奏') as HTMLSelectElement;
+    expect(Array.from(select.options).some((o) => o.value === '__coexist__')).toBe(true);
+    expect(screen.getByText(/共存＝该维文本按绑定序（主→辅）拼接各勾选档案的非空文本/)).toBeTruthy();
+  });
+
+  it('共存选项 2：选「共存」确认 → confirm body 该维=__coexist__（服务端 schema 已白名单哨兵）', () => {
+    const { onConfirm } = renderDialog();
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
+    fireEvent.change(screen.getByLabelText('跟随：结构与节奏'), { target: { value: '__coexist__' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认并开始生成' }));
+    const sb = onConfirm.mock.calls[0][0].styleBinding!;
+    expect(sb.dimsSource['结构与节奏']).toBe('__coexist__');
+    expect(sb.dimsSource['尺度']).toBe('sp1'); // 其余维不受牵连
+  });
+
+  it('共存选项 3：存量哨兵回显不悬空：dimsSource 已=__coexist__ 的维下拉选中共存而非空白', () => {
+    renderDialog({
+      report: {
+        ...report,
+        binding: {
+          ...report.binding,
+          styleBinding: { ...report.binding.styleBinding!, dimsSource: { 结构与节奏: '__coexist__', 尺度: 'sp1' } },
+        },
+      },
+    });
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
+    const select = screen.getByLabelText('跟随：结构与节奏') as HTMLSelectElement;
+    expect(select.value).toBe('__coexist__');
+    // 单档案 + 存量哨兵的兜底口径：哨兵值在场即渲染共存选项（防悬空空白）
+    expect(Array.from(select.options).some((o) => o.value === '__coexist__')).toBe(true);
+  });
+
+  it('共存选项 4：单档案无哨兵 → 不渲染共存选项（与书详情口径一致）', () => {
+    renderDialog({
+      report: {
+        ...report,
+        binding: {
+          ...report.binding,
+          styleBinding: { primaryProfileId: 'sp1', auxProfileIds: [], dimsSource: { 结构与节奏: 'sp1' } },
+        },
+      },
+    });
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
+    const select = screen.getByLabelText('跟随：结构与节奏') as HTMLSelectElement;
+    expect(Array.from(select.options).some((o) => o.value === '__coexist__')).toBe(false);
+    expect(screen.queryByText(/共存＝该维文本按绑定序/)).toBeNull();
   });
 });

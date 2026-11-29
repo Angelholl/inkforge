@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState } from 'react';
 import type { FusionAClassRowDto, FusionGateConfirmBody, FusionGateReportDto, FusionTensionDto } from '@inkforge/shared';
-import { DIM_SOURCE_NONE } from '@inkforge/shared';
+import { DIM_SOURCE_COEXIST, DIM_SOURCE_NONE } from '@inkforge/shared';
 import { Button } from './ui';
 import { checkboxBase, selectBase } from './Field';
 import { STALE_GATE_MESSAGE } from '../fusionGate';
@@ -73,6 +73,8 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
   const styleIds = binding.styleBinding
     ? [binding.styleBinding.primaryProfileId, ...binding.styleBinding.auxProfileIds]
     : [];
+  // 共存选项渲染条件（DEC-2026-1129-02）：≥2 绑定档案（与书详情高级设置同口径）；存量哨兵值兜底渲染，防下拉悬空空白
+  const canCoexist = styleIds.length >= 2 || Object.values(dimsSource).includes(DIM_SOURCE_COEXIST);
 
   const buildBody = (): FusionGateConfirmBody => {
     const body: FusionGateConfirmBody = {};
@@ -302,11 +304,15 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
                               {nameOf(id)}
                             </option>
                           ))}
+                          {canCoexist && <option value={DIM_SOURCE_COEXIST}>共存（各档案拼接）</option>}
                           <option value={DIM_SOURCE_NONE}>不采用档案风格（按正文走）</option>
                         </select>
                       </label>
                     ))}
                   </div>
+                  {canCoexist && (
+                    <p className="mt-2 text-xs text-muted">共存＝该维文本按绑定序（主→辅）拼接各勾选档案的非空文本，重复段去重。</p>
+                  )}
                   {Object.entries(binding.styleBinding?.legacySplits ?? {}).map(([dim, text]) => (
                     <p key={dim} className="mt-1 text-xs text-faint">{dim}：{text}</p>
                   ))}
