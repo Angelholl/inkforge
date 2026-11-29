@@ -145,7 +145,9 @@ const BUDGETS_REWRITE: RewriteBudgets = {
   factBaseline: 1000,
   task: 800,
 };
-const BUDGETS_PLANNER: PlannerBudgets = { hardRules: 300, continuity: 3000, prevTail: 4000, task: 800 }; // task 800：协议行占 ~210，世界观走独立 2000 槽（DEC-2026-1125-03） // DEC-2026-1130-01 A 卡：continuity 3000（摘要窗口 6）、prevTail 4000 keep tail（章尾承接）
+// task 800：协议行占 ~210，世界观走独立 2000 槽（DEC-2026-1125-03）
+// DEC-2026-1130-01 A 卡：continuity 3000（planner 摘要窗口 6）、prevTail 4000 keep tail（章尾承接）
+const BUDGETS_PLANNER: PlannerBudgets = { hardRules: 300, continuity: 3000, prevTail: 4000, task: 800 };
 // DEC-2026-1120-04① 同步扩槽（blueprint-suggest / outline-tree-suggest 槽）
 const BUDGETS_OUTLINE: OutlineBudgets = { hardRules: 300, worldview: 20000, characters: 8000, outline: 8000, task: 600 }; // worldview 20000：DEC-2026-1121-01
 

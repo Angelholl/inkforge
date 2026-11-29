@@ -180,7 +180,8 @@ export function getContinuitySnapshot(
 
 /**
  * planner 人物槽数据来源（DEC-2026-1130-01 A 卡）：写第 chapterNo 章时未下线的在册人物，
- * 附 base_setting 与 chapter_no < chapterNo 的最新一章状态。参数序 (chapterNo, bookId, chapterNo)。
+ * 附 base_setting 与 chapter_no < chapterNo 的最新一章状态。
+ * SQL 占位符绑定序：(chapterNo, bookId, chapterNo)——对应 3 个 ? 出现顺序。
  */
 export function getActiveCharacterBriefs(
   db: Database,
