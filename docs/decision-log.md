@@ -942,3 +942,20 @@ verify: server 721/web 234/shared 34 全绿亲跑；双轴评审合规。Refs: D
 **执行留痕补记二（2026-11-29，C1 落地）：** ①对照 run 已 done（4774→2395→2156，gate rewrite→rewrite→needs_human，三轮 L0 唯一硬挂项=length，finishReason 全 end_turn）；C0 全套读数（七章 dump+stats.json+sensitive-handler 对照报告）落会话可视化目录。②**事实校准：** 拍板原文「前六章繁体/生成简体」与库内实态相反——前六章/261KB 原文/绑定三档案/档案库/摘要全链均简体为主，仅前六章含零星繁体残留（後/麼/裡/髮/鬆，0.2%–1.4%）；生成版繁残留为零。C2 语义据此定为「草稿脚本须与参考语料主导脚本一致」（自适应方向，不锁死繁体）。③C1 已落地：weights 字段/legacy 双分支/Σ=100 校验整套退役，merge 步骤 3 恒等权（六轴=平均、席位=均分余数绑定序），张力行占比=落点归 none（无把手行保留），迁移 0017 删 weights_json（真库副本演练 3 绑定行 dims_json 完整保留）；指纹因 StyleBinding 去 weights 键必变——存量未确认门首次 confirm 409，GET 刷新即新指纹，预期行为。④**DEC-2026-1117-05 条款修正（按拍板④以执行留痕补记承载，不改原条文）：** 该决策「贡献维数计权」及 Σ=100 比例体系自此废止，混合档案融合恒按绑定档案全集均分；原条文中与 weights 加权/legacy 计权相关的硬红线条款一并退役，dimsSource 每维语义不受影响。
 
 verify: docs-only 归档；诊断证据链=DB 运行时留痕+code-reader 卡+critic 卡。Refs: DEC-2026-1129-01
+
+## DEC-2026-1129-02 [OWNER] 融合门「逐维度」下拉回填「共存」选项+存量哨兵空白修复（2026-11-29）
+
+**背景：** owner 实测生成前融合门时两问：①门内「文风配方→逐维度选跟随哪本档案」面板每维下拉为何没有「共存」选项；②门内不调整时书详情高级设置是否仍自动生效。主模型查证：门内下拉系 Task-05 MVP 产物早于共存功能（DEC-2026-1118-03 范围仅覆盖书详情高级设置 select），此后历次门内改造（白话化/张力三选/weights 退役）均未回填，属覆盖缺口而非语义排除；且服务端 fusionGateConfirmSchema 规则 5 早已白名单 `__coexist__` 哨兵（schemas.ts），回填纯前端。连带发现：dimsSource 某维已=__coexist__ 时门内该维下拉悬空空白（值无匹配 option），手动动该下拉会把共存静默覆盖。问题②答复=门内「保持现状」+张力行不动 → confirm body 不带 styleBinding → 服务端 applyFusionConfirm skip → 书绑定原样生效（merge 共存维照常拼接），不构成缺陷。
+
+**拍板：** owner 单字拍板「补」——门内下拉回填共存选项+修空白显示，主模型亲执（11-29 分工令），随 weights 退役批后追加。
+
+**实现要点：**
+1. FusionGateDialog 逐维度面板 select 追加「共存（各档案拼接）」option；渲染条件 `canCoexist = 绑定档案≥2 || 该维现值=哨兵`——前半与书详情高级设置同口径，后半为存量哨兵兜底（防单档案+哨兵的悬空空白复现）。
+2. 面板追加白话提示行「共存＝该维文本按绑定序（主→辅）拼接各勾选档案的非空文本，重复段去重。」（canCoexist 时渲染），文案与书详情一致。
+3. 后端零改动（schema/merge 均已原生消费哨兵）；张力行「偏档案」下拉不加共存（冲突裁决语义=跟随指定档案，共存语义与之正交）。
+4. 测试：既有两处 options 钉值补共存项；净增 4 用例（共存选项+提示行在场/选共存 confirm 落 `__coexist__` 且其余维不牵连/存量哨兵回显不空白/单档案负例不渲染）。
+5. **附带存量直修两枚（上批 cca9434 verify 声称与实态不符的漏网，本批验证链复跑暴露）**：BookDetailPage.tsx:188 死变量 np（eslint no-unused-vars 报错）删除；packages/shared/test/fusion.test.ts 六个 fusion 类型误从 ../src/api 导入（真身 ../src/fusion，TS2305 六连报）+类型解析后暴露三处结构钉值错（dimsSource 可选链/styleBinding 非空断言/FusionAClassRowDto 补两键）；BookDetailPage.test.tsx:1605 HTMLElement 缺 disabled 键补 HTMLButtonElement 收窄（TS2339）。
+
+**验证链（主模型亲跑）：** lint exit0（修存量后）；typecheck 全 workspace exit0（修存量后）；全量测试 server 741/web 239/shared 35 全绿（基线 741/235/35，web +4 只增不减）；build web 绿（6.29s）；audit --prod 零漏洞（prod 面无新增，dev 工具链 6 条上游漂移沿用 11-29 记录）；冒烟 dev 8787 health 200；secret 扫描净。三提交 7ba2d1b（特性）/8ead909（web 存量）/386bdc0（shared 存量），均未推，累计 24 枚等 owner 点头。code-review 双轴评审见执行留痕补记。GUI 未实测（owner 批次收口一次测）——实测点位：门内逐维度下拉出现「共存」（≥2 档案）/存量共存维不再空白/选共存确认后生成该维拼接生效。
+
+**执行留痕补记（2026-11-29，双轴评审+直修）：** code-review 双轴（基线 21b82e9）结果——Standards 零硬违规，两条 judgement call：①「共存选项渲染条件+option 文案」两 UI 重复且判定已分化（门组件有哨兵兜底支、书详情无）→ 文案常量收拢挂 backlog 不动刀，条件差异经核实系有意设计（书详情 toggle/save 会把哨兵键回落主，门内 binding 只读快照不归一），已在 da13cb6 注释钉明；②Primitive Obsession 轻微（存量哨兵字符串，DIM_SOURCE_* 常量已缓解）不处理。Spec 轴一个实质缺口=「<2 档案+存量哨兵」兜底支无直接测试（原用例走双档案夹具未钉住 || 右支）→ 直修落 da13cb6：共存选项 5 用例补钉（单档案+哨兵→选项在场/回显不空白/提示行在场），附带 canCoexist 口径差异注释。直修后复跑：lint/typecheck exit0、全量 server741/web240/shared35 全绿（web +1）。终态四提交 7ba2d1b/8ead909/386bdc0/da13cb6 未推，累计 25 枚等 owner 点头。
