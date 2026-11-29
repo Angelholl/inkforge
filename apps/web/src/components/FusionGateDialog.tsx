@@ -73,7 +73,8 @@ export default function FusionGateDialog({ report, tension, analyzing, busy, err
   const styleIds = binding.styleBinding
     ? [binding.styleBinding.primaryProfileId, ...binding.styleBinding.auxProfileIds]
     : [];
-  // 共存选项渲染条件（DEC-2026-1129-02）：≥2 绑定档案（与书详情高级设置同口径）；存量哨兵值兜底渲染，防下拉悬空空白
+  // 共存选项渲染条件（DEC-2026-1129-02）：≥2 绑定档案与书详情高级设置同口径；哨兵兜底支系门组件独有——
+  // 书详情在失勾/保存时会把哨兵键回落主（无 <2 档案+哨兵形态），门内 binding 为只读快照不做归一，故须防存量哨兵悬空空白
   const canCoexist = styleIds.length >= 2 || Object.values(dimsSource).includes(DIM_SOURCE_COEXIST);
 
   const buildBody = (): FusionGateConfirmBody => {

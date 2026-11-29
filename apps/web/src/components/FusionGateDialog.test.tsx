@@ -465,4 +465,21 @@ describe('FusionGateDialog（Task-05 门组件）', () => {
     expect(Array.from(select.options).some((o) => o.value === '__coexist__')).toBe(false);
     expect(screen.queryByText(/共存＝该维文本按绑定序/)).toBeNull();
   });
+
+  it('共存选项 5：单档案+存量哨兵 → 兜底支单独生效，共存选项在场且回显不空白（评审补钉）', () => {
+    renderDialog({
+      report: {
+        ...report,
+        binding: {
+          ...report.binding,
+          styleBinding: { primaryProfileId: 'sp1', auxProfileIds: [], dimsSource: { 结构与节奏: '__coexist__' } },
+        },
+      },
+    });
+    fireEvent.click(screen.getByLabelText('文风调整：逐维度选跟随哪本档案'));
+    const select = screen.getByLabelText('跟随：结构与节奏') as HTMLSelectElement;
+    expect(Array.from(select.options).some((o) => o.value === '__coexist__')).toBe(true);
+    expect(select.value).toBe('__coexist__');
+    expect(screen.getByText(/共存＝该维文本按绑定序/)).toBeTruthy();
+  });
 });
