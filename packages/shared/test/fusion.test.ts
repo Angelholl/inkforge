@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DIM_SOURCE_COEXIST, DIM_SOURCE_NONE } from '../src/api';
-import type { FusionAClassRowDto, FusionGateConfirmBody, FusionGateConfirmResult, FusionGateReportDto, FusionTensionDto, StyleBindingDto, StyleBindBody, TensionRowDto } from '../src/api';
+import type { StyleBindingDto, StyleBindBody } from '../src/api';
+import type { FusionAClassRowDto, FusionGateConfirmBody, FusionGateConfirmResult, FusionGateReportDto, FusionTensionDto, TensionRowDto } from '../src/fusion';
 
 /**
  * weights 退役（DEC-2026-1129-01④）后的共享类型面钉值：
@@ -57,7 +58,7 @@ describe('shared/api 风格绑定契约面（weights 退役后）', () => {
     expect('weights' in legacy).toBe(false);
     expect('weights' in modern).toBe(false);
     expect(unbind.profileId).toBeNull();
-    expect(modern.dimsSource['对白']).toBe('__coexist__');
+    expect(modern.dimsSource?.['对白']).toBe('__coexist__');
   });
 
   it('StyleBindingDto：三键必填 + legacySplits 读时诊断可选，无 weights 键', () => {
@@ -92,7 +93,7 @@ describe('shared/api 风格绑定契约面（weights 退役后）', () => {
     expect(Object.keys(report.binding).sort()).toEqual(
       ['imitationProfileId', 'plotProfileId', 'profileNames', 'snapshotPresent', 'styleBinding', 'styleFewshotOn', 'spectrumProfileId'].sort(),
     );
-    expect('weights' in (report.binding.styleBinding as Record<string, unknown>)).toBe(false);
+    expect('weights' in report.binding.styleBinding!).toBe(false);
     expect('landingMandateJson' in report.binding).toBe(false);
   });
 
@@ -119,6 +120,8 @@ describe('shared/api 风格绑定契约面（weights 退役后）', () => {
       verdict: 'fully-carried',
       removable: true,
       preset: 'strip',
+      strippableLines: [],
+      residualLines: [],
     };
     expect(aRow.verdict).toBe('fully-carried');
   });
