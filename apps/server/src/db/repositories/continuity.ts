@@ -138,6 +138,7 @@ export function getContinuitySnapshot(
   db: Database,
   bookId: string,
   chapterNo: number,
+  summaryLimit = 3, // DEC-2026-1130-01 A 卡：planner 传 6；QC/summarize 不传 → 默认 3 行为不变
 ): { characters: Array<{ name: string; state: object }>; offlined: Array<{ name: string; fromChapter: number }>; openForeshadowings: Foreshadowing[]; summaries: Summary[] } {
   // 角色：仅取 < chapterNo 的最新一章状态
   const charRows = db
@@ -160,8 +161,35 @@ export function getContinuitySnapshot(
     characters: charRows.map((r) => ({ name: r.name, state: JSON.parse(r.state_json) as object })),
     offlined: offlinedRows,
     openForeshadowings: openRows,
-    summaries: getRecentSummaries(db, bookId, chapterNo),
+    summaries: getRecentSummaries(db, bookId, chapterNo, summaryLimit),
   };
+}
+
+/**
+ * planner 人物槽数据来源（DEC-2026-1130-01 A 卡）：写第 chapterNo 章时未下线的在册人物，
+ * 附 base_setting 与 chapter_no < chapterNo 的最新一章状态。参数序 (chapterNo, bookId, chapterNo)。
+ */
+export function getActiveCharacterBriefs(
+  db: Database,
+  bookId: string,
+  chapterNo: number,
+): Array<{ name: string; baseSetting: string; state: object | null }> {
+  const rows = db
+    .prepare(
+      `SELECT c.name, c.base_setting, cs.state_json
+       FROM characters c
+       LEFT JOIN character_states cs ON cs.character_id = c.id
+         AND cs.chapter_no = (SELECT MAX(cs2.chapter_no) FROM character_states cs2
+                       WHERE cs2.character_id = c.id AND cs2.chapter_no < ?)
+       WHERE c.book_id = ? AND (c.offline_from_chapter IS NULL OR c.offline_from_chapter > ?)
+       ORDER BY c.created_at`,
+    )
+    .all(chapterNo, bookId, chapterNo) as Array<{ name: string; base_setting: string; state_json: string | null }>;
+  return rows.map((r) => ({
+    name: r.name,
+    baseSetting: r.base_setting,
+    state: r.state_json === null ? null : (JSON.parse(r.state_json) as object),
+  }));
 }
 
 /** 渲染连续性快照为 L1/重写用的纯文本基线。 */

@@ -26,31 +26,51 @@ export function renderDraft(input: { chapterNo: number; targetChars: number; wor
 }
 
 /**
+ * baseSetting 展平（DEC-2026-1130-01 A 卡）：JSON object → 逐 entry「k: v」以「；」连接；
+ * 非 object / 解析失败 → trim 后原文；空 / '{}' → ''。从 renderCharacterCards 原样抽出，对外输出逐字节不变。
+ */
+function settingSummary(raw: string): string {
+  const text = (raw ?? '').trim();
+  if (!text || text === '{}') return '';
+  try {
+    const obj = JSON.parse(text) as Record<string, unknown>;
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      return Object.entries(obj)
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .join('；');
+    }
+    return text;
+  } catch {
+    return text;
+  }
+}
+
+/**
  * 人物卡渲染：每卡一块「【人物卡】姓名 + 设定行」。
  * baseSetting 为 JSON 对象 → 逐 entry「k: v」以「；」连接；'{}' → 仅名字行；非法 JSON → trim 后原文。
  * 空数组返回空串（调用方据此跳过 characters 槽）。
  */
 export function renderCharacterCards(cards: Array<{ name: string; baseSetting: string }>): string {
   const blocks = cards.map((c) => {
-    let setting = '';
-    const raw = (c.baseSetting ?? '').trim();
-    if (raw && raw !== '{}') {
-      try {
-        const obj = JSON.parse(raw) as Record<string, unknown>;
-        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-          setting = Object.entries(obj)
-            .map(([k, v]) => `${k}: ${String(v)}`)
-            .join('；');
-        } else {
-          setting = raw;
-        }
-      } catch {
-        setting = raw;
-      }
-    }
+    const setting = settingSummary(c.baseSetting);
     return setting ? `【人物卡】${c.name}\n${setting}` : `【人物卡】${c.name}`;
   });
   return blocks.join('\n');
+}
+
+/**
+ * planner 人物槽渲染（DEC-2026-1130-01 A 卡）：在册人物名单 + 设定摘要 + 最新状态，每人一行。
+ * identity 取 settingSummary 前 60 字、state JSON 前 80 字；空数组 → ''（调用方据此跳过槽）。
+ */
+export function renderPlannerCharacterBrief(cards: Array<{ name: string; baseSetting: string; state: object | null }>): string {
+  if (cards.length === 0) return '';
+  const lines = ['【在册人物】'];
+  for (const c of cards) {
+    const identity = settingSummary(c.baseSetting).slice(0, 60);
+    const stateStr = c.state ? JSON.stringify(c.state).slice(0, 80) : '';
+    lines.push(`【人物】${c.name}${identity ? `｜${identity}` : ''}${stateStr ? `｜状态 ${stateStr}` : ''}`);
+  }
+  return lines.join('\n');
 }
 
 /** qc 步输出协议块：评审任务 + 七维度清单 + 输出格式与示例 + 负约束。不嵌入正文（正文由槽承载）。 */
@@ -204,6 +224,9 @@ export function renderBlueprintTask(args: {
     `HOOK: 结尾钩子一句`,
     `LANDING: 本章落地格，形态为 H（场景）或 L（场景），场景写具体人物事件`,
     `不要输出 JSON、markdown 代码块或任何解释；不要复述前文情节；每行前缀必须为 GOAL:/BEATS 条目/HOOK:/LANDING: 之一`,
+    `【剧情承接】本章蓝图必须承接上一章末尾钩子与悬念推进剧情，不得与前文脱节。`,
+    `【人物一致】人物言行动机必须符合其最新角色状态与设定，不得让已下线人物登场。`,
+    `【伏笔节奏】未回收伏笔为可选素材，本章至多推进或回收 1-2 条，选与本章目标最相关者，其余不要融入本章。`,
     `【上一章末尾摘录】${tailExcerpt(args.prevTail, 30) || '（无）'}`,
     `【连续性摘要】${headExcerpt(args.continuityText, 30) || '（无）'}`,
   ].join('\n');

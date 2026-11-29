@@ -47,7 +47,7 @@ import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThresho
 import { createRoleProvider, pickProviderForRole } from '../llm/factory';
 import { parseBlueprint, parseOutline, parseOutlineTree, type ParsedBlueprint } from '../llm/plainproto';
 import { repairPrompt } from '../quality/l1';
-import { renderBlueprintTask, renderCharacterCards, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask } from '../prompts/render';
+import { renderBlueprintTask, renderCharacterCards, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask, renderPlannerCharacterBrief } from '../prompts/render';
 import type { AppConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
 
@@ -511,7 +511,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     const prevChapter = chaptersRepo.getChapter(db, bookId, chapterNo - 1);
     const prevVersion = prevChapter?.currentVersionId ? chaptersRepo.getVersion(db, prevChapter.currentVersionId) : undefined;
     const prevTail = prevVersion?.content ?? '';
-    const continuityText = continuityRepo.renderSnapshotText(continuityRepo.getContinuitySnapshot(db, bookId, chapterNo));
+    const snapshot = continuityRepo.getContinuitySnapshot(db, bookId, chapterNo, 6); // DEC-2026-1130-01：planner 专用摘要窗口
+    const continuityText = continuityRepo.renderSnapshotText(snapshot);
     // 注入面（本轮钉死）：绑定仿写档案时结构摘要入 planner 槽；drafter 不注入（Pagekin 红线：参考不混入正文）
     const imitationBrief = (() => {
       if (!book.imitationProfileId) return '';
@@ -534,6 +535,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     const outlineCardBrief = outlineCard
       ? `【本章大纲卡】\n${renderOutlineCardSchedule([outlineCard])}` // 复用 renderOutlineCardSchedule，产出 "第a-b章 卡题：body"
       : '';
+    // DEC-2026-1130-01 A 卡：planner 人物槽——在册人物（写第 N 章时未下线）名单+设定摘要+最新状态
+    const plannerCharactersBrief = renderPlannerCharacterBrief(continuityRepo.getActiveCharacterBriefs(db, bookId, chapterNo));
 
     const taskText = renderBlueprintTask({
       chapterNo,
@@ -551,7 +554,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       ...(spectrumBrief ? [{ name: 'spectrumReference', content: spectrumBrief, budgetChars: 1500, stable: false, keep: 'head' as const }] : []),
       ...(outlineCardBrief ? [{ name: 'outlineCard', content: outlineCardBrief, budgetChars: 600, stable: false, keep: 'head' as const }] : []),
       ...(worldviewBrief ? [{ name: 'worldview', content: worldviewBrief, budgetChars: 2000, stable: true, keep: 'head' as const }] : []),
-      { name: 'prevTail', content: prevTail, budgetChars: b.prevTail, stable: false, keep: 'head' as const },
+      ...(plannerCharactersBrief ? [{ name: 'plannerCharacters', content: plannerCharactersBrief, budgetChars: 1500, stable: false, keep: 'head' as const }] : []),
+      { name: 'prevTail', content: prevTail, budgetChars: b.prevTail, stable: false, keep: 'tail' as const },
       ...(seedBrief ? [{ name: 'seedText', content: seedBrief, budgetChars: 3000, stable: false, keep: 'head' as const }] : []),
       { name: 'task', content: taskText, budgetChars: b.task, stable: false, keep: 'head' as const },
     ];

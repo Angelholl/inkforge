@@ -7,6 +7,9 @@ import { buildApp } from '../../src/app';
 import { openDb } from '../../src/db/open';
 import { createDefaultMockProvider, createMockProvider, type MockScript } from '../../src/llm/mock';
 import { upsertBlueprint } from '../../src/db/repositories/chapters';
+import * as booksRepo from '../../src/db/repositories/books';
+import * as chaptersRepo from '../../src/db/repositories/chapters';
+import * as continuityRepo from '../../src/db/repositories/continuity';
 import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
 
 // 行文样：GOAL/BEATS/HOOK 协议（parseBlueprint 兼容；mustHaveBeats 恒 []——确定性叠加不靠模型）
@@ -383,5 +386,98 @@ describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
     const user = h.plannerCalls[0].user as string;
     expect(user).toContain('头部存活标');
     expect(user).not.toContain('尾部牺牲标');
+  });
+});
+
+describe('planner 注入面扩容（DEC-2026-1130-01 A 卡）', () => {
+  type Harness = {
+    app: Awaited<ReturnType<typeof buildApp>>;
+    bookId: string;
+    plannerCalls: CompletionRequest[];
+  };
+  let h: Harness;
+
+  afterEach(async () => { await h?.app.close(); });
+
+  const makeHarness = async (): Promise<Harness> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-bp-inject-'));
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: path.join(dir, 'srv'),
+    });
+    const plannerCalls: CompletionRequest[] = [];
+    const inner = createMockProvider({ summarize: { text: BLUEPRINT_TEXT } });
+    const plannerProvider: LlmProvider = {
+      async complete(req) { plannerCalls.push(req); return inner.complete(req); },
+    };
+    const db = openDb(path.join(config.dataDir, 'inkforge.db'));
+    const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
+
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '注入面扩容测书' } });
+    expect(created.statusCode).toBe(201);
+    const bookId = (created.json() as { id: string }).id;
+
+    const amei = (await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '阿美', baseSetting: '{"身份":"主角"}' } })).json() as { id: string };
+    expect(amei.id).toBeTruthy();
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '房东', baseSetting: '{"身份":"房东"}' } });
+    const passerby = (await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '过客甲' } })).json() as { id: string };
+    // 过客甲第 2 章起下线：updateCharacterSchema 不含 offlineFromChapter（卡外 schemas.ts 禁改）→ 走仓储直写
+    booksRepo.updateCharacter(db, bookId, passerby.id, { offlineFromChapter: 2 });
+
+    // 第 1..8 章摘要，各含独占标记；写第 9 章时窗口 6 = 第 3..8 章
+    for (let n = 1; n <= 8; n++) {
+      continuityRepo.upsertChapterSummary(db, { bookId, chapterNo: n, summary: `摘${n}标`, beats: [], openThreads: [] });
+    }
+
+    // 第 1 章正文 > 4000：头部标 + 5000 字填充 + 尾部标，keep 'tail' 截掉头部
+    chaptersRepo.importOriginalChapters(db, {
+      bookId,
+      chapters: [{ title: '第1章', content: `头部存活标${'填'.repeat(5000)}尾部存活标` }],
+    });
+
+    return { app, bookId, plannerCalls };
+  };
+
+  const suggestUser = async (chapterNo: number): Promise<string> => {
+    const sug = await h.app.inject({ method: 'POST', url: `/api/books/${h.bookId}/blueprint-suggest`, payload: { chapterNo } });
+    expect(sug.statusCode).toBe(200);
+    return h.plannerCalls[h.plannerCalls.length - 1].user as string;
+  };
+
+  it('① prevTail keep tail + 4000 预算：尾部存活、头部被切', async () => {
+    h = await makeHarness();
+    const user = await suggestUser(2);
+    expect(user).toContain('尾部存活标');
+    expect(user).not.toContain('头部存活标');
+  });
+
+  it('② 人物槽在场 + 离场排除（离场者仅留在 continuity 的已下线行）', async () => {
+    h = await makeHarness();
+    const user = await suggestUser(2);
+    expect(user).toContain('【在册人物】');
+    expect(user).toContain('【人物】阿美');
+    expect(user).not.toContain('【人物】过客甲');
+    expect(user).toContain('[已下线] 过客甲（第2章起退场，不得再登场）');
+  });
+
+  it('③ 槽序钉死：人物槽在 prevTail 之前', async () => {
+    h = await makeHarness();
+    const user = await suggestUser(2);
+    expect(user.indexOf('【在册人物】')).toBeLessThan(user.indexOf('尾部存活标'));
+  });
+
+  it('④ 摘要窗口 6：8 条摘要取最近 6（第 3..8 章）', async () => {
+    h = await makeHarness();
+    const user = await suggestUser(9);
+    expect(user).toContain('摘3标');
+    expect(user).not.toContain('摘2标');
+  });
+
+  it('⑤ task 三行指令在场', async () => {
+    h = await makeHarness();
+    const user = await suggestUser(2);
+    expect(user).toContain('【剧情承接】');
+    expect(user).toContain('【人物一致】');
+    expect(user).toContain('【伏笔节奏】');
   });
 });

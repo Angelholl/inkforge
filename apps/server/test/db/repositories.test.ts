@@ -331,3 +331,26 @@ describe('融合门 gen_gate_json（规格 §3.5）', () => {
     expect(booksRepo.parseGenGate('42')).toBeNull(); // 非对象
   });
 });
+
+describe('getActiveCharacterBriefs + 摘要窗口可选参（DEC-2026-1130-01 A 卡）', () => {
+  it('在场/离场/最新状态与默认窗口 3、planner 窗口 6', () => {
+    const bid = booksRepo.createBook(db, { title: '人物简报之书' }).id;
+    const a = booksRepo.createCharacter(db, bid, { name: '甲', baseSetting: '{"身份":"主角"}' });
+    booksRepo.createCharacter(db, bid, { name: '乙', baseSetting: '{"身份":"配角"}' });
+    const c = booksRepo.createCharacter(db, bid, { name: '丙' });
+    booksRepo.updateCharacter(db, bid, c.id, { offlineFromChapter: 5 });
+    continuityRepo.upsertCharacterState(db, { characterId: a.id, chapterNo: 3, state: { 位置: '书房' } });
+
+    const briefs = continuityRepo.getActiveCharacterBriefs(db, bid, 7);
+    expect(briefs).toHaveLength(2);
+    expect(briefs.map((b) => b.name)).not.toContain('丙');
+    expect(briefs.find((b) => b.name === '甲')!.state).toEqual({ 位置: '书房' });
+    expect(briefs.find((b) => b.name === '乙')!.state).toBeNull();
+
+    for (let n = 1; n <= 8; n++) {
+      continuityRepo.upsertChapterSummary(db, { bookId: bid, chapterNo: n, summary: `摘${n}`, beats: [], openThreads: [] });
+    }
+    expect(continuityRepo.getContinuitySnapshot(db, bid, 7).summaries.length).toBe(3);
+    expect(continuityRepo.getContinuitySnapshot(db, bid, 7, 6).summaries.length).toBe(6);
+  });
+});

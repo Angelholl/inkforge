@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIMENSIONS, type ChapterBlueprint } from '@inkforge/shared';
-import { LANDING_POOL_BUDGET_CHARS, renderCharacterCards, renderDraft, renderHardRules, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
+import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDraft, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
 import { parseBlueprint, parseOutline } from '../../src/llm/plainproto';
 import { MANDATE_TEXT_PREFIX } from '../../src/pipeline/mandate';
 
@@ -269,5 +269,42 @@ describe('renderCharacterCards 契约', () => {
       const out = renderTaskSummaryBlock({ mustHaveBeats: [beatH], styleRulesText: '短句为主。', landingWords: pool });
       expect(out.indexOf('【文风铁则】')).toBeLessThan(out.indexOf('【显性词参考】'));
     });
+  });
+});
+
+describe('renderBlueprintTask 承接/人物/伏笔节奏三行（DEC-2026-1130-01 A 卡）', () => {
+  it('三行在场且位于摘录行之前', () => {
+    const out = renderBlueprintTask({ chapterNo: 2, bookTitle: '测书', prevTail: '', continuityText: '' });
+    expect(out).toContain('【剧情承接】');
+    expect(out).toContain('【人物一致】');
+    expect(out).toContain('【伏笔节奏】');
+    expect(out.indexOf('【伏笔节奏】')).toBeLessThan(out.indexOf('【上一章末尾摘录】'));
+    expect(out).toContain('【上一章末尾摘录】');
+  });
+});
+
+describe('renderPlannerCharacterBrief 格式钉值（DEC-2026-1130-01 A 卡）', () => {
+  it('逐字输出：首行 + 每人一行（identity/状态按非空追加）', () => {
+    const out = renderPlannerCharacterBrief([
+      { name: '阿美', baseSetting: '{"身份":"房东侄女"}', state: { 位置: '阁楼' } },
+      { name: '路人甲', baseSetting: '', state: null },
+    ]);
+    expect(out).toBe('【在册人物】\n【人物】阿美｜身份: 房东侄女｜状态 {"位置":"阁楼"}\n【人物】路人甲');
+  });
+
+  it('空数组 → 空串', () => {
+    expect(renderPlannerCharacterBrief([])).toBe('');
+  });
+
+  it('identity 截取前 60 字', () => {
+    const out = renderPlannerCharacterBrief([{ name: '甲', baseSetting: '角'.repeat(61), state: null }]);
+    const identity = out.slice(out.indexOf('｜') + 1);
+    expect(identity).toHaveLength(60);
+  });
+
+  it('state 序列化截取前 80 字', () => {
+    const out = renderPlannerCharacterBrief([{ name: '甲', baseSetting: '', state: { x: '状'.repeat(73) } }]);
+    const stateStr = out.slice(out.indexOf('｜状态 ') + 4);
+    expect(stateStr).toHaveLength(80);
   });
 });
