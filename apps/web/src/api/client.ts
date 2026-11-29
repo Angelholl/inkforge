@@ -135,7 +135,7 @@ export const api = {
   importSettingsApply: (body: SettingsImportApplyBody) =>
     req<SettingsImportApplyResult>('/api/settings-import/apply', { method: 'POST', body: JSON.stringify(body) }),
   suggestBlueprint: (bookId: string, body: BlueprintSuggestBody) =>
-    req<{ blueprint: ChapterBlueprint; source: 'llm' | 'manual' }>(`/api/books/${bookId}/blueprint-suggest`, {
+    req<{ blueprint: ChapterBlueprint; source: 'llm' | 'manual'; warnings?: string[] }>(`/api/books/${bookId}/blueprint-suggest`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),

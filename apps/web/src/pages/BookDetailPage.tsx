@@ -467,7 +467,9 @@ export default function BookDetailPage() {
     try {
       const r = await api.suggestBlueprint(bookId, body);
       setBpFields(renderBlueprintText(r.blueprint));
-      setMsg(opts?.useSeed ? `已按草稿扩展为第 ${chapterNo} 章蓝图，可编辑后点「保存蓝图」` : `已填入第 ${chapterNo} 章蓝图建议，可编辑后点「保存蓝图」`);
+      // DEC-2026-1130-01 B 卡：校验门 warnings 降级呈现——不阻断、不改落库行为
+      const baseMsg = opts?.useSeed ? `已按草稿扩展为第 ${chapterNo} 章蓝图，可编辑后点「保存蓝图」` : `已填入第 ${chapterNo} 章蓝图建议，可编辑后点「保存蓝图」`;
+      setMsg(r.warnings?.length ? `${baseMsg}；校验提示：${r.warnings.join('；')}` : baseMsg);
     } catch (e) {
       setMsg(`AI 建议失败：${apiErrorText(e)}（可在下方分栏直接手填）`);
     } finally {

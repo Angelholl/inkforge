@@ -20,6 +20,7 @@ import { exportBook, safeSegment } from '../export/export';
 import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
+import { runBlueprintGate } from '../quality/blueprintGate';
 import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
@@ -616,6 +617,13 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     }
     // FB-F4-2（DEC-2026-1125-03）：确定性合并 seed——手写内容服务端直保，不赌模型遵循度（空 seed 恒等）
     report.blueprint = mergeSeedIntoBlueprint(seed, report.blueprint);
+    // DEC-2026-1130-01 B 卡：确定性校验门——纯函数，不阻断不落库，warnings 降级呈现
+    const gateText = (() => { const t = renderBlueprintText(report.blueprint); return [t.goal, t.beats, t.mustHaveBeats, t.bannedTopics].filter((s) => s.trim() !== '').join('\n'); })();
+    warnings.push(...runBlueprintGate({
+      blueprintText: gateText,
+      roster: booksRepo.listActiveCharacters(db, bookId, chapterNo),
+      foreshadowingDescriptions: snapshot.openForeshadowings.map((f) => f.description),
+    }));
     return { code: 200, payload: { blueprint: report.blueprint, source: 'llm', ...(warnings.length > 0 ? { warnings } : {}) } };
   }
 

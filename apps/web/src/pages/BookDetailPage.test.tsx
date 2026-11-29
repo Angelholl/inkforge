@@ -1342,6 +1342,55 @@ describe('BookDetailPage', () => {
   });
 });
 
+describe('蓝图校验门 warnings 展示（DEC-2026-1130-01 B 卡）', () => {
+  // 沿本文件 fetch mock 先例：复用通用桩，仅覆盖 blueprint-suggest 响应
+  const installWarningsStub = (warnings?: string[]) => {
+    installFetchStub();
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).includes('/blueprint-suggest')) {
+          calls.push({ url: String(url), init });
+          return jsonResponse({
+            blueprint: { goal: '建议目标：入城遇阻', beats: ['守卫盘查'], mustHaveBeats: [], bannedTopics: [] },
+            source: 'llm',
+            ...(warnings ? { warnings } : {}),
+          });
+        }
+        return baseFetch(url, init);
+      }),
+    );
+  };
+
+  const renderAndSuggest = async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'AI 建议蓝图' }));
+  };
+
+  it('warnings 存在 → 成功消息拼接「校验提示：...」且提示可见', async () => {
+    installWarningsStub(['蓝图提及 张三 不在人物卡名单']);
+    await renderAndSuggest();
+    const message = await screen.findByText(/校验提示：蓝图提及 张三 不在人物卡名单/);
+    expect(message.textContent).toContain('已填入第');
+  });
+
+  it('无 warnings 键 → 仅基础文案，无「校验提示」', async () => {
+    installWarningsStub();
+    await renderAndSuggest();
+    expect(await screen.findByText(/已填入第 \d+ 章蓝图建议，可编辑后点「保存蓝图」/)).toBeTruthy();
+    expect(screen.queryByText(/校验提示/)).toBeNull();
+  });
+});
+
 describe('StyleBindPanel（风格多选绑定面板）', () => {
   const BIND_PROFILES = [
     { id: 'p1', name: '风格A', version: 1, createdAt: '2026-11-13T08:00:00Z', metrics: {}, sourcePath: 'inline:p1' },

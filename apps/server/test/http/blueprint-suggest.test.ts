@@ -48,6 +48,9 @@ describe('blueprint-suggest 大纲卡注入与确定性叠加（DEC-2026-1120-10
     // 书籍简介 300 字：task 内容（协议行 ~210 + 简介 300 + 尾部两行）≈570 字 > 旧 300 预算，用于钉 800 预算断言
     const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '蓝图卡测书', description: '介'.repeat(300) } });
     bookId = (created.json() as { id: string }).id;
+    // DEC-2026-1130-01 B 卡基线保护：补建 阿美/房东，使确定性校验门不产未知名 warning（断言零改动）
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '阿美', baseSetting: '{"身份":"主角"}' } });
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '房东', baseSetting: '{"身份":"房东"}' } });
     const put = await app.inject({ method: 'PUT', url: `/api/books/${bookId}/outline-tree`, payload: { tree: TREE } });
     expect(put.statusCode).toBe(200);
   });
@@ -193,6 +196,9 @@ describe('planner LANDING 落地格槽（DEC-2026-1122-01）', () => {
     const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
     const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: 'LANDING 测书' } });
     const bookId = (created.json() as { id: string }).id;
+    // DEC-2026-1130-01 B 卡基线保护：大纲卡落地格含 阿美/房东，补建两人使其仍无 warning（:248 断言不动）
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '阿美', baseSetting: '{"身份":"主角"}' } });
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '房东', baseSetting: '{"身份":"房东"}' } });
     const put = await app.inject({ method: 'PUT', url: `/api/books/${bookId}/outline-tree`, payload: { tree: TREE } });
     expect(put.statusCode).toBe(200);
     return { app, bookId, plannerCalls };
@@ -288,6 +294,9 @@ describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
     const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
     const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: 'seed 注入测书' } });
     const bookId = (created.json() as { id: string }).id;
+    // DEC-2026-1130-01 B 卡基线保护：与主/LANDING describe 同口径补建两人（:354 断言不动）
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '阿美', baseSetting: '{"身份":"主角"}' } });
+    await app.inject({ method: 'POST', url: `/api/books/${bookId}/characters`, payload: { name: '房东', baseSetting: '{"身份":"房东"}' } });
     return { app, bookId, plannerCalls };
   };
 
@@ -479,5 +488,73 @@ describe('planner 注入面扩容（DEC-2026-1130-01 A 卡）', () => {
     expect(user).toContain('【剧情承接】');
     expect(user).toContain('【人物一致】');
     expect(user).toContain('【伏笔节奏】');
+  });
+});
+
+// DEC-2026-1130-01 B 卡：确定性校验门接线验收。独立 harness——书不建人物、无大纲卡；
+// planner mock 必须回完整行协议（GOAL/BEATS/HOOK/LANDING），只回 GOAL 会 parse 502 走不到 gate。
+describe('蓝图校验门（DEC-2026-1130-01 B 卡）', () => {
+  const GATE_BP = `GOAL: 张三沿铜锁线索潜入阁楼，翻出上锁的木匣与阁楼信件
+BEATS:
+- 张三撬开铜锁潜入阁楼
+- 翻出上锁的木匣与阁楼信件
+HOOK: 木匣夹层掉出半张泛黄照片
+LANDING: H（阁楼场：张三×木匣）`;
+
+  type Harness = {
+    app: Awaited<ReturnType<typeof buildApp>>;
+    bookId: string;
+  };
+  let h: Harness;
+
+  afterEach(async () => { await h?.app.close(); });
+
+  const makeHarness = async (): Promise<Harness> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-bp-gate-'));
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: path.join(dir, 'srv'),
+    });
+    const plannerInner = createMockProvider({ summarize: { text: GATE_BP } });
+    const plannerProvider: LlmProvider = {
+      async complete(req) { return plannerInner.complete(req); },
+    };
+    const db = openDb(path.join(config.dataDir, 'inkforge.db'));
+    const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '蓝图校验门测书' } });
+    const bookId = (created.json() as { id: string }).id;
+    // 三条未回收伏笔各有 ≥4 字实体短语（上锁的木匣/阁楼信件/铜锁线索）出现在蓝图文本中
+    continuityRepo.upsertForeshadowing(db, { bookId, description: '她在阁楼发现一只上锁的木匣', plantedCh: 1 });
+    continuityRepo.upsertForeshadowing(db, { bookId, description: '阁楼信件藏着旧宅秘密', plantedCh: 2 });
+    continuityRepo.upsertForeshadowing(db, { bookId, description: '铜锁线索指向旧宅暗门', plantedCh: 3 });
+    return { app, bookId };
+  };
+
+  const suggest = async () => {
+    const sug = await h.app.inject({ method: 'POST', url: `/api/books/${h.bookId}/blueprint-suggest`, payload: { chapterNo: 1 } });
+    expect(sug.statusCode).toBe(200);
+    return sug.json() as {
+      blueprint: { goal: string; mustHaveBeats: Array<{ text: string; keywords: string[]; grade?: string }> };
+      warnings?: string[];
+    };
+  };
+
+  it('① 未知名：warnings 含「蓝图提及 张三 不在人物卡名单」', async () => {
+    h = await makeHarness();
+    expect((await suggest()).warnings).toContain('蓝图提及 张三 不在人物卡名单');
+  });
+
+  it('② 伏笔节奏：warnings 含「蓝图疑似回收 3 条伏笔，超单章 1-2 条节奏」', async () => {
+    h = await makeHarness();
+    expect((await suggest()).warnings).toContain('蓝图疑似回收 3 条伏笔，超单章 1-2 条节奏');
+  });
+
+  it('③ 软门不阻断：goal 与 mustHaveBeats 形态不变，gate 只产 warnings', async () => {
+    h = await makeHarness();
+    const body = await suggest();
+    expect(body.blueprint.goal).toBe('张三沿铜锁线索潜入阁楼，翻出上锁的木匣与阁楼信件');
+    expect(body.blueprint.mustHaveBeats).toEqual([
+      { text: 'H（阁楼场：张三×木匣）', keywords: ['阁楼场', '张三', '木匣'], grade: 'H' },
+    ]);
   });
 });
