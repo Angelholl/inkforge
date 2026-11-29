@@ -185,7 +185,6 @@ function StyleBindPanel({
     } else {
       if (checked.length >= 4) return; // 上限 4（1 主 + 3 辅）
       const next = [...checked, p.id];
-      const np = primary || p.id;
       setChecked(next);
       if (!primary) {
         setPrimary(p.id);

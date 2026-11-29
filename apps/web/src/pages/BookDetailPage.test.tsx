@@ -1602,7 +1602,7 @@ describe('StyleBindPanel（风格多选绑定面板）', () => {
     installBindStub({});
     renderPanel();
     const save = () => screen.getByRole('button', { name: '保存绑定' }) as HTMLButtonElement;
-    expect((await screen.findByRole('button', { name: '保存绑定' })).disabled).toBe(true);
+    expect(((await screen.findByRole('button', { name: '保存绑定' })) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(await screen.findByLabelText('风格档案勾选-风格A'));
     expect(save().disabled).toBe(false);
     fireEvent.click(screen.getByLabelText('风格档案勾选-风格A')); // 失勾回零
