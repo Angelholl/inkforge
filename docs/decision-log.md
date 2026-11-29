@@ -959,3 +959,17 @@ verify: docs-only 归档；诊断证据链=DB 运行时留痕+code-reader 卡+cr
 **验证链（主模型亲跑）：** lint exit0（修存量后）；typecheck 全 workspace exit0（修存量后）；全量测试 server 741/web 239/shared 35 全绿（基线 741/235/35，web +4 只增不减）；build web 绿（6.29s）；audit --prod 零漏洞（prod 面无新增，dev 工具链 6 条上游漂移沿用 11-29 记录）；冒烟 dev 8787 health 200；secret 扫描净。三提交 7ba2d1b（特性）/8ead909（web 存量）/386bdc0（shared 存量），均未推，累计 24 枚等 owner 点头。code-review 双轴评审见执行留痕补记。GUI 未实测（owner 批次收口一次测）——实测点位：门内逐维度下拉出现「共存」（≥2 档案）/存量共存维不再空白/选共存确认后生成该维拼接生效。
 
 **执行留痕补记（2026-11-29，双轴评审+直修）：** code-review 双轴（基线 21b82e9）结果——Standards 零硬违规，两条 judgement call：①「共存选项渲染条件+option 文案」两 UI 重复且判定已分化（门组件有哨兵兜底支、书详情无）→ 文案常量收拢挂 backlog 不动刀，条件差异经核实系有意设计（书详情 toggle/save 会把哨兵键回落主，门内 binding 只读快照不归一），已在 da13cb6 注释钉明；②Primitive Obsession 轻微（存量哨兵字符串，DIM_SOURCE_* 常量已缓解）不处理。Spec 轴一个实质缺口=「<2 档案+存量哨兵」兜底支无直接测试（原用例走双档案夹具未钉住 || 右支）→ 直修落 da13cb6：共存选项 5 用例补钉（单档案+哨兵→选项在场/回显不空白/提示行在场），附带 canCoexist 口径差异注释。直修后复跑：lint/typecheck exit0、全量 server741/web240/shared35 全绿（web +1）。终态四提交 7ba2d1b/8ead909/386bdc0/da13cb6 未推，累计 25 枚等 owner 点头。
+
+## DEC-2026-1130-01 [OWNER] AI 续写蓝图脱节修复批拍板：注入面扩容+蓝图校验门+AI 归纳世界观（2026-11-30）
+
+**背景：** owner 实测 AI 建议蓝图质量差三症状：与前文剧情脱节、与人物光谱脱节、把自摘要取得的未回收伏笔全部融合进一章。主模型诊断（code-reader 两轮 + 主库只读元数据探针 tmp_diag_blueprint/）：planner（suggestBlueprintCore，routes.ts:508-615）注入面结构性饥饿——prevTail 1500 字符 keep:'head'（《阿美》第 6 章 5947 字只见开头 25%，章尾被切）、continuity 1500 字符内是 3 条一句话摘要（61-74 字/条，窗口 limit=3）+8 条 20-59 字符微角色状态+8 条未回收伏笔全量平铺（实测渲染 951 字符未截断）、worldview 槽空（books.description 长度 0）、planner 无人物卡槽（人物卡只进 drafter）、光谱/剧情档案未绑定（且光谱档案系匿名原型与在册人物无 id 级映射）、task 指令只有 GOAL/BEATS/HOOK/LANDING 行协议无承接/节奏要求、建议结果零一致性校验（建议只填编辑区不落库，无数据污染）。planner 默认与 drafter 同用本地 STRATA_MODEL（config.ts:181）。
+
+**拍板（owner AskUserQuestion 逐项，2026-11-30）：**
+1. **修复范围（多选）：注入面扩容卡 + 蓝图校验门（二阶段）+ 数据侧自查** 三项全选；owner 追加原话「书简介和世界观用户不懂或者无法自己归纳，是否可以考虑使用AI进行辅助添加」→ **AI 归纳世界观卡纳入本期**（可编辑预览→保存，沿设定集导入 editable-preview 模式）。「planner 指云端模型」未选——planner 维持本地模型。
+2. **伏笔节奏＝软指令约束**：task 明写「未回收伏笔为可选素材，本章至多推进/回收 1-2 条，选与本章最相关者」；不硬过滤、不加协议行。
+
+**设计指令（主模型定，计划细化）：** prevTail keep 'head'→'tail' 且预算 ≥4000；continuity 预算 ≥3000 且摘要窗口 3→6（getRecentSummaries 为共享消费者——QC/正文管线同源，改默认参数须评估影响面，倾向 planner 调用点传参）；新增 planner 人物卡槽（精简渲染：名单+baseSetting 摘要+最新状态，预算 ~1500，置于 worldview 后 prevTail 前）；校验门产出 warnings[] 不阻断（①蓝图提及名字不在在册名单 ②伏笔回收意图计数≥3）；AI 归纳世界观=新端点+章节原文采样+摘要+人物名单→planner 角色→≤1500 字可编辑预览→保存才落 books.description，不得覆盖未保存手写内容。摘要加厚（一句话摘要问题）**未拍板，本批不含**。
+
+**执行序约束：** 计划真值=code-planner 产出 docs/plans/2026-11-30-blueprint-suggest-quality.md，owner 审后按 dispatch-discipline 派卡；三卡预计都动 routes.ts → 串行派发、文件集互斥自控；执行卡走 hy4 限时窗（至 2026-12-02，超窗回 ZCode）；回归测试基线只增不减，注入面行为变更先红后绿。
+
+verify: docs-only 归档；诊断证据链=code-reader 报告两轮+diag2/diag3 探针（仅元数据未读正文）。Refs: DEC-2026-1128-01（seedText 槽现状）、DEC-2026-1126-10（补摘要批，摘要现状来源）
