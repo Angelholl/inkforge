@@ -973,3 +973,23 @@ verify: docs-only 归档；诊断证据链=DB 运行时留痕+code-reader 卡+cr
 **执行序约束：** 计划真值=code-planner 产出 docs/plans/2026-11-30-blueprint-suggest-quality.md，owner 审后按 dispatch-discipline 派卡；三卡预计都动 routes.ts → 串行派发、文件集互斥自控；执行卡走 hy4 限时窗（至 2026-12-02，超窗回 ZCode）；回归测试基线只增不减，注入面行为变更先红后绿。
 
 verify: docs-only 归档；诊断证据链=code-reader 报告两轮+diag2/diag3 探针（仅元数据未读正文）。Refs: DEC-2026-1128-01（seedText 槽现状）、DEC-2026-1126-10（补摘要批，摘要现状来源）
+
+## DEC-2026-1130-02 [OWNER] chapterCount 上限 50→200 三处对齐＋动态输出预算与长请求加固（2026-11-30）
+
+**背景：** owner 装机实测「AI 生成大纲树」被 400 拒（`chapterCount: Too big: expected number to be <=50`）。根因链三层：后端 `schemas.ts:166` 钉 max(50)；前端 `OutlineTreeSection.tsx` 只有 HTML `max={50}`、无 JS 钳制，手输值原样发出（默认 12，>50 只能是手填）；更深一层——该路由输出预算写死 `config.maxOutput=8192` token，按 DEC-2026-1126-06 实测 CJK≈4 token/字只够约 1,500 字树文本，owner 这本书（卷一≥50＋卷二≥70）要 ≥120 章 → **光放宽上限只是把秒拒的 400 换成慢速 502**。
+
+**拍板（owner AskUserQuestion 逐项，2026-11-30）：**
+1. **上限 200，三处一起对齐**：`schemas.ts:166`（大纲树）、`routes.ts:68`（全书蓝图 suggest）、`schemas.ts:207`（仿写反推）。单一真值源=shared `CHAPTER_COUNT_CAP`。
+2. **三个调用点接现成 helper `estimateOutputBudget`**（DEC-2026-1126-06）：树系数 25、蓝图/仿写反推系数 70，钉实测上沿；`totalBudget` 反推式改用动态 outputBudget（行为零变化——槽位合计 ≤45,700 字符远低于两口径，防未来小窗口 provider 时 `prompt+output ≤ contextWindow` 被打破）。
+3. **超时**：大纲树固定 **600s＋UI 甜区 ≤150**（实测已证自洽）；蓝图 suggest 与仿写反推段走**动态** `clamp(ceil(budget/30)*1200, floor, 2_400_000)`——蓝图下限 600s、仿写下限保持既有 **900s 不降级**（它是三家里量级最大且 900s 系生产实测基线，降级即回归）。
+4. **取消机制并入本批**：三端点 `abortOnDisconnect`→provider signal 贯通；前端 `withTimeout` 安全网抬到最坏串行总和之上（suggest 4,800,000ms=2×2,400s、analyze 9,600,000ms=4×2,400s），只做安全网不抢跑，取消钮才是用户控制。
+5. **前端钳制抽公共 util**（落 `packages/shared/src/text.ts`，countChars 先例）：`clampChapterCount(raw,fallback)`＋两枚分入口甜区文案；解除 `ImitationProfilesSection.tsx:39` 旧 `Math.min(50,...)` 反向封顶；默认值 12/8/12 一律不动（测试基线依赖）。
+
+**实测依据（新增，code-reader 调研＋主审亲查备份库）：** 本地端到端 **27.3 / 36.1 / 41.4 tok/s**（iq3_s，n=3，含 prefill；删书备份库 `85d606ef` run_steps 直读）。真实件一条 **22,306 token / 539s**——正是树 N=200 的预算值，故 600s 属「零余量通过」；N≤150（≈17,048 token）约 490s 舒适。固定 600s 实际只能支撑约 1.6–2.4 万输出 token ⇒ 蓝图/仿写若不动态，cap 200 形同虚设（约 55–60 章即顶墙）。详见 docs/design/research-2026-11-30-planner-tokens-per-sec.md。
+
+**执行留痕（四卡＋一重复票）：** C1 shared util=79d2e8d；C2 server 接线=ed9614b；C3 web 钳制/取消=4c0afcd（三卡均 hy4 限时窗，观察窗已过、并行度 2，文件集互斥已核）；计划真值 docs/plans/2026-11-30-chaptercount-cap-200.md，卡面 docs/design/card-cap200-{shared-util,server-wiring,web-clamp-cancel}.md。**附带发现：docs/design/card-l0-augment.md（DEC-2026-1129-01③）系重复票——工作早在 21b82e9 落地（scriptCheck 新建 91 行＋shrink_guard＋chapter.ts 接线六文件），hy4 执行者正确停手未改树，建议该卡面退役。**
+
+**单卡 50 章／全局 300 章上限（decision-log:502）不改代码**——200 章书需 ≥4 张滚动卡覆盖，属输入形态约束，UI 甜区提示已含。
+
+verify: 主审亲跑硬序全绿——lint exit0；typecheck shared/server/web 三包零错；定向 vitest（C2 四测试文件）22/22；全量 **shared 37 / server 788 / web 254** 全绿（基线只增不减：shared +2 用例含 12 断言、web 新增钳制与取消用例、server 四文件各追加边界与钉值用例）；`pnpm audit --prod` = no known vulnerabilities（与 v0.2.6 零基线持平）。**GUI 黑盒三入口已验**（隔离实例：独立端口+独立 data dir+独立 config file+mock，四件套齐备 L-20261114-01；载荷经页内 fetch 记录器取证）——①大纲树输 201 → 实发 `{"chapterCount":200}`＋TREE 甜区 span 在场；②新书页输 201 → 实发 200＋BIG span 在场；③仿写输 300 → 实发 200（反向封顶解除）＋BIG span 在场；三处后端均无 400，502 系 mock 文样非目标协议属预期（L-20261115-01）。取消钮渲染由 OutlineTreeSection.test.tsx pending-fetch 用例断言覆盖。code-review 双轴见下条留痕。
+Refs: DEC-2026-1126-06（estimateOutputBudget 来源）、DEC-2026-1130-01（当日前行号基线）、计划真值 docs/plans/2026-11-30-chaptercount-cap-200.md
