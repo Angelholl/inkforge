@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DIM_SOURCE_COEXIST, DIM_SOURCE_NONE, STYLE_DIMENSIONS } from '@inkforge/shared';
+import { CHAPTER_COUNT_CAP, DIM_SOURCE_COEXIST, DIM_SOURCE_NONE, STYLE_DIMENSIONS } from '@inkforge/shared';
 
 export const createBookSchema = z.object({
   title: z.string().min(1),
@@ -163,7 +163,7 @@ export const qualityPutSchema = z.object({ scoreThreshold: z.number().min(1).max
 // 落地分级词表（DEC-2026-1122-02）：用户数据层，PUT 写用户文件，下一次生成 run 生效
 export const landingWordsPutSchema = z.object({ text: z.string() });
 
-export const outlineTreeSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(50) });
+export const outlineTreeSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(CHAPTER_COUNT_CAP) });
 
 // 整树替换：seq 不收（repo 归一）；chapterFrom/To 可空；缺省字段兜底空串/空数组
 export const outlineTreePutSchema = z.object({
@@ -204,7 +204,7 @@ export const outlineCheckSchema = z.object({
 export const imitationAnalyzeSchema = z.object({
   name: z.string().min(1),
   text: z.string().min(1),
-  chapterCount: z.number().int().min(1).max(50),
+  chapterCount: z.number().int().min(1).max(CHAPTER_COUNT_CAP),
 });
 
 const imitationBlueprintBlockSchema = z.object({

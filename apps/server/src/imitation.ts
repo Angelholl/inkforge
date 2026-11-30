@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { OutlineItemDto } from '@inkforge/shared';
 import type { Database } from './db/open';
+import type { ProviderConfig } from './config';
 import type { LlmProvider } from './llm/types';
+import { estimateOutputBudget } from './pipeline/budget';
 import { parseOutline } from './llm/plainproto';
 import { repairPrompt } from './quality/l1';
 import { computeStyleMetrics } from './style/metrics';
@@ -33,7 +35,7 @@ export interface ImitationDraft {
 /** 拆解仿写三段分析（Pagekin 式）：①结构（8×2000 抽样→STRUCTURE 5-8 行）②文风（复用 RULES 蒸馏指令）
  *  ③蓝图反推（# 章号块协议，parseOutline 校验+一次修复重试）。draft 不入库；文本为空抛错。 */
 export async function analyzeImitation(
-  deps: { db: Database; provider: LlmProvider },
+  deps: { db: Database; provider: LlmProvider; providerConfig: ProviderConfig; signal?: AbortSignal },
   input: { name: string; text: string; chapterCount: number },
 ): Promise<ImitationDraft> {
   const source = input.text;
@@ -42,13 +44,15 @@ export async function analyzeImitation(
   }
   const sourceHash = createHash('sha256').update(source).digest('hex');
   const sourcePath = `inline:${sourceHash.slice(0, 8)}`;
-  const baseReq = (user: string) => ({
+  // ①②结构/文风不传参 → 保持 4096 / 900000 既有基线；③蓝图反推单独放预算与动态超时。
+  const baseReq = (user: string, maxOutputTokens = 4096, timeoutMs = 900000) => ({
     system: '你是长篇小说的结构分析师与策划编辑。',
     user,
     temperature: 0.3,
     topP: 0.9,
-    maxOutputTokens: 4096,
-    timeoutMs: 900000,
+    maxOutputTokens,
+    timeoutMs,
+    signal: deps.signal,
     meta: { step: 'summarize' as const },
   });
 
@@ -78,11 +82,14 @@ export async function analyzeImitation(
 
   // ③ 蓝图反推：# 章号块协议，parseOutline(chapterCount) 校验 + 一次修复重试
   const bpUser = BLUEPRINT_INSTRUCTION(input.chapterCount);
-  const first = parseOutline((await deps.provider.complete(baseReq(bpUser))).text, input.chapterCount);
+  // 仅蓝图反推放大，结构/文风不动；DEC-2026-1130-02 实测 30 tok/s 下限×1.2，下限钉既有 900s。
+  const bpBudget = estimateOutputBudget(input.chapterCount * 70, BLUEPRINT_INSTRUCTION(input.chapterCount).length, deps.providerConfig);
+  const bpTimeout = Math.min(2_400_000, Math.max(900_000, Math.ceil(bpBudget / 30) * 1200));
+  const first = parseOutline((await deps.provider.complete(baseReq(bpUser, bpBudget, bpTimeout))).text, input.chapterCount);
   let report = first;
   if (first.errors.length > 0) {
     report = parseOutline(
-      (await deps.provider.complete(baseReq(`${bpUser}\n\n${repairPrompt(first.errors)}`))).text,
+      (await deps.provider.complete(baseReq(`${bpUser}\n\n${repairPrompt(first.errors)}`, bpBudget, bpTimeout))).text,
       input.chapterCount,
     );
   }

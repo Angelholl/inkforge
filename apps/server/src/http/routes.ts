@@ -41,8 +41,9 @@ import { buildStyleBundle, contentFromProfileRow, type StyleProfileContent } fro
 import * as distillJobRepo from '../style/distill-job';
 import { pickFewShotAndHeldOut } from '../style/sample';
 import type { BlueprintTextFields, ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
-import { countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate, renderBlueprintText } from '@inkforge/shared';
+import { CHAPTER_COUNT_CAP, countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate, renderBlueprintText } from '@inkforge/shared';
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
+import { estimateOutputBudget } from '../pipeline/budget';
 import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
 import { createRoleProvider, pickProviderForRole } from '../llm/factory';
@@ -64,8 +65,12 @@ const settingsPutSchema = z.object({
   // mock 开关已彻底删除（owner 拍板）：mock 只认 INKFORGE_MOCK 环境变量（开发/测试用）
 });
 
+// DEC-2026-1130-02（实测 30 tok/s 下限×1.2）：蓝图 suggest 按输出预算动态给超时，夹在 [600s, 2400s]。
+// 大纲树固定 600s（owner 点名），不调用本 helper。
+const dynamicSuggestTimeout = (budget: number): number => Math.min(2_400_000, Math.max(600_000, Math.ceil(budget / 30) * 1200));
+
 const blueprintSuggestSchema = z.object({ chapterNo: z.number().int().positive(), seed: z.object({ goal: z.string().optional(), beats: z.array(z.string()).optional(), mustHaveBeats: z.array(z.object({ text: z.string(), keywords: z.array(z.string()).optional(), grade: z.enum(['H', 'L']).optional() })).optional(), bannedTopics: z.array(z.string()).optional() }).optional(), seedText: blueprintTextFieldsSchema.optional() });
-const outlineSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(50) });
+const outlineSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(CHAPTER_COUNT_CAP) });
 
 /** 按章号取命中卡：树遍历序（卷→阶段→卡 seq）首个 chapterFrom/To 非空且覆盖该章的卡；区间重叠首卡胜（与 apply 同语义）。 */
 function findOutlineCardForChapter(tree: OutlineTreeDto, chapterNo: number): OutlineCardDto | undefined {
@@ -693,6 +698,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     if (!book) return reply.code(404).send({ error: 'not found' });
     const body = parseBody(reply, outlineSuggestSchema, req.body);
     if (!body) return;
+    const ac = new AbortController();
+    abortOnDisconnect(reply, ac);
     const { chapterCount } = body;
 
     const ob = config.budgets.outline;
@@ -704,7 +711,13 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       ...(book.outline ? [{ name: 'outline', content: book.outline, budgetChars: ob.outline, stable: false, keep: 'head' as const }] : []),
       { name: 'task', content: renderOutlineTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
-    const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+    // DEC-2026-1130-02：输出预算随章数放大，prompt 预算反向让位（沿 chapter.ts 槽位合计口径）。
+    const outputBudget = estimateOutputBudget(
+      chapterCount * 70,
+      slots.reduce((sum, s) => sum + s.budgetChars, 0),
+      config.providers.local,
+    );
+    const totalBudget = config.providers.local.contextWindow - outputBudget - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -713,8 +726,9 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       user,
       temperature: 0.3,
       topP: 0.9,
-      maxOutputTokens: config.providers.local.maxOutput,
-      timeoutMs: 180000,
+      maxOutputTokens: outputBudget,
+      timeoutMs: dynamicSuggestTimeout(outputBudget),
+      signal: ac.signal,
       meta: { step: 'summarize' as const, chapterNo: 1 },
     });
 
@@ -739,6 +753,8 @@ ${repairPrompt(first.errors)}`))).text,
     if (!book) return reply.code(404).send({ error: 'not found' });
     const body = parseBody(reply, outlineTreeSuggestSchema, req.body);
     if (!body) return;
+    const ac = new AbortController();
+    abortOnDisconnect(reply, ac);
     const { chapterCount } = body;
 
     const ob = config.budgets.outline;
@@ -756,7 +772,13 @@ ${repairPrompt(first.errors)}`))).text,
       ...(treeBrief ? [{ name: 'existingTree', content: treeBrief, budgetChars: ob.outline, stable: false, keep: 'head' as const }] : []),
       { name: 'task', content: renderOutlineTreeTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
-    const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+    // DEC-2026-1130-02：树固定 600s，系数 25（N=200→22048 token，实测贴边可行）。
+    const outputBudget = estimateOutputBudget(
+      chapterCount * 25,
+      slots.reduce((sum, s) => sum + s.budgetChars, 0),
+      config.providers.local,
+    );
+    const totalBudget = config.providers.local.contextWindow - outputBudget - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -765,8 +787,9 @@ ${repairPrompt(first.errors)}`))).text,
       user,
       temperature: 0.3,
       topP: 0.9,
-      maxOutputTokens: config.providers.local.maxOutput,
-      timeoutMs: 180000,
+      maxOutputTokens: outputBudget,
+      timeoutMs: 600000,
+      signal: ac.signal,
       meta: { step: 'summarize' as const, chapterNo: 1 },
     });
 
@@ -1224,9 +1247,11 @@ ${repairPrompt(first.errors)}`))).text,
     if (body.text.replace(/\s/g, '').length < 200) {
       return reply.code(400).send({ error: '样本为空或不足 200 字，禁止拆解' });
     }
+    const ac = new AbortController();
+    abortOnDisconnect(reply, ac);
     const provider = state.summarizerProvider ?? createRoleProvider(config, 'summarizer');
     try {
-      const draft = await analyzeImitation({ db, provider }, body);
+      const draft = await analyzeImitation({ db, provider, providerConfig: config.providers.local, signal: ac.signal }, body);
       reply.send({ draft });
     } catch (e) {
       reply.code(502).send({ error: (e as Error).message });

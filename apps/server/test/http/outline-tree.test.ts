@@ -8,6 +8,7 @@ import { createMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
 import * as continuityRepo from '../../src/db/repositories/continuity';
 import type { OutlineTreeDto } from '@inkforge/shared';
+import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
 
 const TREE_TEXT = `VOLUME: 第一卷 草原崛起
 STAGE: 觉醒篇
@@ -23,6 +24,26 @@ CARD: 第7-8章 入城`;
 
 const REPORT_TEXT = `1. 第2章摘要推进至「边城风波」，与卡安排一致。
 2. 第3章出现未安排的支线人物，建议并入第3-4章卡。`;
+
+// DEC-2026-1130-02：捕获式 planner 外传请求（parseOutlineTree 不校条数，TREE_TEXT 与章数无关）。
+const calls: CompletionRequest[] = [];
+
+async function buildCapturingApp() {
+  const capturingPlanner: LlmProvider = {
+    complete: async (req) => {
+      calls.push(req);
+      return { text: TREE_TEXT, usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+    },
+  };
+  return buildApp({
+    config: loadConfig({ STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs', INKFORGE_DATA_DIR: dir }),
+    provider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+    summarizerProvider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+    plannerProvider: capturingPlanner,
+    db,
+    inlineQueue: true,
+  });
+}
 
 let dir: string;
 let db: Database;
@@ -224,6 +245,30 @@ describe('三级大纲树路由', () => {
       }
     } finally {
       await app2.close();
+    }
+  });
+});
+
+describe('DEC-2026-1130-02：上限 200 与预算/超时接线', () => {
+  it('chapterCount=201 → 400', async () => {
+    const bookId = await createBook('越界树测书');
+    const r = await app.inject({ method: 'POST', url: `/api/books/${bookId}/outline-tree-suggest`, payload: { chapterCount: 201 } });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it('chapterCount=200 → 200 树正常 + maxOutputTokens 22048 / timeoutMs 600000 / signal 接线', async () => {
+    const bookId = await createBook('两百章树测书');
+    const capturingApp = await buildCapturingApp();
+    try {
+      const r = await capturingApp.inject({ method: 'POST', url: `/api/books/${bookId}/outline-tree-suggest`, payload: { chapterCount: 200 } });
+      expect(r.statusCode).toBe(200);
+      expect((r.json() as { tree: OutlineTreeDto }).tree.volumes).toHaveLength(2);
+      const req = calls.at(-1)!;
+      expect(req.maxOutputTokens).toBe(22048);
+      expect(req.timeoutMs).toBe(600000);
+      expect(req.signal instanceof AbortSignal).toBe(true);
+    } finally {
+      await capturingApp.close();
     }
   });
 });

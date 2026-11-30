@@ -165,4 +165,37 @@ describe('拆解仿写路由', () => {
     expect(rowV1.boundBooks).toEqual([{ id: bookId, title: '仿写反查测书' }]);
     expect(rowV2.boundBooks).toEqual([]);
   });
+
+  it('chapterCount=201 → 400', async () => {
+    const r = await app.inject({
+      method: 'POST',
+      url: '/api/imitation-profiles/analyze',
+      payload: { name: '越界', text: SAMPLE, chapterCount: 201 },
+    });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it('chapterCount=200 全链路 → 200 且 draft.blueprint 200 块', async () => {
+    const config = loadConfig({ STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs', INKFORGE_DATA_DIR: dir });
+    const app2 = await buildApp({
+      config,
+      provider: createMockProvider({ summarize: { text: STRUCTURE_TEXT } }),
+      summarizerProvider: createMockProvider({
+        summarize: { sequence: [{ text: STRUCTURE_TEXT }, { text: RULES_TEXT }, { text: blueprintText(200) }] },
+      }),
+      db,
+      inlineQueue: true,
+    });
+    try {
+      const r = await app2.inject({
+        method: 'POST',
+        url: '/api/imitation-profiles/analyze',
+        payload: { name: '两百章', text: SAMPLE, chapterCount: 200 },
+      });
+      expect(r.statusCode).toBe(200);
+      expect((r.json() as { draft: ImitationDraftDto }).draft.blueprint).toHaveLength(200);
+    } finally {
+      await app2.close();
+    }
+  });
 });

@@ -6,7 +6,7 @@ import { loadConfig } from '../../src/config';
 import { buildApp } from '../../src/app';
 import { createMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
-import type { LlmProvider } from '../../src/llm/types';
+import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
 
 const OUTLINE_TEXT = [
   '# 1',
@@ -22,6 +22,30 @@ const OUTLINE_TEXT = [
   '- 贵人相助',
   'HOOK: 贵人身份成谜',
 ].join('\n');
+
+// DEC-2026-1130-02：程序化生成 N 块蓝图文本，沿 test/http/imitation.test.ts:20-22 先例。
+const blueprintText = (chapters: number): string =>
+  Array.from({ length: chapters }, (_, i) => `# ${i + 1}\nGOAL: 第${i + 1}章目标\nBEATS:\n- 节拍一\n- 节拍二\nHOOK: 钩子${i + 1}`).join('\n');
+
+// DEC-2026-1130-02：捕获式 planner 外传请求，供预算/超时/signal 断言。
+const calls: CompletionRequest[] = [];
+
+async function buildCapturingApp(blocks: number) {
+  const capturingPlanner: LlmProvider = {
+    complete: async (req) => {
+      calls.push(req);
+      return { text: blueprintText(blocks), usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+    },
+  };
+  return buildApp({
+    config: loadConfig({ STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs', INKFORGE_DATA_DIR: dir }),
+    provider: createMockProvider({ summarize: { text: OUTLINE_TEXT } }),
+    summarizerProvider: createMockProvider({ summarize: { text: OUTLINE_TEXT } }),
+    plannerProvider: capturingPlanner,
+    db,
+    inlineQueue: true,
+  });
+}
 
 let dir: string;
 let db: Database;
@@ -117,6 +141,43 @@ describe('POST /api/books/:bookId/outline-suggest', () => {
       expect(captured[0].user).toContain('修真大陆，宗门林立。');
     } finally {
       await app2.close();
+    }
+  });
+});
+
+describe('DEC-2026-1130-02：上限 200 与预算/超时接线', () => {
+  it('chapterCount=201 → 400（放宽后仍守越界侧）', async () => {
+    const r = await app.inject({ method: 'POST', url: `/api/books/${bookId}/outline-suggest`, payload: { chapterCount: 201 } });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it('chapterCount=51 放行（旧 400 回归）→ 200 且 51 块，动态超时钉 654000', async () => {
+    const capturingApp = await buildCapturingApp(51);
+    try {
+      const r = await capturingApp.inject({ method: 'POST', url: `/api/books/${bookId}/outline-suggest`, payload: { chapterCount: 51 } });
+      expect(r.statusCode).toBe(200);
+      expect((r.json() as { outline: unknown[] }).outline).toHaveLength(51);
+      const req = calls.at(-1)!;
+      expect(req.maxOutputTokens).toBe(16328);
+      expect(req.timeoutMs).toBe(654000);
+    } finally {
+      await capturingApp.close();
+    }
+  });
+
+  it('chapterCount=200 → 200 且预算/超时/signal 钉值', async () => {
+    const capturingApp = await buildCapturingApp(200);
+    try {
+      const r = await capturingApp.inject({ method: 'POST', url: `/api/books/${bookId}/outline-suggest`, payload: { chapterCount: 200 } });
+      expect(r.statusCode).toBe(200);
+      expect((r.json() as { outline: unknown[] }).outline).toHaveLength(200);
+      const req = calls.at(-1)!;
+      expect(req.maxOutputTokens).toBe(58048);
+      expect(req.timeoutMs).toBe(2322000);
+      expect(req.signal instanceof AbortSignal).toBe(true);
+      expect(req.meta.step).toBe('summarize');
+    } finally {
+      await capturingApp.close();
     }
   });
 });
