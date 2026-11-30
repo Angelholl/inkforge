@@ -60,4 +60,30 @@ describe('mergeSeedIntoBlueprint（FB-F4-2，DEC-2026-1125-03）', () => {
     // seed 无 bannedTopics 键 → model 侧保持（回归护栏）
     expect(mergeSeedIntoBlueprint({ goal: 'g' }, MODEL).bannedTopics).toEqual(['禁题1']);
   });
+
+  // B′（DEC-2026-1130-03）：model 侧与任一 seed 拍近重复即丢弃，seed 侧永不删。
+  it('改写丢弃：model 拍与 seed 拍共享连续段≥8 → 只留 seed 那条（DEC-2026-1130-03）', () => {
+    const seed = { beats: ['清晨厨房她借招待客人的话追问昨夜客房动静'] };
+    const model = { ...MODEL, beats: ['清晨厨房她借招待客人的话追问昨晚的客房声响'] };
+    const merged = mergeSeedIntoBlueprint(seed, model);
+    expect(merged.beats).toEqual(['清晨厨房她借招待客人的话追问昨夜客房动静']);
+  });
+
+  it('新拍保留 + seed 内部近义双留：无≥8连续段且 ratio 分支被 min<8 挡（DEC-2026-1130-03）', () => {
+    const seed = { beats: ['她承认只是帮朋友忙前忙后', '她低头说不过是顺手帮忙'] };
+    const model = { ...MODEL, beats: ['次日清晨餐桌三人寒暄如常'] };
+    const merged = mergeSeedIntoBlueprint(seed, model);
+    expect(merged.beats).toEqual([
+      '她承认只是帮朋友忙前忙后',
+      '她低头说不过是顺手帮忙',
+      '次日清晨餐桌三人寒暄如常',
+    ]);
+  });
+
+  it('短串护栏：归一后短串 ratio 分支不启用，model 拍不得误删（DEC-2026-1130-03）', () => {
+    const seed = { beats: ['帮朋友'] };
+    const model = { ...MODEL, beats: ['她借招待客人的话追问昨夜客房动静不敢直视'] };
+    const merged = mergeSeedIntoBlueprint(seed, model);
+    expect(merged.beats).toEqual(['帮朋友', '她借招待客人的话追问昨夜客房动静不敢直视']);
+  });
 });
