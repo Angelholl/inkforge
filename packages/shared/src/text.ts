@@ -21,8 +21,8 @@ export const CHAPTER_COUNT_HINT_TREE = '上限 200 · 600s 内甜区 ≤150 章'
 export const CHAPTER_COUNT_HINT_BIG = '上限 200 · N=200 本地约 40 分钟，可中途取消';
 
 /**
- * chapterCount 钳制（DEC-2026-1130-02）：NaN/±Infinity → fallback；四舍五入后钳 [1, 200]。
- * ImitationProfilesSection.tsx:39 旧 `Math.min(50, Math.max(1, Math.round(Number(chapterCount)) || 12))` 的等价迁移。
+ * chapterCount 钳制（DEC-2026-1130-02）：非有限（NaN/±Infinity）**或 ≤0** → fallback；正数四舍五入后钳 [1, 200]。
+ * ≤0 归非法系 owner 2026-11-30 裁决（三入口统一回退各自默认值）；旧 ImitationProfilesSection `|| 12` 链路的 NaN 分支等价迁移，≤0 分支按本条新口径。
  */
 export function clampChapterCount(raw: number, fallback: number): number {
   const n = Number(raw);
