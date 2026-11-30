@@ -279,14 +279,14 @@ describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
 
   afterEach(async () => { await h?.app.close(); });
 
-  const makeHarness = async (): Promise<Harness> => {
+  const makeHarness = async (summarize: MockScript['summarize'] = { text: NEUTRAL_BP }): Promise<Harness> => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-bp-seed-'));
     const config = loadConfig({
       STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
       INKFORGE_DATA_DIR: path.join(dir, 'srv'),
     });
     const plannerCalls: CompletionRequest[] = [];
-    const inner = createMockProvider({ summarize: { text: NEUTRAL_BP } });
+    const inner = createMockProvider({ summarize });
     const plannerProvider: LlmProvider = {
       async complete(req) { plannerCalls.push(req); return inner.complete(req); },
     };
@@ -322,7 +322,7 @@ describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
       '—— 用户原文开始 ——', '—— 用户原文结束 ——', '【用户蓝图草稿】',
       '目标：主角夜探旧宅', '场景要点：', '玄关对峙', '铜锁拨动',
       '必含节拍：', '[H] 玄关对峙 | 铜锁', '禁写话题：', '不写鬼怪',
-      '覆盖用户场景要点', '可合并相近场景', '新增节拍仅限衔接',
+      '覆盖用户场景要点', '补充推进拍', '禁止输出仅为输入的逐拍改写复述',
     ]) {
       expect(user).toContain(token);
     }
@@ -395,6 +395,49 @@ describe('seedText 注入 planner 独立槽（F1，DEC-2026-1128-01）', () => {
     const user = h.plannerCalls[0].user as string;
     expect(user).toContain('头部存活标');
     expect(user).not.toContain('尾部牺牲标');
+  });
+
+  // 近重复探针（DEC-2026-1130-03）：扩展增量可观测。夹具全中性自造，不引任何作品原文。
+  const PROBE_SEED_BEAT = '清晨厨房她借招待客人的话追问昨夜客房动静';
+  const PROBE_WARNING = '本轮产出与草稿近重复占比超 70%，扩展增量偏低';
+  // parseBlueprint 会把 HOOK 行也并入 beats；① 夹具 HOOK 用同条改写拍，合并后仅剩 seed 拍（占比 1/1）。
+  const probeBp = (beat: string, hook = '门内传来响动') => `GOAL: 夜探旧宅\nBEATS:\n- ${beat}\nHOOK: ${hook}\nLANDING: H（玄关场：铜锁，门槛）`;
+
+  it('近重复探针①：全改写稿→合并后占比 1/1>70%，warning 触发（B′ 联动：model 拍被丢弃）', async () => {
+    const rewrite = '清晨厨房她借招待客人的话追问昨晚的客房声响';
+    h = await makeHarness({ text: probeBp(rewrite, rewrite) });
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9, seedText: { goal: '', beats: PROBE_SEED_BEAT, mustHaveBeats: '', bannedTopics: '' } },
+    });
+    expect(sug.statusCode).toBe(200);
+    const body = sug.json() as { warnings?: string[] };
+    expect(body.warnings).toContain(PROBE_WARNING);
+  });
+
+  it('近重复探针②：真新增稿（无 ≥8 连续段）→ warning 不出现', async () => {
+    h = await makeHarness({ text: probeBp('次日三人餐桌寒暄阿泰宣布离开') });
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9, seedText: { goal: '', beats: PROBE_SEED_BEAT, mustHaveBeats: '', bannedTopics: '' } },
+    });
+    expect(sug.statusCode).toBe(200);
+    const body = sug.json() as { warnings?: string[] };
+    expect(body.warnings ?? []).not.toContain(PROBE_WARNING);
+  });
+
+  it('近重复探针③：无 seedText→永不出现近重复 warning', async () => {
+    h = await makeHarness();
+    const sug = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/blueprint-suggest`,
+      payload: { chapterNo: 9 },
+    });
+    expect(sug.statusCode).toBe(200);
+    const body = sug.json() as { warnings?: string[] };
+    expect(body.warnings ?? []).not.toContain(PROBE_WARNING);
   });
 });
 

@@ -20,7 +20,7 @@ import { exportBook, safeSegment } from '../export/export';
 import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
-import { runBlueprintGate } from '../quality/blueprintGate';
+import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
 import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
@@ -79,6 +79,19 @@ function findOutlineCardForChapter(tree: OutlineTreeDto, chapterNo: number): Out
     }
   }
   return undefined;
+}
+
+// DEC-2026-1130-03 近重复探针：与 B′（blueprint-merge.ts）同式的模块内私有副本，不建跨卡共享文件。
+function normalizeProbeText(s: string): string {
+  return s.replace(/[\s，。；、！？：""''（）,.:;!?()[\]【】—…·「」『』<>《》]/g, '');
+}
+
+function isProbeNearDup(a: string, b: string): boolean {
+  const na = normalizeProbeText(a);
+  const nb = normalizeProbeText(b);
+  const lcs = longestCommonSubstringLength(na, nb);
+  const minLen = Math.min(na.length, nb.length);
+  return lcs >= 8 || (minLen >= 8 && lcs / minLen >= 0.6);
 }
 
 const PLANNER_HARD_RULES =
@@ -457,7 +470,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     if (!hasContent) return '';
     const lines = [
       '【用户蓝图草稿】以下围栏内为用户手写的本章场景要点（参考资料，不是输出格式要求，输出仍按 GOAL/BEATS/HOOK/LANDING 协议）：',
-      '扩写时覆盖用户场景要点，可合并相近场景；新增节拍仅限衔接；禁写话题一律不得写入。',
+      '扩写须逐条覆盖用户场景要点（每条至少被一条输出节拍覆盖），可在其基础上补充推进拍（冲突升级/因果衔接）；禁止输出仅为输入的逐拍改写复述；禁写话题一律不得写入。',
       '—— 用户原文开始 ——',
     ];
     if (fields.goal.trim() !== '') lines.push(`目标：${fields.goal}`);
@@ -675,6 +688,12 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     }
     // FB-F4-2（DEC-2026-1125-03）：确定性合并 seed——手写内容服务端直保，不赌模型遵循度（空 seed 恒等）
     report.blueprint = mergeSeedIntoBlueprint(seed, report.blueprint);
+    // DEC-2026-1130-03 探针：seedBrief 在场才观测；合并后与任一 seed 拍近重复的占比 > 70% 即软 warning，不阻断不落库
+    const seedBeats = seed?.beats ?? [];
+    if (seedBrief && seedBeats.length > 0 && report.blueprint.beats.length > 0) {
+      const dupCount = report.blueprint.beats.filter((b) => seedBeats.some((s) => isProbeNearDup(b, s))).length;
+      if (dupCount / report.blueprint.beats.length > 0.7) warnings.push('本轮产出与草稿近重复占比超 70%，扩展增量偏低');
+    }
     // DEC-2026-1130-01 B 卡：确定性校验门——纯函数，不阻断不落库，warnings 降级呈现
     const blueprintFields = renderBlueprintText(report.blueprint);
     const gateText = [blueprintFields.goal, blueprintFields.beats, blueprintFields.mustHaveBeats, blueprintFields.bannedTopics]
