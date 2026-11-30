@@ -61,8 +61,9 @@ describe('chapterCount 钳制（DEC-2026-1130-02）', () => {
     expect(clampChapterCount(200, 12)).toBe(200);
     expect(clampChapterCount(201, 12)).toBe(200);
     expect(clampChapterCount(51, 12)).toBe(51);
-    expect(clampChapterCount(0, 12)).toBe(1);
-    expect(clampChapterCount(-3, 12)).toBe(1);
+    expect(clampChapterCount(0, 12)).toBe(12);
+    expect(clampChapterCount(-3, 12)).toBe(12);
+    expect(clampChapterCount(0.4, 12)).toBe(1);
     expect(clampChapterCount(Number.NaN, 12)).toBe(12);
     expect(clampChapterCount(Number.POSITIVE_INFINITY, 12)).toBe(12);
     expect(clampChapterCount(12.4, 12)).toBe(12);

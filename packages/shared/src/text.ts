@@ -25,7 +25,7 @@ export const CHAPTER_COUNT_HINT_BIG = '上限 200 · N=200 本地约 40 分钟�
  * ImitationProfilesSection.tsx:39 旧 `Math.min(50, Math.max(1, Math.round(Number(chapterCount)) || 12))` 的等价迁移。
  */
 export function clampChapterCount(raw: number, fallback: number): number {
-  const n = Math.round(Number(raw));
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(CHAPTER_COUNT_CAP, Math.max(1, n));
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback; // ≤0=非法输入，回退调用方默认值（owner 2026-11-30 裁决）
+  return Math.min(CHAPTER_COUNT_CAP, Math.max(1, Math.round(n)));
 }
