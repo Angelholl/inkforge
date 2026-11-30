@@ -346,6 +346,8 @@ export default function BookDetailPage() {
     refetchInterval: 5000,
   });
   const [bpFields, setBpFields] = useState<BlueprintTextFields>({ goal: '', beats: '', mustHaveBeats: '', bannedTopics: '' });
+  // DEC-2026-1130-03：用户原始草稿快照——扩展永远从快照出发，不被上一轮 AI 输出回喂覆盖
+  const userSeedRef = useRef<BlueprintTextFields | null>(null);
   // F3：goal 为单行 input，多行/超长粘贴会被浏览器挤成一行——给非阻断提示，blur/手改即收
   const [goalPasteHint, setGoalPasteHint] = useState(false);
   const [chapterNo, setChapterNo] = useState(1);
@@ -418,7 +420,11 @@ export default function BookDetailPage() {
   useEffect(() => {
     if (book && book.chapters.length > 0 && Object.values(bpFields).every((v) => v.trim() === '')) {
       const ch = book.chapters.find((c) => c.chapterNo === chapterNo) ?? book.chapters[0];
-      if (ch.blueprint) setBpFields(renderBlueprintText(ch.blueprint));
+      if (ch.blueprint) {
+        const fields = renderBlueprintText(ch.blueprint);
+        setBpFields(fields);
+        userSeedRef.current = fields; // 用户自己的草稿=扩展基准
+      }
     }
   }, [book, chapterNo, bpFields]);
 
@@ -462,7 +468,7 @@ export default function BookDetailPage() {
     let body: BlueprintSuggestBody = { chapterNo };
     if (opts?.useSeed) {
       if (Object.values(bpFields).every((v) => v.trim() === '')) { setMsg('蓝图草稿为空：请先填写蓝图目标或各行内容'); return; }
-      body = { chapterNo, seedText: bpFields };
+      body = { chapterNo, seedText: userSeedRef.current ?? bpFields };
     }
     setSuggesting(true);
     try {
@@ -1256,7 +1262,9 @@ export default function BookDetailPage() {
               value={bpFields.goal}
               onChange={(e) => {
                 setGoalPasteHint(false);
-                setBpFields({ ...bpFields, goal: e.target.value });
+                const next = { ...bpFields, goal: e.target.value };
+                userSeedRef.current = next; // 用户编辑即最新意志
+                setBpFields(next);
               }}
               onPaste={(e) => {
                 const text = e.clipboardData.getData('text');
@@ -1269,9 +1277,9 @@ export default function BookDetailPage() {
                 检测到多行或超长粘贴：将合并为单行。场景序列请逐行填入下方「节拍」栏，本栏建议只留一句话目标。
               </p>
             )}
-            <textarea aria-label="节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条节拍" value={bpFields.beats} onChange={(e) => setBpFields({ ...bpFields, beats: e.target.value })} />
-            <textarea aria-label="必含节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条：[H] 正文 | 关键词1，关键词2（[H]/[L] 可省略，关键词必填）" value={bpFields.mustHaveBeats} onChange={(e) => setBpFields({ ...bpFields, mustHaveBeats: e.target.value })} />
-            <textarea aria-label="禁写话题（每行一条）" className={`${textareaBase} h-20 font-mono text-xs`} placeholder="每行一条禁写话题" value={bpFields.bannedTopics} onChange={(e) => setBpFields({ ...bpFields, bannedTopics: e.target.value })} />
+            <textarea aria-label="节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条节拍" value={bpFields.beats} onChange={(e) => { const next = { ...bpFields, beats: e.target.value }; userSeedRef.current = next; setBpFields(next); }} />
+            <textarea aria-label="必含节拍（每行一条）" className={`${textareaBase} h-32 font-mono text-xs`} placeholder="每行一条：[H] 正文 | 关键词1，关键词2（[H]/[L] 可省略，关键词必填）" value={bpFields.mustHaveBeats} onChange={(e) => { const next = { ...bpFields, mustHaveBeats: e.target.value }; userSeedRef.current = next; setBpFields(next); }} />
+            <textarea aria-label="禁写话题（每行一条）" className={`${textareaBase} h-20 font-mono text-xs`} placeholder="每行一条禁写话题" value={bpFields.bannedTopics} onChange={(e) => { const next = { ...bpFields, bannedTopics: e.target.value }; userSeedRef.current = next; setBpFields(next); }} />
           </div>
           {msg && (
             <p className="mt-2 text-sm text-muted">
