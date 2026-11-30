@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BRACKET_TAG_RE, collapseWhitespace, countChars } from '../src/text';
+import {
+  BRACKET_TAG_RE,
+  CHAPTER_COUNT_CAP,
+  CHAPTER_COUNT_HINT_BIG,
+  CHAPTER_COUNT_HINT_TREE,
+  clampChapterCount,
+  collapseWhitespace,
+  countChars,
+} from '../src/text';
 
 describe('countChars', () => {
   it('空串与纯空白（含全角空格）计数为 0', () => {
@@ -45,5 +53,24 @@ describe('BRACKET_TAG_RE', () => {
     const m = BRACKET_TAG_RE.exec('[planted]甲乙');
     expect(m![1]).toBe('planted');
     expect(m![2]).toBe('甲乙');
+  });
+});
+
+describe('chapterCount 钳制（DEC-2026-1130-02）', () => {
+  it('clampChapterCount 边界钉值', () => {
+    expect(clampChapterCount(200, 12)).toBe(200);
+    expect(clampChapterCount(201, 12)).toBe(200);
+    expect(clampChapterCount(51, 12)).toBe(51);
+    expect(clampChapterCount(0, 12)).toBe(1);
+    expect(clampChapterCount(-3, 12)).toBe(1);
+    expect(clampChapterCount(Number.NaN, 12)).toBe(12);
+    expect(clampChapterCount(Number.POSITIVE_INFINITY, 12)).toBe(12);
+    expect(clampChapterCount(12.4, 12)).toBe(12);
+    expect(clampChapterCount(12.5, 12)).toBe(13);
+  });
+  it('常量钉值', () => {
+    expect(CHAPTER_COUNT_CAP).toBe(200);
+    expect(CHAPTER_COUNT_HINT_TREE).toBe('上限 200 · 600s 内甜区 ≤150 章');
+    expect(CHAPTER_COUNT_HINT_BIG).toBe('上限 200 · N=200 本地约 40 分钟，可中途取消');
   });
 });
