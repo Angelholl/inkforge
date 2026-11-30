@@ -81,7 +81,7 @@ function findOutlineCardForChapter(tree: OutlineTreeDto, chapterNo: number): Out
   return undefined;
 }
 
-// DEC-2026-1130-03 近重复探针：与 B′（blueprint-merge.ts）同式的模块内私有副本，不建跨卡共享文件。
+// DEC-2026-1130-03 近重复探针：与 B′（blueprint-merge.ts）同式的模块内私有副本，不建跨卡共享文件；本侧无 trim 全等短路（该差异=c853f04 卡面裁定仅归 merge 侧），勿未来误同步。
 function normalizeProbeText(s: string): string {
   return s.replace(/[\s，。；、！？：""''（）,.:;!?()[\]【】—…·「」『』<>《》]/g, '');
 }
