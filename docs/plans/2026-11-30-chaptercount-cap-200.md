@@ -227,3 +227,18 @@ analyzeImitation: (body: ImitationAnalyzeBody, signal?: AbortSignal) => ...     
 | 任务 4 收口 | docs/decision-log.md | 任务 2、3 均合入 | DEC-2026-1130-02 归档 + 验证链硬序全过 + GUI 黑盒 |
 
 **并行互斥性结论：** 任务 2（仅 apps/server/**）与任务 3（仅 apps/web/**）文件集零交集，可同工作树并行；二者共同依赖任务 1（packages/shared，先行合入）；任务 4 独占 docs/。无任何文件被两张并行卡同时触碰。
+
+---
+
+## 追加清理批 D1–D4（2026-11-30 owner 裁决：语义在 util 层统一＋复制粘贴连测试侧一起收，push 等实测点头）
+
+双轴评审落点：Standards 六条判断题（零硬违规）、Spec 一条实质不一致（仿写 `|| 12` 造成入口分叉）。owner 裁：**≤0 视为非法输入 → 回退各入口默认值**，三入口语义统一。
+
+| 卡 | 改动文件集 | 前置 | 关键钉值 |
+|---|---|---|---|
+| **D1** shared util 语义（card-cap200-d1-util-semantics.md） | packages/shared/src/text.ts、packages/shared/test/text.test.ts | 无（与 D3 并行首发） | `clampChapterCount`：Number(raw) 非有限或 **≤0 → fallback**；否则 round 后钳 [1,200]。断言改钉 `(0,12)===12`、`(-3,12)===12`，新增 `(0.4,12)===1` |
+| **D3** server 超时公式收拢（card-cap200-d3-timeout-helper.md） | apps/server/src/pipeline/budget.ts、routes.ts、imitation.ts | 无（与 D1 并行首发） | budget.ts 加 `estimateRequestTimeoutMs(outputBudgetTokens, floorMs)`；routes 传 floor 600_000、imitation 传 900_000。**测试钉值零改动**（654000/2322000/900000） |
+| **D2** web setup 集中（card-cap200-d2-web-setup.md） | apps/web/vite.config.ts、apps/web/test/setup.dom.ts(新建)、三测试文件删内联 polyfill、OutlineTreeSection.test.tsx 用例③改钉 12、仿写补空串→12 用例 | **D1 合入后** | setupFiles 指向新文件；polyfill 一份；基线只增不减 |
+| **D4** server 测试夹具收拢（card-cap200-d4-server-fixtures.md） | apps/server/test/fixtures/plannerHarness.ts(新建)＋outline/outline-tree/http-imitation/imitation 四测试文件改 import | 无（与 D2 并行；纯重构，断言零改动） | blueprintText(n)、makeCapturing(texts)、harness 工厂上收；用例数不减 |
+
+执行通道＝hy4 限时窗（至 12-02，闸门绿）；观察窗已过、并行度 2 → 首发 D1∥D3，落地验收后发 D2∥D4。本批五枚＋D1–D4 全部只 commit 不 push，push 等 owner 实测点头。
