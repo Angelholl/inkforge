@@ -34,3 +34,11 @@ export function estimateOutputBudget(
 export function sumSlotBudget(b: Record<string, number>): number {
   return Object.values(b).reduce((sum, value) => sum + value, 0);
 }
+
+export const TOKPS_FLOOR = 30;          // 实测本地端到端下限（docs/design/research-2026-11-30-planner-tokens-per-sec.md）
+export const SAFETY_MS_PER_S = 1200;    // ×1.2 安全系数
+export const TIMEOUT_CEILING_MS = 2_400_000;
+/** 按输出预算 token 估算单次 completion 超时（ms），夹在 [floorMs, TIMEOUT_CEILING_MS]。DEC-2026-1130-02 */
+export function estimateRequestTimeoutMs(outputBudgetTokens: number, floorMs: number): number {
+  return Math.min(TIMEOUT_CEILING_MS, Math.max(floorMs, Math.ceil(outputBudgetTokens / TOKPS_FLOOR) * SAFETY_MS_PER_S));
+}

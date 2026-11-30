@@ -3,7 +3,7 @@ import type { OutlineItemDto } from '@inkforge/shared';
 import type { Database } from './db/open';
 import type { ProviderConfig } from './config';
 import type { LlmProvider } from './llm/types';
-import { estimateOutputBudget } from './pipeline/budget';
+import { estimateOutputBudget, estimateRequestTimeoutMs } from './pipeline/budget';
 import { parseOutline } from './llm/plainproto';
 import { repairPrompt } from './quality/l1';
 import { computeStyleMetrics } from './style/metrics';
@@ -84,7 +84,7 @@ export async function analyzeImitation(
   const bpUser = BLUEPRINT_INSTRUCTION(input.chapterCount);
   // 仅蓝图反推放大，结构/文风不动；DEC-2026-1130-02 实测 30 tok/s 下限×1.2，下限钉既有 900s。
   const bpBudget = estimateOutputBudget(input.chapterCount * 70, BLUEPRINT_INSTRUCTION(input.chapterCount).length, deps.providerConfig);
-  const bpTimeout = Math.min(2_400_000, Math.max(900_000, Math.ceil(bpBudget / 30) * 1200));
+  const bpTimeout = estimateRequestTimeoutMs(bpBudget, 900_000);
   const first = parseOutline((await deps.provider.complete(baseReq(bpUser, bpBudget, bpTimeout))).text, input.chapterCount);
   let report = first;
   if (first.errors.length > 0) {

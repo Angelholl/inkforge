@@ -43,7 +43,7 @@ import { pickFewShotAndHeldOut } from '../style/sample';
 import type { BlueprintTextFields, ChapterBlueprint, DistillStyleDraftDto, OutlineCardDto, OutlineTreeDto, StyleAnalysisDto, SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
 import { CHAPTER_COUNT_CAP, countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacyDimTexts, parseBlueprintFields, parseLandingMandate, renderBlueprintText } from '@inkforge/shared';
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
-import { estimateOutputBudget } from '../pipeline/budget';
+import { estimateOutputBudget, estimateRequestTimeoutMs } from '../pipeline/budget';
 import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
 import { createRoleProvider, pickProviderForRole } from '../llm/factory';
@@ -64,10 +64,6 @@ const settingsPutSchema = z.object({
   cloudModel: z.string().optional(),
   // mock 开关已彻底删除（owner 拍板）：mock 只认 INKFORGE_MOCK 环境变量（开发/测试用）
 });
-
-// DEC-2026-1130-02（实测 30 tok/s 下限×1.2）：蓝图 suggest 按输出预算动态给超时，夹在 [600s, 2400s]。
-// 大纲树固定 600s（owner 点名），不调用本 helper。
-const dynamicSuggestTimeout = (budget: number): number => Math.min(2_400_000, Math.max(600_000, Math.ceil(budget / 30) * 1200));
 
 const blueprintSuggestSchema = z.object({ chapterNo: z.number().int().positive(), seed: z.object({ goal: z.string().optional(), beats: z.array(z.string()).optional(), mustHaveBeats: z.array(z.object({ text: z.string(), keywords: z.array(z.string()).optional(), grade: z.enum(['H', 'L']).optional() })).optional(), bannedTopics: z.array(z.string()).optional() }).optional(), seedText: blueprintTextFieldsSchema.optional() });
 const outlineSuggestSchema = z.object({ chapterCount: z.number().int().min(1).max(CHAPTER_COUNT_CAP) });
@@ -727,7 +723,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       temperature: 0.3,
       topP: 0.9,
       maxOutputTokens: outputBudget,
-      timeoutMs: dynamicSuggestTimeout(outputBudget),
+      timeoutMs: estimateRequestTimeoutMs(outputBudget, 600_000),
       signal: ac.signal,
       meta: { step: 'summarize' as const, chapterNo: 1 },
     });
