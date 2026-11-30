@@ -6,6 +6,7 @@ import { migrate } from '../src/db/migrate';
 import { openDb, type Database } from '../src/db/open';
 import { analyzeImitation } from '../src/imitation';
 import type { LlmProvider } from '../src/llm/types';
+import { blueprintText, makeCapturing } from './fixtures/plannerHarness';
 
 // DEC-2026-1130-02：analyzeImitation deps 新增 providerConfig（估值用，仅取 contextWindow）。
 const LOCAL_PROVIDER = {
@@ -49,23 +50,6 @@ HOOK: 密信落款`;
 const BAD_BLUEPRINT_TEXT = '本书采用总-分-总结构：先立动机，再分卷推进，末卷收束。';
 
 const SAMPLE = '山川草木皆有意。'.repeat(60) + '少年负匣而行。'.repeat(40);
-
-// DEC-2026-1130-02：程序化生成 N 块蓝图文本（N=200 时 BLUEPRINT_TEXT 3 块过不了 parseOutline 校验）。
-const blueprintText = (chapters: number): string =>
-  Array.from({ length: chapters }, (_, i) => `# ${i + 1}\nGOAL: 第${i + 1}章目标\nBEATS:\n- 节拍一\n- 节拍二\nHOOK: 钩子${i + 1}`).join('\n');
-
-// DEC-2026-1130-02：捕获式 provider，按调用序返回 texts，外传预算/超时/signal。
-function makeCapturing(texts: string[]) {
-  const calls: Array<{ maxOutputTokens: number; timeoutMs: number; signal?: AbortSignal }> = [];
-  let i = 0;
-  const provider: LlmProvider = {
-    complete: async (req) => {
-      calls.push({ maxOutputTokens: req.maxOutputTokens, timeoutMs: req.timeoutMs, signal: req.signal });
-      return { text: texts[i++], usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
-    },
-  };
-  return { provider, calls };
-}
 
 let db: Database;
 let dir: string;

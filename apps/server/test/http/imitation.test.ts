@@ -7,6 +7,7 @@ import { buildApp } from '../../src/app';
 import { createMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
 import type { ImitationDraftDto } from '@inkforge/shared';
+import { blueprintText } from '../fixtures/plannerHarness';
 
 const STRUCTURE_TEXT = `STRUCTURE: 开篇以失去引子建立动机。
 STRUCTURE: 双线交织推进。
@@ -16,10 +17,6 @@ STRUCTURE: 结局回收信物。`;
 
 const RULES_TEXT = `RULES: 平均句长 10-20 字。
 RULES: 对话占比 20%-40%。`;
-
-function blueprintText(chapters: number): string {
-  return Array.from({ length: chapters }, (_, i) => `# ${i + 1}\nGOAL: 第${i + 1}章目标\nBEATS:\n- 节拍一\n- 节拍二\nHOOK: 钩子${i + 1}`).join('\n');
-}
 
 const SAMPLE = '山川草木皆有意。'.repeat(60) + '少年负匣而行。'.repeat(40);
 
