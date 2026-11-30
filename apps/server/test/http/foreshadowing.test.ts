@@ -74,19 +74,23 @@ describe('伏笔 CRUD（C2）', () => {
     expect(redel.statusCode).toBe(404);
   });
 
-  it('守卫：resolved 无 resolvedCh → 400；未知书 404；未知伏笔 404', async () => {
+  it('守卫：resolved 无 resolvedCh → 200（可直接标记，DEC-2026-1201）；未知书 404；未知伏笔 404', async () => {
     const noCh = await app.inject({
       method: 'POST',
       url: `/api/books/${bookId}/foreshadowings`,
       payload: { description: '待回收伏笔', plantedCh: 1 },
     });
     const fid = (noCh.json() as { id: string }).id;
-    const bad = await app.inject({
+    const ok = await app.inject({
       method: 'PUT',
       url: `/api/books/${bookId}/foreshadowings/${fid}`,
       payload: { status: 'resolved' },
     });
-    expect(bad.statusCode).toBe(400);
+    expect(ok.statusCode).toBe(200);
+    const got = ok.json() as { status: string; resolvedCh?: number };
+    expect(got.status).toBe('resolved');
+    // 真实 resolved 标记：无回收章时 resolved_ch 落 null
+    expect(got.resolvedCh ?? null).toBeNull();
 
     const missBook = await app.inject({ method: 'GET', url: '/api/books/no-such/foreshadowings' });
     expect(missBook.statusCode).toBe(404);
@@ -98,9 +102,11 @@ describe('伏笔 CRUD（C2）', () => {
     expect(missDel.statusCode).toBe(404);
   });
 
-  it('仓储层：updateForeshadowing resolved 缺 ch 抛错；advanced/open 状态流不要求 ch', async () => {
+  it('仓储层：updateForeshadowing resolved 缺 ch 不抛错、落库 null（DEC-2026-1201）；advanced/open 状态流不要求 ch', async () => {
     const fid = upsertForeshadowing(db, { bookId, description: '仓储层伏笔', plantedCh: 3 });
-    expect(() => updateForeshadowing(db, fid, { status: 'resolved' })).toThrow(/resolvedCh/);
+    const resolvedNoCh = updateForeshadowing(db, fid, { status: 'resolved' });
+    expect(resolvedNoCh?.status).toBe('resolved');
+    expect(resolvedNoCh?.resolvedCh ?? null).toBeNull();
     const adv = updateForeshadowing(db, fid, { status: 'advanced' });
     expect(adv?.status).toBe('advanced');
     const back = updateForeshadowing(db, fid, { status: 'open' });

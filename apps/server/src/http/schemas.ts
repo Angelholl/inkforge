@@ -282,17 +282,13 @@ export const foreshadowingCreateSchema = z.object({
   plantedCh: z.number().int().positive(),
 });
 
-// resolved 状态必须带 resolvedCh（C2 钉死）
-export const foreshadowingUpdateSchema = z
-  .object({
-    description: z.string().min(1).optional(),
-    plantedCh: z.number().int().positive().optional(),
-    status: z.enum(['open', 'advanced', 'resolved']).optional(),
-    resolvedCh: z.number().int().positive().optional(),
-  })
-  .refine((d) => d.status !== 'resolved' || d.resolvedCh !== undefined, {
-    message: 'resolved 状态必须带 resolvedCh',
-  });
+// DEC-2026-1201：resolved 可不带 resolvedCh（可直接点击标记回收，回收章为可选）
+export const foreshadowingUpdateSchema = z.object({
+  description: z.string().min(1).optional(),
+  plantedCh: z.number().int().positive().optional(),
+  status: z.enum(['open', 'advanced', 'resolved']).optional(),
+  resolvedCh: z.number().int().positive().optional(),
+});
 
 /** 逐书文风示例开关（B4 裁决④）。 */
 export const styleFewshotPutSchema = z.object({ on: z.boolean() });

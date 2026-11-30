@@ -48,8 +48,10 @@ describe('ForeshadowingsSection（C2）', () => {
         }
         if (u.includes('/foreshadowings/') && init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          if (body.status === 'resolved' && !body.resolvedCh) return jsonResponse({ error: 'resolved 状态必须带 resolvedCh' }, 400);
-          return jsonResponse({ ...ROW, status: 'resolved', resolvedCh: body.resolvedCh });
+          // DEC-2026-1201：resolved 无回收章亦可（不再 400）；就地更新该行，保留 POST 新增行供删除步骤用
+          const id = u.split('/').pop();
+          rows = rows.map((r) => ((r as { id: string }).id === id ? { ...(r as object), status: body.status, resolvedCh: body.resolvedCh } : r));
+          return jsonResponse(rows.find((r) => (r as { id: string }).id === id));
         }
         if (u.includes('/foreshadowings/') && init?.method === 'DELETE') return jsonResponse({ ok: true });
         return jsonResponse({});
@@ -67,9 +69,7 @@ describe('ForeshadowingsSection（C2）', () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/foreshadowings') && c.init?.method === 'POST')).toBe(true));
     await waitFor(() => expect(screen.getByText('师父的临别赠语')).toBeTruthy());
 
-    // 回收：先空章号 → 提示；再填 → PUT resolved+ch
-    fireEvent.click(screen.getAllByRole('button', { name: '标记回收' })[0]);
-    expect(screen.getByText('标记回收须填回收章号')).toBeTruthy();
+    // 回收（填章号路径）：PUT resolved+ch，显示「埋设于第2章 · 回收于第7章」
     fireEvent.change(screen.getByLabelText('回收章-铜牌的来历'), { target: { value: '7' } });
     fireEvent.click(screen.getAllByRole('button', { name: '标记回收' })[0]);
     await waitFor(() => {
@@ -77,11 +77,41 @@ describe('ForeshadowingsSection（C2）', () => {
       expect(put).toBeTruthy();
       expect(JSON.parse(String(put!.init!.body))).toEqual({ status: 'resolved', resolvedCh: 7 });
     });
+    await waitFor(() => expect(screen.getByText(/埋设于第2章\s*·\s*回收于第7章/)).toBeTruthy());
 
-    // 删除（L2 两步确认：删除→确认删除→DELETE）
-    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[1]);
+    // 删除（L2 两步确认：删除→确认删除→DELETE）——用 POST 新增行 f2，避免动到刚回收的 f1
+    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[0]);
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     await waitFor(() => expect(calls.some((c) => c.init?.method === 'DELETE')).toBe(true));
+  });
+
+  it('直接点击标记回收（不填回收章）：PUT 仅带 status=resolved，显示「埋设于第2章 · 已回收」（DEC-2026-1201）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init });
+        if (u.endsWith('/foreshadowings') && (!init?.method || init.method === 'GET')) return jsonResponse(rows);
+        if (u.includes('/foreshadowings/') && init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          expect(body.resolvedCh).toBeUndefined(); // 不填章也应被接受，不再拦截/400
+          rows = [{ ...ROW, status: body.status }];
+          return jsonResponse(rows[0]);
+        }
+        return jsonResponse({});
+      }),
+    );
+    renderSection();
+
+    await waitFor(() => expect(screen.getByText('铜牌的来历')).toBeTruthy());
+    fireEvent.click(screen.getAllByRole('button', { name: '标记回收' })[0]);
+    await waitFor(() => {
+      const put = calls.find((c) => c.init?.method === 'PUT');
+      expect(put).toBeTruthy();
+      expect(JSON.parse(String(put!.init!.body))).toEqual({ status: 'resolved' });
+    });
+    // refetch 刷新后行落真实 resolved，无章号显示「已回收」
+    await waitFor(() => expect(screen.getByText(/埋设于第2章\s*·\s*已回收/)).toBeTruthy());
   });
 
   it('删除升 L2：点取消收簇且未发 DELETE', async () => {

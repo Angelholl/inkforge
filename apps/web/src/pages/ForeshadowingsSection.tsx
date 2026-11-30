@@ -6,7 +6,7 @@ import { CardHeader } from '../components/Section';
 import { inputNarrow } from '../components/Field';
 import type { ForeshadowingDto } from '@inkforge/shared';
 
-/** 伏笔分区（三小件 C2）：列表（埋设章/状态/回收章）+ 新增 + 标记回收（须带回收章）+ 删除。 */
+/** 伏笔分区（三小件 C2）：列表（埋设章/状态/回收章）+ 新增 + 标记回收（回收章可选，可直接点击）+ 删除。 */
 export default function ForeshadowingsSection({ bookId }: { bookId: string }) {
   const { data, refetch } = useQuery({ queryKey: ['foreshadowings', bookId], queryFn: () => api.listForeshadowings(bookId), refetchInterval: 5000 });
   const rows = Array.isArray(data) ? data : [];
@@ -37,15 +37,12 @@ export default function ForeshadowingsSection({ bookId }: { bookId: string }) {
   };
 
   const resolve = async (f: ForeshadowingDto): Promise<void> => {
+    // DEC-2026-1201：回收章可选——不填也可直接点击标记回收，落真实 resolved 标记
     const ch = resolveCh[f.id];
-    if (!ch) {
-      setMsg('标记回收须填回收章号');
-      return;
-    }
     setBusy(true);
     try {
-      await api.updateForeshadowing(bookId, f.id, { status: 'resolved', resolvedCh: ch });
-      setMsg(`伏笔「${f.description}」已回收于第${ch}章`);
+      await api.updateForeshadowing(bookId, f.id, ch ? { status: 'resolved', resolvedCh: ch } : { status: 'resolved' });
+      setMsg(`伏笔「${f.description}」已回收${ch ? `（第${ch}章）` : ''}`);
       void refetch();
     } catch (e) {
       setMsg(`回收失败：${(e as Error).message}`);
@@ -78,7 +75,7 @@ export default function ForeshadowingsSection({ bookId }: { bookId: string }) {
               <Badge tone={f.status === 'resolved' ? 'ok' : f.status === 'advanced' ? 'info' : 'muted'}>{f.status}</Badge>
               <span className="font-medium">{f.description}</span>
               <span className="text-muted tabular-nums">
-                埋设于第{f.plantedCh}章{f.resolvedCh ? ` · 回收于第${f.resolvedCh}章` : ''}
+                埋设于第{f.plantedCh}章{f.status === 'resolved' ? (f.resolvedCh ? ` · 回收于第${f.resolvedCh}章` : ' · 已回收') : ''}
               </span>
               {f.status !== 'resolved' && (
                 <>

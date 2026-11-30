@@ -111,7 +111,7 @@ export function getForeshadowing(db: Database, id: string): Foreshadowing | unde
   } as Foreshadowing;
 }
 
-/** 更新伏笔（C2）：patch 合并；status=resolved 必须能落到 resolvedCh（请求带或已有），否则抛错。 */
+/** 更新伏笔（C2）：patch 合并；DEC-2026-1201 起 resolved 可无回收章（直接点击标记），落库保留已有值或写 null。 */
 export function updateForeshadowing(
   db: Database,
   id: string,
@@ -120,15 +120,13 @@ export function updateForeshadowing(
   const cur = db.prepare('SELECT * FROM foreshadowings WHERE id = ?').get(id) as Record<string, unknown> | undefined;
   if (!cur) return undefined;
   const status = patch.status ?? (cur.status as Foreshadowing['status']);
-  const resolvedCh = patch.resolvedCh ?? (cur.resolved_ch as number | null) ?? undefined;
-  if (status === 'resolved' && resolvedCh === undefined) {
-    throw new Error('resolved 状态必须带 resolvedCh');
-  }
+  // 回收章可选：请求带则用，否则保留现值；resolved 无章时落 null（列本身可空）
+  const resolvedCh = patch.resolvedCh ?? (cur.resolved_ch as number | null) ?? null;
   db.prepare('UPDATE foreshadowings SET description=?, planted_ch=?, status=?, resolved_ch=? WHERE id=?').run(
     patch.description ?? (cur.description as string),
     patch.plantedCh ?? (cur.planted_ch as number),
     status,
-    status === 'resolved' ? resolvedCh : (patch.resolvedCh ?? (cur.resolved_ch as number | null) ?? null),
+    resolvedCh,
     id,
   );
   return getForeshadowing(db, id);
