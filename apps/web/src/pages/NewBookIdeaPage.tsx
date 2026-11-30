@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../api/client';
 import { startRunWithGate, type GateMount, type GateView } from '../fusionGate';
 import FusionGateDialog from '../components/FusionGateDialog';
 import SettingsImportPanel, { type SettingsImportApplied } from '../components/SettingsImportPanel';
-import { renderBlueprintText, type OutlineItemDto } from '@inkforge/shared';
+import { CHAPTER_COUNT_HINT_BIG, clampChapterCount, renderBlueprintText, type OutlineItemDto } from '@inkforge/shared';
 import { Button } from '../components/ui';
 import { checkboxBase, inputBase, inputNarrow, textareaBase } from '../components/Field';
 
@@ -23,6 +23,7 @@ export default function NewBookIdeaPage() {
   const [outlineText, setOutlineText] = useState('');
   const [cards, setCards] = useState<Array<{ name: string; setting: string }>>([]);
   const [chapterCount, setChapterCount] = useState(8);
+  const abortRef = useRef<AbortController | null>(null);
   const [bookId, setBookId] = useState('');
   const [items, setItems] = useState<OutlineItemDto[]>([]);
   const [adopted, setAdopted] = useState<Set<number>>(new Set());
@@ -54,12 +55,15 @@ export default function NewBookIdeaPage() {
       return;
     }
     setBusy(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
-      const r = await api.suggestOutline(result.bookId, { chapterCount });
+      const r = await api.suggestOutline(result.bookId, { chapterCount: clampChapterCount(chapterCount, 8) }, ac.signal);
       setItems(r.outline);
       setAdopted(new Set(r.outline.map((o) => o.chapterNo)));
       setStep('review');
     } catch (e) {
+      if (ac.signal.aborted) return; // 页面级取消静默（DEC-2026-1130-02）
       setError(`蓝图生成失败：${(e as Error).message}\n设定已导入，可到书详情页手填蓝图后从书架发起生成。`);
     } finally {
       setBusy(false);
@@ -73,6 +77,8 @@ export default function NewBookIdeaPage() {
       return;
     }
     setBusy(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
       // 空可选字段不进 body（保持建书请求最小形）；人物卡设定文本按 {"设定": text} 包裹入库
       const characters = cards
@@ -85,11 +91,12 @@ export default function NewBookIdeaPage() {
         ...(characters.length > 0 ? { characters } : {}),
       });
       setBookId(book.id);
-      const r = await api.suggestOutline(book.id, { chapterCount });
+      const r = await api.suggestOutline(book.id, { chapterCount: clampChapterCount(chapterCount, 8) }, ac.signal);
       setItems(r.outline);
       setAdopted(new Set(r.outline.map((o) => o.chapterNo)));
       setStep('review');
     } catch (e) {
+      if (ac.signal.aborted) return; // 页面级取消静默（DEC-2026-1130-02）
       setError(`蓝图生成失败：${(e as Error).message}\n可到书详情页手填蓝图后从书架发起生成。`);
     } finally {
       setBusy(false);
@@ -235,10 +242,11 @@ export default function NewBookIdeaPage() {
               className={`${inputNarrow} w-24`}
               type="number"
               min={1}
-              max={50}
+              max={200}
               value={chapterCount}
               onChange={(e) => setChapterCount(Number(e.target.value) || 1)}
             />
+            <span className="text-xs text-muted">{CHAPTER_COUNT_HINT_BIG}</span>
           </div>
           <Button
             variant="primary"
@@ -247,6 +255,11 @@ export default function NewBookIdeaPage() {
           >
             建书并生成蓝图
           </Button>
+          {busy && (
+            <Button variant="secondary" onClick={() => abortRef.current?.abort()}>
+              取消生成
+            </Button>
+          )}
           {busy && <p className="text-sm text-muted">蓝图勾画中…约需数分钟</p>}
         </div>
       )}

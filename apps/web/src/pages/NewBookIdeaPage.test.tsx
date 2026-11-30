@@ -4,6 +4,23 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import NewBookIdeaPage from './NewBookIdeaPage';
 import type { OutlineItemDto } from '@inkforge/shared';
 
+// jsdom 25 的 AbortSignal 无 any（真实三运行面均原生支持）：测试环境补最小实现，业务代码保持照抄
+if (typeof AbortSignal.any !== 'function') {
+  Object.assign(AbortSignal, {
+    any(signals: AbortSignal[]): AbortSignal {
+      const ac = new AbortController();
+      for (const s of signals) {
+        if (s.aborted) {
+          ac.abort(s.reason);
+          break;
+        }
+        s.addEventListener('abort', () => ac.abort(s.reason), { once: true });
+      }
+      return ac.signal;
+    },
+  });
+}
+
 const OUTLINE_TWO: OutlineItemDto[] = [
   { chapterNo: 1, blueprint: { goal: '少年踏上旅途', beats: ['告别村落', '初遇同伴'], mustHaveBeats: [], bannedTopics: [] } },
   { chapterNo: 2, blueprint: { goal: '入城遇阻', beats: ['守卫盘查', '贵人相助'], mustHaveBeats: [], bannedTopics: [] } },
@@ -273,5 +290,42 @@ describe('NewBookIdeaPage 入口 B 向导', () => {
     expect(suggest).toBeTruthy();
     expect(suggest!.url).toContain('/books/b9/');
     expect(JSON.parse(String((suggest!.init as RequestInit).body))).toEqual({ chapterCount: 8 });
+  });
+});
+
+describe('章数上限 200（DEC-2026-1130-02）', () => {
+  it('输入 201 → outline-suggest body {chapterCount: 200}', async () => {
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', stubFetch(calls));
+    renderPage();
+
+    fireEvent.change(screen.getByPlaceholderText('书名'), { target: { value: '两百章书' } });
+    fireEvent.change(screen.getByLabelText('章节数'), { target: { value: '201' } });
+    fireEvent.click(screen.getByRole('button', { name: '建书并生成蓝图' }));
+
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/outline-suggest'))).toBe(true));
+    const suggest = calls.find((c) => c.url.endsWith('/outline-suggest'))!;
+    expect(JSON.parse(String((suggest.init as RequestInit).body))).toEqual({ chapterCount: 200 });
+  });
+
+  it('busy 中「取消生成」按钮渲染', async () => {
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init });
+        if (u.endsWith('/api/books') && init?.method === 'POST') return jsonResponse({ id: 'b1', title: 'x' }, 201);
+        if (u.endsWith('/outline-suggest') && init?.method === 'POST') return new Promise(() => {});
+        return jsonResponse({});
+      }),
+    );
+    renderPage();
+
+    fireEvent.change(screen.getByPlaceholderText('书名'), { target: { value: '取消测试书' } });
+    fireEvent.click(screen.getByRole('button', { name: '建书并生成蓝图' }));
+
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/outline-suggest'))).toBe(true));
+    expect(screen.getByRole('button', { name: '取消生成' })).toBeTruthy();
   });
 });

@@ -99,6 +99,14 @@ export function apiErrorBody(e: unknown): string {
   return i >= 0 ? msg.slice(i + 2) : msg;
 }
 
+// DEC-2026-1130-02：前端侧只做「最坏串行总和之上」的安全网（服务端先掐，取消钮才是用户控制）；signal=页面级取消
+const SUGGEST_TIMEOUT_MS = 4_800_000; // 2×2,400s：suggest 单请求最坏两次串行调用（首调+修复重试）
+const ANALYZE_TIMEOUT_MS = 9_600_000; // 4×2,400s：仿写 analyze 最坏四次串行调用
+function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 export const api = {
   health: () => req<HealthDto>('/api/health'),
   listBooks: () => req<BookDto[]>('/api/books'),
@@ -150,15 +158,17 @@ export const api = {
     req<{ generated: number; failed: number; items: Array<{ chapterNo: number; ok: boolean; error?: string }> }>(`/api/books/${bookId}/blueprint-suggest/batch`, { method: 'POST' }),
   // FB-F2-3（DEC-2026-1125-03）：光谱实例化人物卡——返回草稿供审阅，保存仍走 createCharacter
   instantiateCharacters: (bookId: string) => req<CharacterInstantiateDraftDto>(`/api/books/${bookId}/characters/instantiate`, { method: 'POST', body: JSON.stringify({}) }),
-  suggestOutline: (bookId: string, body: OutlineSuggestBody) =>
+  suggestOutline: (bookId: string, body: OutlineSuggestBody, signal?: AbortSignal) =>
     req<OutlineSuggestResult>(`/api/books/${bookId}/outline-suggest`, {
       method: 'POST',
       body: JSON.stringify(body),
+      signal: withTimeout(signal, SUGGEST_TIMEOUT_MS),
     }),
-  suggestOutlineTree: (bookId: string, body: OutlineTreeSuggestBody) =>
+  suggestOutlineTree: (bookId: string, body: OutlineTreeSuggestBody, signal?: AbortSignal) =>
     req<OutlineTreeSuggestResult>(`/api/books/${bookId}/outline-tree-suggest`, {
       method: 'POST',
       body: JSON.stringify(body),
+      signal: withTimeout(signal, SUGGEST_TIMEOUT_MS),
     }),
   getOutlineTree: (bookId: string) =>
     req<OutlineTreeGetResult>(`/api/books/${bookId}/outline-tree`),
@@ -172,8 +182,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(upToChapter ? { upToChapter } : {}),
     }),
-  analyzeImitation: (body: ImitationAnalyzeBody) =>
-    req<{ draft: ImitationDraftDto }>('/api/imitation-profiles/analyze', { method: 'POST', body: JSON.stringify(body) }),
+  analyzeImitation: (body: ImitationAnalyzeBody, signal?: AbortSignal) =>
+    req<{ draft: ImitationDraftDto }>('/api/imitation-profiles/analyze', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: withTimeout(signal, ANALYZE_TIMEOUT_MS),
+    }),
   saveImitationProfile: (draft: ImitationDraftDto) =>
     req<{ id: string; version: number }>('/api/imitation-profiles', { method: 'POST', body: JSON.stringify({ draft }) }),
   listImitationProfiles: () => req<ImitationProfileDto[]>('/api/imitation-profiles'),

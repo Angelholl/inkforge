@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { Button } from '../components/ui';
 import { inputBase, inputNarrow, textareaBase } from '../components/Field';
 import { EmptyState } from '../components/EmptyState';
 import { decodeTextFile } from './NewBookPage';
-import { countChars } from '@inkforge/shared';
+import { CHAPTER_COUNT_HINT_BIG, clampChapterCount, countChars } from '@inkforge/shared';
 import type { ImitationDraftDto } from '@inkforge/shared';
 
 /** 拆解仿写档案分区（Pagekin 式）：analyze→预览→确认入库→列表+只读徽标（绑定入口在书页）。draft 不入库，确认才落档案。 */
@@ -14,8 +14,9 @@ export default function ImitationProfilesSection() {
   const profiles = Array.isArray(profilesData) ? profilesData : [];
   const [name, setName] = useState('');
   const [text, setText] = useState('');
-  // 章数用 string 态（对齐 StyleProfilesSection 高级项模式）：输入过程不干预，提交时钳 [1,50]、非法回退 12
+  // 章数用 string 态（对齐 StyleProfilesSection 高级项模式）：输入过程不干预，提交时钳 [1,200]、非法回退 12（DEC-2026-1130-02）
   const [chapterCount, setChapterCount] = useState('12');
+  const abortRef = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState<ImitationDraftDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -35,12 +36,18 @@ export default function ImitationProfilesSection() {
       return;
     }
     setBusy(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
-      const count = Math.min(50, Math.max(1, Math.round(Number(chapterCount)) || 12));
-      const r = await api.analyzeImitation({ name: name.trim(), text, chapterCount: count });
+      const raw = Math.round(Number(chapterCount));
+      // 空串/非法值沿用旧 `|| 12` 回退（number input 把 'abc' 归一为空串），数字输入走 clamp [1,200]
+      const count = clampChapterCount(Number(chapterCount) || 12, 12);
+      if (Number.isFinite(raw) && raw !== count) setMsg(`章数已按 ${count} 章处理（${CHAPTER_COUNT_HINT_BIG}）`);
+      const r = await api.analyzeImitation({ name: name.trim(), text, chapterCount: count }, ac.signal);
       setDraft(r.draft);
       setMsg('拆解完成（草稿未入库），确认后点「确认入库」');
     } catch (e) {
+      if (ac.signal.aborted) return; // 页面级取消静默（DEC-2026-1130-02）
       setMsg(`拆解失败：${(e as Error).message}`);
     } finally {
       setBusy(false);
@@ -166,16 +173,22 @@ export default function ImitationProfilesSection() {
             <input
               type="number"
               min={1}
-              max={50}
+              max={200}
               aria-label="仿写反推章数"
               className={`${inputNarrow} ml-2 w-20`}
               value={chapterCount}
               onChange={(e) => setChapterCount(e.target.value)}
             />
+            <span className="text-xs text-muted">{CHAPTER_COUNT_HINT_BIG}</span>
           </label>
           <Button variant="primary" size="md" disabled={busy} onClick={() => void analyze()}>
             拆解分析
           </Button>
+          {busy && (
+            <Button variant="secondary" size="md" onClick={() => abortRef.current?.abort()}>
+              取消生成
+            </Button>
+          )}
         </div>
 
         {draft && (

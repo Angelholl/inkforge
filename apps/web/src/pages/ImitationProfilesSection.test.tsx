@@ -3,6 +3,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ImitationProfilesSection from './ImitationProfilesSection';
 
+// jsdom 25 的 AbortSignal 无 any（真实三运行面均原生支持）：测试环境补最小实现，业务代码保持照抄
+if (typeof AbortSignal.any !== 'function') {
+  Object.assign(AbortSignal, {
+    any(signals: AbortSignal[]): AbortSignal {
+      const ac = new AbortController();
+      for (const s of signals) {
+        if (s.aborted) {
+          ac.abort(s.reason);
+          break;
+        }
+        s.addEventListener('abort', () => ac.abort(s.reason), { once: true });
+      }
+      return ac.signal;
+    },
+  });
+}
+
 const PROFILE = {
   id: 'ip1',
   name: '拆解档案甲',
@@ -165,5 +182,41 @@ describe('ImitationProfilesSection（D4-T5）', () => {
     const badge = screen.getByText(/已绑定：《测试书》/);
     expect(badge.querySelector('select, button')).toBeNull();
     expect(badge.closest('select, button')).toBeNull();
+  });
+});
+
+describe('章数上限 200（DEC-2026-1130-02）', () => {
+  async function analyzeWithCount(count: string): Promise<unknown> {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init });
+        if (u.endsWith('/api/imitation-profiles/analyze'))
+          return jsonResponse({ draft: { structure: [], style: { rulesText: '' }, blueprint: [] } });
+        if (u.endsWith('/api/imitation-profiles') && (!init?.method || init.method === 'GET')) return jsonResponse(rows);
+        if (u.endsWith('/api/books')) return jsonResponse([]);
+        return jsonResponse({});
+      }),
+    );
+    renderSection();
+    await waitFor(() => expect(screen.getByText('拆解档案甲')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('仿写档案名称'), { target: { value: '上限测' } });
+    fireEvent.change(screen.getByLabelText('仿写样本'), { target: { value: 'x'.repeat(200) } });
+    fireEvent.change(screen.getByLabelText('仿写反推章数'), { target: { value: count } });
+    fireEvent.click(screen.getByRole('button', { name: '拆解分析' }));
+    await waitFor(() => expect(calls.some((c) => String(c.url).includes('/analyze'))).toBe(true));
+    const analyzeCall = calls.find((c) => String(c.url).includes('/analyze'))!;
+    return JSON.parse(String(analyzeCall.init?.body));
+  }
+
+  it('章数 201 → body.chapterCount 200（旧 Math.min(50) 反向封顶解除回归）', async () => {
+    const body = (await analyzeWithCount('201')) as { chapterCount: number };
+    expect(body.chapterCount).toBe(200);
+  });
+
+  it('章数 51 → body.chapterCount 51', async () => {
+    const body = (await analyzeWithCount('51')) as { chapterCount: number };
+    expect(body.chapterCount).toBe(51);
   });
 });

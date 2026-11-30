@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { Button } from '../components/ui';
 import { CardHeader } from '../components/Section';
 import { inputNarrow } from '../components/Field';
+import { CHAPTER_COUNT_HINT_TREE, clampChapterCount } from '@inkforge/shared';
 import type { OutlineCardDto, OutlineStageDto, OutlineTreeDto, OutlineVolumeDto } from '@inkforge/shared';
 
 const emptyCard = (seq: number): OutlineCardDto => ({ title: '新卡', body: '', seq, chapterFrom: null, chapterTo: null });
@@ -21,6 +22,7 @@ export default function OutlineTreeSection({ bookId }: { bookId: string }) {
   // 编辑态工作副本（draft）：AI 生成或「编辑」入态；保存/放弃出态，避免轮询覆盖未保存编辑
   const [draft, setDraft] = useState<OutlineTreeDto | null>(null);
   const [chapterCount, setChapterCount] = useState(12);
+  const abortRef = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [report, setReport] = useState('');
@@ -30,12 +32,17 @@ export default function OutlineTreeSection({ bookId }: { bookId: string }) {
   const suggest = async () => {
     setBusy(true);
     setMsg('');
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
-      const r = await api.suggestOutlineTree(bookId, { chapterCount });
+      const count = clampChapterCount(chapterCount, 12);
+      if (count !== chapterCount) setMsg(`章数已按 ${count} 章处理（${CHAPTER_COUNT_HINT_TREE}）`);
+      const r = await api.suggestOutlineTree(bookId, { chapterCount: count }, ac.signal);
       setDraft(r.tree);
       setReport('');
       setMsg('AI 已生成大纲树草稿（未入库），确认后点「保存大纲树」');
     } catch (e) {
+      if (ac.signal.aborted) return; // 页面级取消静默（DEC-2026-1130-02）
       // 502 解析失败等错误原文显性暴露，手填兜底仍可用
       setMsg(`AI 生成失败：${(e as Error).message}`);
     } finally {
@@ -104,16 +111,22 @@ export default function OutlineTreeSection({ bookId }: { bookId: string }) {
           <input
             type="number"
             min={1}
-            max={50}
+            max={200}
             aria-label="大纲总章数"
             className={`${inputCls} w-20`}
             value={chapterCount}
             onChange={(e) => setChapterCount(Number(e.target.value))}
           />
+          <span className="text-xs text-muted">{CHAPTER_COUNT_HINT_TREE}</span>
         </label>
         <Button variant="primary" size="sm" disabled={busy} onClick={() => void suggest()}>
           AI 生成大纲树
         </Button>
+        {busy && (
+          <Button variant="secondary" size="sm" onClick={() => abortRef.current?.abort()}>
+            取消生成
+          </Button>
+        )}
         <Button variant="secondary" size="sm" disabled={busy} onClick={addVolume}>
           手动加卷
         </Button>
