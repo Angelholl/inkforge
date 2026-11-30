@@ -3,23 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import OutlineTreeSection from './OutlineTreeSection';
 
-// jsdom 25 的 AbortSignal 无 any（真实三运行面均原生支持）：测试环境补最小实现，业务代码保持照抄
-if (typeof AbortSignal.any !== 'function') {
-  Object.assign(AbortSignal, {
-    any(signals: AbortSignal[]): AbortSignal {
-      const ac = new AbortController();
-      for (const s of signals) {
-        if (s.aborted) {
-          ac.abort(s.reason);
-          break;
-        }
-        s.addEventListener('abort', () => ac.abort(s.reason), { once: true });
-      }
-      return ac.signal;
-    },
-  });
-}
-
 function jsonResponse(data: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
 }
@@ -80,11 +63,11 @@ describe('OutlineTreeSection 章数上限 200 与取消（DEC-2026-1130-02）', 
     expect(suggestBody()).toEqual({ chapterCount: 51 });
   });
 
-  it('0 钳到下界 → body {chapterCount: 1}', async () => {
+  it('0 视为非法 → 回退默认 12', async () => {
     vi.stubGlobal('fetch', stubFetch());
     renderSection();
     await submitCount('0');
-    expect(suggestBody()).toEqual({ chapterCount: 1 });
+    expect(suggestBody()).toEqual({ chapterCount: 12 });
   });
 
   it('signal 接线 + busy 中「取消生成」按钮', async () => {

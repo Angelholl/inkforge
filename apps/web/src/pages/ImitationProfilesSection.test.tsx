@@ -3,23 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ImitationProfilesSection from './ImitationProfilesSection';
 
-// jsdom 25 的 AbortSignal 无 any（真实三运行面均原生支持）：测试环境补最小实现，业务代码保持照抄
-if (typeof AbortSignal.any !== 'function') {
-  Object.assign(AbortSignal, {
-    any(signals: AbortSignal[]): AbortSignal {
-      const ac = new AbortController();
-      for (const s of signals) {
-        if (s.aborted) {
-          ac.abort(s.reason);
-          break;
-        }
-        s.addEventListener('abort', () => ac.abort(s.reason), { once: true });
-      }
-      return ac.signal;
-    },
-  });
-}
-
 const PROFILE = {
   id: 'ip1',
   name: '拆解档案甲',
@@ -218,5 +201,10 @@ describe('章数上限 200（DEC-2026-1130-02）', () => {
   it('章数 51 → body.chapterCount 51', async () => {
     const body = (await analyzeWithCount('51')) as { chapterCount: number };
     expect(body.chapterCount).toBe(51);
+  });
+
+  it('清空章数输入（\'\'）→ analyze body.chapterCount === 12（空串走默认，不发钳制拦截）', async () => {
+    const body = (await analyzeWithCount('')) as { chapterCount: number };
+    expect(body.chapterCount).toBe(12);
   });
 });
