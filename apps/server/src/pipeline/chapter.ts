@@ -199,13 +199,20 @@ export async function runChapterPipeline(
   const lastQcDone = priorSteps.filter((s) => s.step === 'qc' && s.status === 'done').at(-1);
   let prevOverall: number | null | undefined =
     lastQcDone && resumeFrom ? ((lastQcDone.outputJson as { l1?: { overall?: number } } | undefined)?.l1?.overall ?? undefined) : undefined;
-  const roundVersions: Array<{ id: string; overall: number }> = [];
+  // Task-08（DEC-2026-1201-01）：带内偏向需要 charCount/hardFail 两列；hardFail 取该版本已落盘 qc 记录，取不到置 false（只影响池归属不影响回退）
+  const roundVersions: Array<{ id: string; overall: number; charCount: number; hardFail: boolean }> = [];
   // 恢复时把既往轮次的 overall 计入最佳版本比较
   if (resumeFrom) {
+    const qcHardFailByVer = new Map<string, boolean>();
+    for (const s of priorSteps) {
+      if (s.step === 'qc' && s.status === 'done' && s.outputVersionId) {
+        qcHardFailByVer.set(s.outputVersionId, (s.outputJson as { l0?: { hardFail?: boolean } } | undefined)?.l0?.hardFail ?? false);
+      }
+    }
     for (const r of priorSteps.filter((s) => s.status === 'done' && s.outputVersionId && ['draft', 'rewrite'].includes(s.step))) {
       const v = chaptersRepo.getVersion(db, r.outputVersionId!);
       const overall = (v?.params as { overall?: number } | undefined)?.overall;
-      if (v && overall != null) roundVersions.push({ id: v.id, overall });
+      if (v && overall != null) roundVersions.push({ id: v.id, overall, charCount: countChars(v.content), hardFail: qcHardFailByVer.get(r.outputVersionId!) ?? false });
     }
   }
   let currentVersion!: { id: string; content: string };
@@ -354,7 +361,7 @@ export async function runChapterPipeline(
       const gate = decideGate({ l0, l1, roundsUsed: rounds, prevOverall }, { scoreThreshold, minGain: config.quality.minGain, maxRounds });
       finishStep('qc', qcAttempt, { outputVersionId: currentVersion.id, outputJson: { l0, l1, gate, usageProvider: roleLabel('qc') } });
       chaptersRepo.setVersionParams(db, currentVersion.id, { overall: l1.overall });
-      if (!roundVersions.some((rv) => rv.id === currentVersion.id)) roundVersions.push({ id: currentVersion.id, overall: l1.overall ?? -1 });
+      if (!roundVersions.some((rv) => rv.id === currentVersion.id)) roundVersions.push({ id: currentVersion.id, overall: l1.overall ?? -1, charCount: countChars(currentVersion.content), hardFail: l0.hardFail }); // Task-08：l0 此点在手边直接透传
 
       if (gate.action === 'pass') break;
       if (gate.action === 'needs_human') {
@@ -455,8 +462,11 @@ export async function runChapterPipeline(
       currentVersion = { id: revised.id, content: revised.content };
       prevOverall = l1.overall;
     }
-    // ── finalize 同规则先选 best：overall 最大、相等取追加序后者 ──
-    const best = roundVersions.reduce((b, v) => (v.overall >= b.overall ? v : b), roundVersions[0]);
+    // ── finalize 先选 best（Task-08 DEC-2026-1201-01）：带内且 L0 无硬挂的轮次构成偏向池（带定义与 l0 length ±20% 逐字同式），池内 overall 最大、相等取追加序后者；
+    //    池空回退旧行为（全体 overall 最大）逐字节不变 ──
+    const inBand = roundVersions.filter((v) => !v.hardFail && Math.abs(v.charCount - targetChars) <= targetChars * 0.2);
+    const pool = inBand.length > 0 ? inBand : roundVersions;
+    const best = pool.reduce((b, v) => (v.overall >= b.overall ? v : b), pool[0]);
     // ── summarize（T20）：摘要必须取 finalize 将落指针的 best 版正文 ──
     try {
       ensureStep('summarize', 1);

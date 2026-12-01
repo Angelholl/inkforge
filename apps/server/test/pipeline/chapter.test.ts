@@ -656,6 +656,95 @@ describe('B3 入库分阈值 app_meta 覆盖（章级生效）', () => {
   }, 60000);
 });
 
+describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
+  // target=7000 → L0 length 带=[5600,8400]；扩写回路（Task-09 同期在场）会多打 draft 调用，闭包计数器首呼返主文、后续返空串（stitch 对空段恒等），字数前提不破
+  function taskBook(tag: string): { bid: string; chapterId: string } {
+    const bid = createBook(db, { title: `带内偏向测试书 ${tag}` }).id;
+    const cid = `t08-ch-${tag}`;
+    db.prepare('INSERT INTO chapters(id, book_id, chapter_no, title, blueprint_json, target_chars, created_at) VALUES(?,?,?,?,?,?,?)').run(
+      cid, bid, 1, '第1章', JSON.stringify({ goal: '推进', beats: [], mustHaveBeats: [], bannedTopics: [] }), 7000, new Date().toISOString());
+    return { bid, chapterId: cid };
+  }
+  function taskRun(bid: string): string {
+    db.prepare("INSERT INTO runs(id, book_id, mode, chapter_scope_json, created_at) VALUES(?,?, 'generate', ?, ?)").run(
+      `t08-run-${Math.random().toString(36).slice(2)}`, bid, JSON.stringify({ from: 1, to: 1 }), new Date().toISOString());
+    return (db.prepare('SELECT id FROM runs ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { id: string }).id;
+  }
+
+  it('① f8989d94 复刻：带内但 L0 硬挂的 r2 被排除，池空回退旧行为选高分 r1（偏向不得压过硬门）', async () => {
+    const { bid, chapterId } = taskBook('a');
+    let draftCalls = 0;
+    const provider = createMockProvider({
+      draft: { textFn: () => (draftCalls++ === 0 ? pseudoDraft(4104) : '') }, // r1 带外高分（length 硬挂）
+      qc: { sequence: [{ text: 'OVERALL: 7' }, { text: 'OVERALL: 4' }, { repeat: { text: 'OVERALL: 5' } }] },
+      rewrite: { sequence: [
+        { text: pseudoDraft(5909) + '这一刻，他明白了。' }, // r2 带内但硬挂（cliche 机制=计划 echo 语义的无上一章等价实现）→ 排除出池
+        { text: pseudoDraft(3604, 'r3') }, // r3 带外
+      ] },
+      summarize: { text: 'SUMMARY: x' },
+    });
+    const runId = taskRun(bid);
+    const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('needs_human');
+    expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(4104); // 池空回退旧行为 → r1（与基线同结果）
+  }, 60000);
+
+  it('② 全带外 → 池空回退旧行为取高分版 4104', async () => {
+    const { bid, chapterId } = taskBook('b');
+    let draftCalls = 0;
+    const provider = createMockProvider({
+      draft: { textFn: () => (draftCalls++ === 0 ? pseudoDraft(4104) : '') }, // overall 7（带外）
+      qc: { sequence: [{ text: 'OVERALL: 7' }, { text: 'OVERALL: 5' }, { repeat: { text: 'OVERALL: 4' } }] },
+      rewrite: { sequence: [
+        { text: pseudoDraft(3604, 'b2') + '这一刻，他明白了。' }, // overall 5（带外；硬挂驱动第三轮）
+        { text: pseudoDraft(3000, 'b3') }, // overall 4（带外）→ 无改善停
+      ] },
+      summarize: { text: 'SUMMARY: x' },
+    });
+    const runId = taskRun(bid);
+    const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('needs_human');
+    expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(4104); // 全带外 → 旧行为高分版
+  }, 60000);
+
+  it('③ 带内偏向正路：带内干净 5 分稿压过高分硬挂稿（OD-2 裁决落地）', async () => {
+    const { bid, chapterId } = taskBook('c');
+    let draftCalls = 0;
+    const provider = createMockProvider({
+      draft: { textFn: () => (draftCalls++ === 0 ? pseudoDraft(4104, 'd3') + '这一刻，他明白了。' : '') }, // 高分但 L0 硬挂 → 不入池
+      qc: { sequence: [{ text: 'OVERALL: 7' }, { repeat: { text: 'OVERALL: 5' } }] },
+      rewrite: { sequence: [{ text: pseudoDraft(6800, 'r3b') }] }, // 带内 L0 全过 → 池唯一成员
+      summarize: { text: 'SUMMARY: x' },
+    });
+    const runId = taskRun(bid);
+    const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('needs_human'); // gain -28.6% <5% 无改善停
+    expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(6800); // 带内干净稿胜出
+  }, 60000);
+
+  it('resume 回填：既往版本 charCount/hardFail 计入池归属（带内硬挂版不得当 best）', async () => {
+    const { bid, chapterId } = taskBook('d');
+    let draftCalls = 0;
+    const provider = createMockProvider({
+      draft: { textFn: () => (draftCalls++ === 0 ? pseudoDraft(4104) + '这一刻，他明白了。' : '') }, // 高分硬挂（驱动重写）
+      qc: { sequence: [{ text: 'OVERALL: 7' }, { repeat: { text: 'OVERALL: 5' } }] },
+      rewrite: { sequence: [{ text: pseudoDraft(6800, 'd2') }] }, // 带内干净（池成员）
+      summarize: { text: 'SUMMARY: x' },
+    });
+    const runId = taskRun(bid);
+    const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('needs_human');
+    // 同状态二次进入 resumeFrom='qc'：currentVersion 从 draft 步输出恢复（硬挂版）→ gate① 再重写一次（增益 0%<5% 停），
+    // roundVersions=回填池 [draft(7,hardFail) excluded, revised1(5,in-band)] + 新 rewrite 版——带内平手取追加序后者，指针仍钉带内数
+    const outcome2 = await runChapterPipeline(
+      { db, provider: createMockProvider({ qc: { repeat: { text: 'OVERALL: 5' } }, rewrite: { sequence: [{ text: pseudoDraft(6800, 'd3b') }] }, summarize: { text: 'SUMMARY: x' } }), config, emit: () => {} },
+      { runId, bookId: bid, chapterNo: 1, resumeFrom: 'qc' },
+    );
+    expect(outcome2.status).toBe('needs_human'); // 幂等重入（termination 先例：finalize 指针消除 UNIQUE 冲突）
+    expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(6800); // 硬挂高分版（4114）不得当 best——池归属回填生效
+  }, 60000);
+});
+
 describe('Task-03 rewrite 落地保全 + task 尾部摘要块', () => {
   function insertCh4(blueprint: string): void {
     db.prepare(
