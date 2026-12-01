@@ -5,7 +5,7 @@ import { checkScriptConsistency } from './scriptCheck';
 import { driftOverBandItems } from '../style/metrics';
 
 interface L0Check {
-  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard';
+  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard' | 'word_density';
   pass: boolean;
   details: string;
 }
@@ -125,6 +125,26 @@ function hasLongCopy(draft: string, references: string[], minLen = 15): boolean 
   return false;
 }
 
+/** 非重叠出现计数（word_density 密度度量共用，Task-03 DEC-2026-1201-01）。 */
+function countOccurrences(hay: string, needle: string): number {
+  let n = 0;
+  let i = 0;
+  while ((i = hay.indexOf(needle, i)) >= 0) {
+    n++;
+    i += needle.length;
+  }
+  return n;
+}
+
+/** 落地词表密度（每千字命中数，去空白文本；池=[...lw.h,...lw.l] 原序拼接，与 beat_coverage H 级同池语义）。 */
+function landingWordDensity(draft: string, lw: LandingWords): number {
+  const clean = draft.replace(/\s/g, '');
+  if (clean.length === 0) return 0;
+  let hits = 0;
+  for (const w of [...lw.h, ...lw.l]) hits += countOccurrences(clean, w);
+  return (hits / clean.length) * 1000;
+}
+
 export function runL0Checks(input: {
   draft: string;
   targetChars: number;
@@ -223,6 +243,14 @@ export function runL0Checks(input: {
     return !m.keywords.some((k) => input.draft.includes(k)) || (m.grade !== undefined && !wordHit(m.grade));
   });
   checks.push({ name: 'beat_coverage', pass: missed.length === 0, details: missed.length === 0 ? '必含节拍全覆盖' : `缺失: ${missed.map((m) => m.source === 'mandate' ? `${m.text}（书级${m.grade}未达·落地策略）` : m.text).join('、')}` });
+
+  // 5b. word_density（Task-03 DEC-2026-1201-01）：落地词表由「出现与否」升密度软门 ≥6.0/千字（OD-5 默认，阈值取原文低档）；不入 hardFail 名单
+  if (!wordsEmpty) {
+    const density = landingWordDensity(input.draft, lw!);
+    const dPass = density >= 6;
+    if (!dPass) softMajors += 1;
+    checks.push({ name: 'word_density', pass: dPass, details: `density=${density.toFixed(1)}/千字（阈值 ≥6.0，词 ${lw!.h.length + lw!.l.length} 个）` });
+  }
 
   // 6. continuity_facts：deceased/absent 角色不得出现
   const ghosts = input.continuity.characters

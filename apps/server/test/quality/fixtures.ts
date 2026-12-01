@@ -93,3 +93,23 @@ export const ECHO_FREE_PREV =
 /** echo_20gram 好样本：prev 非空但零 20-gram 共享。 */
 export const ECHO_FREE_DRAFT =
   '船到江心时雾散了，他也把手靠在船舷上，只是没有再数那些碎木。两岸的灯火次第亮起，他把外衣拢紧，听着桨声一下一下，觉得许多话其实不必说出口。';
+
+/** 非周期伪随机正文夹具（DEC-2026-1201-01：LCG 必须取高位——低位轨道周期恰为 16，取低位=周期文本自毁；
+ *  同 tag 下短长度是长长度的前缀，拼接场景必用不同 tag）。 */
+export function pseudoDraft(len: number, tag = 's'): string {
+  const alphabet = '城灯夜河山雪风春江潮水连海平明月共';
+  let x = tag === 's' ? 42 : (tag.split('').reduce((a, c) => a + c.charCodeAt(0), 0) * 1103515245 + 12345) % 2147483648;
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    out += alphabet[Math.floor(x / 131072) % 16];
+  }
+  return out;
+}
+
+/** word_density 门夹具（中性合成，禁真实词表）。 */
+export const WORD_DENSITY_LW = { h: ['甲乙'], l: ['丙丁'] };
+/** 逐单元不同 tag（禁周期性——`.repeat(` 扫雷抓不到 Array.from 形态）：300 字 50 命中 → density=166.7。 */
+export const WORD_DENSITY_PASS_DRAFT = Array.from({ length: 50 }, (_, i) => '甲乙' + pseudoDraft(4, String(i))).join('');
+/** 2002 字 1 命中 → density=0.5。 */
+export const WORD_DENSITY_FAIL_DRAFT = pseudoDraft(2000) + '甲乙';

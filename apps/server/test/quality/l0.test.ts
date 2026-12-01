@@ -22,6 +22,9 @@ import {
   SHORT_DRAFT,
   TAIL_REPLAY_DRAFT,
   TAIL_REPLAY_PREV,
+  WORD_DENSITY_LW,
+  WORD_DENSITY_PASS_DRAFT,
+  WORD_DENSITY_FAIL_DRAFT,
 } from './fixtures';
 
 const cliches = loadCliches(path.join(process.cwd(), 'config/quality/cliches.default.txt'));
@@ -377,5 +380,29 @@ describe('L0 shrink_guard（DEC-2026-1129-01③）', () => {
   it('minCharsFloor 缺省（起草轮）→ 不产该项', () => {
     const r = runL0Checks({ ...base, draft: HAPPY_DRAFT, targetChars: 120 });
     expect(r.checks.some((x) => x.name === 'shrink_guard')).toBe(false);
+  });
+});
+
+describe('L0 word_density', () => {
+  it('① PASS_DRAFT+LW → pass、softMajors=0、details 含 density=166.7', () => {
+    const r = runL0Checks({ draft: WORD_DENSITY_PASS_DRAFT, targetChars: 300, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: WORD_DENSITY_LW });
+    const c = r.checks.find((x) => x.name === 'word_density')!;
+    expect(c.pass).toBe(true);
+    expect(r.softMajors).toBe(0);
+    expect(c.details).toContain('density=166.7');
+  });
+
+  it('② FAIL_DRAFT+LW → fail、softMajors=1、hardFail=false、details 含 density=0.5', () => {
+    const r = runL0Checks({ draft: WORD_DENSITY_FAIL_DRAFT, targetChars: 2000, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: WORD_DENSITY_LW });
+    const c = r.checks.find((x) => x.name === 'word_density')!;
+    expect(c.pass).toBe(false);
+    expect(r.softMajors).toBe(1);
+    expect(r.hardFail).toBe(false);
+    expect(c.details).toContain('density=0.5');
+  });
+
+  it('③ 空词表 → checks 不含 word_density（fail-open 同 beat_coverage）', () => {
+    const r = runL0Checks({ draft: HAPPY_DRAFT, targetChars: 120, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: { h: [], l: [] } });
+    expect(r.checks.find((x) => x.name === 'word_density')).toBeUndefined();
   });
 });
