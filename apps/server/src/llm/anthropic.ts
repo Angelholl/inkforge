@@ -6,6 +6,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const RETRYABLE = new Set([429, 500, 502, 503, 504, 529]);
 const MAX_RETRIES = 2;
 
+/** stop_reason（Anthropic 词汇）归一为管线判定词汇：max_tokens → length（stitch 回路判定依赖，Card-06）。 */
+function normalizeFinishReason(stopReason: string | null | undefined): string {
+  if (stopReason === 'max_tokens') return 'length';
+  return stopReason ?? '';
+}
+
 /** Strata 直连（Anthropic Messages 协议，DEC-2026-1111-03）。 */
 export function createAnthropicProvider(cfg: ProviderConfig): LlmProvider {
   async function rawRequest(req: CompletionRequest, signal: AbortSignal): Promise<Response> {
@@ -72,7 +78,7 @@ async function consumeJson(resp: Response): Promise<CompletionResult> {
       .map((b) => b.text)
       .join(''),
     usage: { promptTokens: data.usage.input_tokens, completionTokens: data.usage.output_tokens },
-    finishReason: data.stop_reason ?? '',
+    finishReason: normalizeFinishReason(data.stop_reason),
   };
 }
 
@@ -120,7 +126,7 @@ async function consumeStream(resp: Response, req: CompletionRequest): Promise<Co
     } else if (evt.event === 'message_delta') {
       const d = JSON.parse(evt.data) as { delta?: { stop_reason?: string }; usage?: { output_tokens?: number } };
       completionTokens = d.usage?.output_tokens ?? completionTokens;
-      finishReason = d.delta?.stop_reason ?? finishReason;
+      finishReason = normalizeFinishReason(d.delta?.stop_reason) || finishReason;
     } else if (evt.event === 'message_stop') {
       break;
     }

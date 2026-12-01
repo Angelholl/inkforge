@@ -135,4 +135,37 @@ describe('anthropic provider', () => {
     expect(r.usage).toEqual({ promptTokens: 12, completionTokens: 3 });
     expect(r.finishReason).toBe('end_turn');
   });
+
+  it('非流式：stop_reason=max_tokens 归一为 length（DEC stitch 回路回归）', async () => {
+    const port = await startServer((_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ...CANNED, stop_reason: 'max_tokens' }));
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    const r = await p.complete(baseReq());
+    expect(r.finishReason).toBe('length');
+  });
+
+  it('流式：stop_reason=max_tokens 归一为 length（DEC stitch 回路回归）', async () => {
+    const events = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_3","role":"assistant","usage":{"input_tokens":12}}}',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你"}}',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":3}}',
+      'event: message_stop\ndata: {"type":"message_stop"}',
+    ];
+    const port = await startServer((_req, res) => {
+      res.setHeader('content-type', 'text/event-stream');
+      let i = 0;
+      const timer = setInterval(() => {
+        if (i < events.length) res.write(events[i++] + '\n\n');
+        else {
+          clearInterval(timer);
+          res.end();
+        }
+      }, 5);
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    const r = await p.complete(baseReq({ onDelta: () => {} }));
+    expect(r.finishReason).toBe('length');
+  });
 });
