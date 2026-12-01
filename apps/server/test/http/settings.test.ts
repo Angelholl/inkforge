@@ -190,12 +190,18 @@ describe('POST /api/settings/test（连接测试，owner 12-01 令）', () => {
     expect(get.json()).toMatchObject({ strataBaseUrl: '', strataModel: '' });
   });
 
-  it('端点不可达 → 502 且 error 含 连接失败 报错原文', async () => {
+  it('端点不可达 → 502 且 error 含 连接失败 与底层 cause（如 ECONNREFUSED）', async () => {
     delete process.env.STRATA_BASE_URL;
     delete process.env.STRATA_MODEL;
-    const r = await app.inject({ method: 'POST', url: '/api/settings/test', payload: { strataBaseUrl: 'http://127.0.0.1:1/v1', strataModel: 'm' } });
+    // 先占端口拿号再释放，保证该端口此刻无监听（端口 1 会被 undici 判 bad port）
+    const probe = http.createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const { port } = probe.address() as { port: number };
+    await new Promise<void>((r) => probe.close(() => r()));
+    const r = await app.inject({ method: 'POST', url: '/api/settings/test', payload: { strataBaseUrl: `http://127.0.0.1:${port}/v1`, strataModel: 'm' } });
     expect(r.statusCode).toBe(502);
     expect((r.json() as { error: string }).error).toContain('连接失败');
+    expect((r.json() as { error: string }).error).toMatch(/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ETIMEDOUT/);
   });
 
   it('端点与模型均空（文件/env 也无）→ 400 提示填地址', async () => {

@@ -1969,7 +1969,13 @@ ${repairPrompt(first.errors)}`))).text,
       });
       reply.send({ ok: true, model });
     } catch (e) {
-      reply.code(502).send({ error: `连接失败：${(e as Error).message}` });
+      const err = e as Error & { cause?: { code?: string; message?: string } };
+      let msg = err.message;
+      // undici 网络层失败只给笼统 "fetch failed"，把底层 cause（如 ECONNREFUSED）带上才可定位
+      if (msg === 'fetch failed' && err.cause) {
+        msg += `（${err.cause.code ?? err.cause.message ?? '网络层错误'}）`;
+      }
+      reply.code(502).send({ error: `连接失败：${msg}` });
     }
   });
 
