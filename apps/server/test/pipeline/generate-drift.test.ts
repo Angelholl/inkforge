@@ -23,8 +23,17 @@ let bookId: string;
 
 const COPY_MARKER = '青云剑诀第七重天独此一份秘本万不可外传';
 
+let lwStubFile: string;
+let lwEnvSaved: string | undefined;
+
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-gen-drift-'));
+  // word_density 软门迁移面（DEC-2026-1201-01 Task-03）：本机 ~/.inkforge 真实词表会混入管线测试把单软门用例推过 gate②；
+  // 显式隔离=解析器最高优先级的 USER_PATH 指向空文件 → 全机一致「无词表不产项」，本文件语义（单 softMajor 不拦）保持。
+  lwStubFile = path.join(dir, 'lw-stub.txt');
+  fs.writeFileSync(lwStubFile, '', 'utf8');
+  lwEnvSaved = process.env.INKFORGE_LANDING_WORDS_USER_PATH;
+  process.env.INKFORGE_LANDING_WORDS_USER_PATH = lwStubFile;
   db = openDb(path.join(dir, 't.db'));
   migrate(db);
   bookId = createBook(db, { title: '漂移抄用测书', description: '修真世界。' }).id;
@@ -36,6 +45,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  if (lwEnvSaved === undefined) delete process.env.INKFORGE_LANDING_WORDS_USER_PATH;
+  else process.env.INKFORGE_LANDING_WORDS_USER_PATH = lwEnvSaved;
   try {
     db.close();
   } catch {
