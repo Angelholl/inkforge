@@ -1,4 +1,4 @@
-import { DIMENSIONS, type BeatRequirement, type ChapterBlueprint, type Finding, type OutlineCardDto, type OutlineTreeDto } from '@inkforge/shared';
+import { DIMENSIONS, type BeatRequirement, type ChapterBlueprint, type Finding, type OutlineCardDto, type OutlineTreeDto, type StyleTermDto } from '@inkforge/shared';
 
 const LENGTH_RULE = (target: number) => `字数目标 ${target} 字，允许偏差 ±20%。`;
 
@@ -134,8 +134,9 @@ export const LANDING_POOL_BUDGET_CHARS = 300;
 
 /** task 槽尾部 recency 摘要块（DEC-2026-1120-10）：必含节拍文本+关键词（带 grade 显示落地分级）、文风铁则（rulesText 前 3 非空行）、
  *  显性词参考（落地词池，DEC-2026-1122-03②：H∪L 池随 grade 选池、300 字符贪心、居块末位让位铁则 D-D）。
- *  块全空返回 ''——无蓝图硬要求且无档案的书零污染。签名不动 renderDraft/renderRewrite（contract.test 钉其形态）。 */
-export function renderTaskSummaryBlock(input: { mustHaveBeats: BeatRequirement[]; styleRulesText?: string; landingWords?: { h: string[]; l: string[] } }): string {
+ *  Task-07（DEC-2026-1201-01）：铁则块第 4 行=尺度画像行（scaleDimText 非空才产）、块尾【高频词提醒】恒末位（freqTerms 前 5 条、300 字贪心）。
+ *  块序钉死：硬要求→铁则（含尺度）→显性词参考→高频词提醒。块全空返回 ''——无蓝图硬要求且无档案的书零污染。签名不动 renderDraft/renderRewrite（contract.test 钉其形态）。 */
+export function renderTaskSummaryBlock(input: { mustHaveBeats: BeatRequirement[]; styleRulesText?: string; landingWords?: { h: string[]; l: string[] }; freqTerms?: StyleTermDto[]; scaleDimText?: string }): string {
   const parts: string[] = [];
   if (input.mustHaveBeats.length > 0) {
     parts.push([
@@ -146,8 +147,9 @@ export function renderTaskSummaryBlock(input: { mustHaveBeats: BeatRequirement[]
     ].join('\n'));
   }
   const ironRules = (input.styleRulesText ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '').slice(0, 3);
+  const scaleLine = (input.scaleDimText ?? '').trim(); // Task-07：尺度行=铁则块第 4 行（空不产；随既有块在场，孤尺不产块）
   if (ironRules.length > 0) {
-    parts.push(['【文风铁则】', ...ironRules].join('\n'));
+    parts.push(['【文风铁则】', ...ironRules, ...(scaleLine !== '' ? [`· 尺度：${scaleLine}`] : [])].join('\n'));
   }
   const gradeH = input.mustHaveBeats.some((m) => m.grade === 'H');
   const gradeL = input.mustHaveBeats.some((m) => m.grade === 'L');
@@ -165,6 +167,16 @@ export function renderTaskSummaryBlock(input: { mustHaveBeats: BeatRequirement[]
       ? 'H级场景至少使用 1 个 H 池词或 2 个不同 L 池词；L级场景至少 1 个 L 池词。整章自然分布，不得堆砌单句。'
       : 'L级场景至少 1 个 L 池词。整章自然分布，不得堆砌单句。';
     parts.push([`【显性词参考】`, `落地词池（${gradeH ? 'H∪L' : 'L'}）：${acc}`, hitRule].join('\n'));
+  }
+  if ((input.freqTerms?.length ?? 0) > 0) {
+    // Task-07【高频词提醒】恒末位：取前 5 条逐行，贪心预算复用 LANDING_POOL_BUDGET_CHARS（已收 ≥1 行后超预算即停，同显性词池手法）
+    const lines = input.freqTerms!.slice(0, 5).map((t) => `· ${t.term}：${t.note}`);
+    let accLines: string[] = [];
+    for (const cand of lines) {
+      if (['【高频词提醒】', ...accLines, cand].join('\n').length > LANDING_POOL_BUDGET_CHARS && accLines.length > 0) break;
+      accLines.push(cand);
+    }
+    parts.push(['【高频词提醒】', ...accLines].join('\n'));
   }
   return parts.join('\n\n');
 }

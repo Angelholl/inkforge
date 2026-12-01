@@ -269,6 +269,31 @@ describe('renderCharacterCards 契约', () => {
       const out = renderTaskSummaryBlock({ mustHaveBeats: [beatH], styleRulesText: '短句为主。', landingWords: pool });
       expect(out.indexOf('【文风铁则】')).toBeLessThan(out.indexOf('【显性词参考】'));
     });
+
+    it('⑦ scaleDimText → 【文风铁则】块内第 4 行尺度行（Task-07 DEC-2026-1201-01）', () => {
+      const out = renderTaskSummaryBlock({ mustHaveBeats: [], styleRulesText: '短句为主。', scaleDimText: '直白浓墨，露骨直写。' });
+      expect(out).toContain('· 尺度：直白浓墨，露骨直写。');
+      expect(out.indexOf('【文风铁则】')).toBeLessThan(out.indexOf('· 尺度：'));
+    });
+
+    it('⑧ freqTerms 6 条 → 块内恰 5 行「· 」前缀、第 6 条 term 不出现（Task-07）', () => {
+      const six = Array.from({ length: 6 }, (_, i) => ({ term: `词甲${i + 1}`, note: `注${i + 1}` }));
+      const out = renderTaskSummaryBlock({ mustHaveBeats: [], freqTerms: six });
+      expect(out).toContain('【高频词提醒】');
+      expect(out.split('\n').filter((l) => l.startsWith('· '))).toHaveLength(5);
+      expect(out).not.toContain('词甲6');
+    });
+
+    it('⑨ 次序钉：【高频词提醒】恒末位（在【显性词参考】之后，Task-07）', () => {
+      const out = renderTaskSummaryBlock({ mustHaveBeats: [beatH], landingWords: pool, freqTerms: [{ term: '甲乙', note: '注' }] });
+      expect(out.indexOf('【高频词提醒】')).toBeGreaterThan(out.indexOf('【显性词参考】'));
+    });
+
+    it('⑩ 两参缺省 → 无尺度行、无【高频词提醒】（零污染回归，Task-07）', () => {
+      const out = renderTaskSummaryBlock({ mustHaveBeats: [beatH], styleRulesText: '短句为主。', landingWords: pool });
+      expect(out).not.toContain('尺度：');
+      expect(out).not.toContain('【高频词提醒】');
+    });
   });
 });
 

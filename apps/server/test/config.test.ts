@@ -40,7 +40,7 @@ describe('loadConfig', () => {
       continuity: 2500,
       prevTail: 1500,
       fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算扩容
-      task: 800,
+      task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200
     });
     expect(c.budgets.draft8k).toEqual({
       hardRules: 300,
@@ -66,7 +66,7 @@ describe('loadConfig', () => {
       original: 6000,
       findings: 800,
       factBaseline: 1000,
-      task: 800,
+      task: 1200, // Task-07（DEC-2026-1201-01）：与 draft 槽同步
     });
     expect(c.quality).toEqual({ targetChars: 3000, scoreThreshold: 8.0, minGain: 0.05, maxRounds: 2 });
     expect(c.timeouts).toEqual({ draft: 3600000, qc: 900000, rewrite: 3600000, summarize: 1200000, refine: 180000 });

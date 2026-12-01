@@ -792,7 +792,7 @@ COMMENT: 引文锚定测试块（blocker）`;
       'src/lw.txt',
       'lwhash',
       1,
-      JSON.stringify({ rulesText: '短句为主。', dims: {}, axes: {} }),
+      JSON.stringify({ rulesText: '短句为主。', dims: { 尺度: '直白浓墨，露骨直写。' }, axes: {}, freqTerms: [{ term: '甲乙', note: '打斗动作高频用语。' }] }), // Task-07：夹具带尺度维+词表（词全中性）
       JSON.stringify([]),
       JSON.stringify({}),
       new Date().toISOString(),
@@ -811,6 +811,9 @@ COMMENT: 引文锚定测试块（blocker）`;
     const cap = capturing(createDefaultMockProvider());
     await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
     const draft = cap.calls.find((c) => c.step === 'draft')!;
-    expect(draft.user).toContain('【文风铁则】'); // 词池居末先让位，铁则不得被挤出
+    expect(draft.user).toContain('【文风铁则】'); // 词池居末先让位，铁则不得被挤出（task 1200 后仍真）
+    expect(draft.user).toContain('· 尺度：直白浓墨，露骨直写。'); // Task-07：铁则块内第 4 行尺度行
+    expect(draft.user).toContain('【高频词提醒】'); // Task-07：高频词提醒恒末位
+    expect(draft.user.indexOf('【高频词提醒】')).toBeGreaterThan(draft.user.indexOf('【显性词参考】'));
   }, 30000);
 });
