@@ -64,10 +64,8 @@ function mkOriginalBook(title: string, n: number): string {
   const bookId = createBook(db, { title, characters: [{ name: '张三', baseSetting: '{"位置":"书房"}' }] }).id;
   const chapters = Array.from({ length: n }, (_, i) => ({ title: `章${i + 1}`, content: `【章${i + 1}】` + pseudoDraft(500, `bf${i + 1}`) }));
   importOriginalChapters(db, { bookId, chapters });
-  // 导入存量章 blueprint_json=NULL（CLI 契约：缺 blueprint → skip），夹具逐章补 blueprint
-  for (let i = 1; i <= n; i++) {
-    upsertBlueprint(db, { bookId, chapterNo: i, title: `章${i}`, blueprint: { goal: 'g', beats: [], mustHaveBeats: [], bannedTopics: [] } });
-  }
+  // 导入存量章 blueprint_json=NULL 即真实形态（评审放宽：summarize 不依赖 blueprint，缺 blueprint 不再是跳过门），夹具不补 blueprint
+  return bookId;
   return bookId;
 }
 

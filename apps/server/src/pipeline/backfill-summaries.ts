@@ -49,7 +49,7 @@ async function backfillChapter(
   const { db } = deps;
   const { bookId, no } = input;
   const chapter = getChapter(db, bookId, no);
-  if (!chapter || !chapter.blueprint || !chapter.currentVersionId) {
+  if (!chapter || !chapter.currentVersionId) {
     return { no, text: 'skip(no-version)' };
   }
   const version = getVersion(db, chapter.currentVersionId);
