@@ -12,7 +12,7 @@ import { assembleContext, draftSlots } from '../context/assembler';
 import type { AppConfig } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
-import { renderCharacterCards, renderDraft, renderHardRules, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock } from '../prompts/render';
+import { renderCharacterCards, renderDraft, renderExpandContinuation, renderHardRules, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock } from '../prompts/render';
 import { loadCliches, loadLandingWords, runL0Checks } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
@@ -301,20 +301,31 @@ export async function runChapterPipeline(
       const draftFirst = await draftComplete(draftAssembled.user);
       const draftStitched = await runStitchLoop(draftFirst, (written) => draftComplete(renderStitchContinuation(written)));
       const draftStitchJson = draftStitched.segments > 1 ? { stitchSegments: draftStitched.segments } : {};
+      // Task-09（DEC-2026-1201-01）：低带扩写回路——起草版低于字数带下限（80% 严格小于，恰带内不触发）时定向续写补足，上限 2 段；
+      //   每段=一次完整生成调用（实测吞吐 ~47 tok/s，单段分钟级成本）。仅作用 draft 轮，rewrite 轮既有 band 文案+缩水门不变。
+      const lowerBand = Math.round(targetChars * 0.8);
+      let draftText = draftStitched.text;
+      let expandSegments = 0;
+      while (countChars(draftText) < lowerBand && expandSegments < 2) {
+        const more = await draftComplete(renderExpandContinuation(draftText, targetChars - countChars(draftText)));
+        draftText = stitchSegments([draftText, more.text]);
+        expandSegments++;
+      }
+      const expandJson = expandSegments > 0 ? { expandSegments } : {};
       const draftVersion = chaptersRepo.appendChapterVersion(db, {
         chapterId: chapter.id,
         kind: 'draft',
-        content: draftStitched.text,
+        content: draftText,
         runId: args.runId,
         promptHash: hashPrompt(draftAssembled.system, draftAssembled.user),
         model,
-        params: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson },
+        params: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson },
         styleSampleIds,
       });
       const rosterWarnJson = roster.warning ? { warnings: [roster.warning] } : {};
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...rosterWarnJson },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };

@@ -129,6 +129,16 @@ export function renderStitchContinuation(writtenSoFar: string): string {
   ].join('\n');
 }
 
+/** draft 低带扩写指令（Task-09，DEC-2026-1201-01）：起草版低于字数带下限时定向续写补足；四行文案钉死（contract.test 钉形态）。 */
+export function renderExpandContinuation(writtenSoFar: string, deficitChars: number): string {
+  return [
+    `【扩写任务】正文尚未达到目标字数，还差约 ${deficitChars} 字。从断点直接续写正文补足，禁止重复已写内容、禁止总结、禁止提前收尾。`,
+    '【已写正文】',
+    writtenSoFar,
+    '【从断点继续】',
+  ].join('\n');
+}
+
 /** 显性词池贪心预算（D-C，DEC-2026-1122-03②）：词池作用=可执行词清单非全量字典，不得挤压任务协议（task 槽 800）。 */
 export const LANDING_POOL_BUDGET_CHARS = 300;
 

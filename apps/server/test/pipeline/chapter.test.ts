@@ -745,6 +745,83 @@ describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
   }, 60000);
 });
 
+describe('Task-09 draft 低带扩写回路（DEC-2026-1201-01）', () => {
+  // target=7000 → 触发线 <round(5600)；拼段两槽必用不同 tag（同 tag 短=长前缀，stitch「宁留重复」会保留 ~周期重叠撞 intra——DEC-2026-1201-01）
+  function t9Book(tag: string): { bid: string; chapterId: string } {
+    const bid = createBook(db, { title: `扩写回路测试书 ${tag}` }).id;
+    const cid = `t09-ch-${tag}`;
+    db.prepare('INSERT INTO chapters(id, book_id, chapter_no, title, blueprint_json, target_chars, created_at) VALUES(?,?,?,?,?,?,?)').run(
+      cid, bid, 1, '第1章', JSON.stringify({ goal: '推进', beats: [], mustHaveBeats: [], bannedTopics: [] }), 7000, new Date().toISOString());
+    return { bid, chapterId: cid };
+  }
+  function t9Run(bid: string): string {
+    db.prepare("INSERT INTO runs(id, book_id, mode, chapter_scope_json, created_at) VALUES(?,?, 'generate', ?, ?)").run(
+      `t09-run-${Math.random().toString(36).slice(2)}`, bid, JSON.stringify({ from: 1, to: 1 }), new Date().toISOString());
+    return (db.prepare('SELECT id FROM runs ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { id: string }).id;
+  }
+
+  it('① 触发一次收敛：3000→扩4500=7500，draft 调用数 2、params.expandSegments=1', async () => {
+    const { bid, chapterId } = t9Book('a');
+    const cap = capturing(createMockProvider({
+      draft: { sequence: [{ text: pseudoDraft(3000, 'a') }, { text: pseudoDraft(4500, 'b') }] },
+      qc: { repeat: { text: 'OVERALL: 9' } },
+      summarize: { text: 'SUMMARY: x' },
+    }));
+    const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId: t9Run(bid), bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('done');
+    expect(cap.calls.filter((c) => c.step === 'draft')).toHaveLength(2);
+    const v = getCurrentVersion(db, chapterId)!;
+    expect(v.content.length).toBe(7500); // 随机拼接边界零裁剪（实测校准）
+    expect((v.params as { expandSegments?: number }).expandSegments).toBe(1);
+  }, 60000);
+
+  it('② 带内不触发：单次 draft 调用，params 无 expandSegments 键', async () => {
+    const { bid, chapterId } = t9Book('b');
+    const cap = capturing(createMockProvider({
+      draft: { sequence: [{ text: pseudoDraft(7500, 'a') }] },
+      qc: { repeat: { text: 'OVERALL: 9' } },
+      summarize: { text: 'SUMMARY: x' },
+    }));
+    const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId: t9Run(bid), bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('done');
+    expect(cap.calls.filter((c) => c.step === 'draft')).toHaveLength(1);
+    const v = getCurrentVersion(db, chapterId)!;
+    expect(v.params as Record<string, unknown>).not.toHaveProperty('expandSegments'); // >0 才写键（计划钉死）
+  }, 60000);
+
+  it('③ 两段上限：3000+2000+2000=7000 收敛，调用数 3、expandSegments=2', async () => {
+    const { bid, chapterId } = t9Book('c');
+    const cap = capturing(createMockProvider({
+      draft: { sequence: [{ text: pseudoDraft(3000, 'a') }, { text: pseudoDraft(2000, 'b') }, { text: pseudoDraft(2000, 'c') }] },
+      qc: { repeat: { text: 'OVERALL: 9' } },
+      summarize: { text: 'SUMMARY: x' },
+    }));
+    const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId: t9Run(bid), bookId: bid, chapterNo: 1 });
+    expect(outcome.status).toBe('done'); // 7000 恰目标字数，带内干净一次过
+    expect(cap.calls.filter((c) => c.step === 'draft')).toHaveLength(3);
+    const v = getCurrentVersion(db, chapterId)!;
+    expect(v.content.length).toBe(7000);
+    expect((v.params as { expandSegments?: number }).expandSegments).toBe(2);
+  }, 60000);
+
+  it('③b 上限停于两段（5500<触发线也停）：调用数仍 3、流程继续进 qc', async () => {
+    const { bid, chapterId } = t9Book('d');
+    const cap = capturing(createMockProvider({
+      draft: { sequence: [{ text: pseudoDraft(3000, 'a') }, { text: pseudoDraft(2000, 'b') }, { text: pseudoDraft(500, 'd') }] },
+      qc: { repeat: { text: 'OVERALL: 9' } },
+      rewrite: { sequence: [{ text: pseudoDraft(6100, 'e') }] }, // draft 版 length 硬挂 → gate① 重写；带内干净版过门（gain 0%<5% 无改善停）
+      summarize: { text: 'SUMMARY: x' },
+    }));
+    const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId: t9Run(bid), bookId: bid, chapterNo: 1 });
+    expect(cap.calls.filter((c) => c.step === 'draft')).toHaveLength(3); // 上限停，不再打第 4 呼
+    const draftV = versionsByKind(chapterId, 'draft');
+    expect(draftV.content.length).toBe(5500); // 两段扩写后仍低于触发线也须停（上限优先）
+    const draftParams = JSON.parse((db.prepare('SELECT params_json FROM chapter_versions WHERE chapter_id=? AND kind=? ORDER BY rowid DESC').get(chapterId, 'draft') as { params_json: string }).params_json) as { expandSegments?: number };
+    expect(draftParams.expandSegments).toBe(2); // 上限两段照记参数（>0 才写键）
+    expect(outcome.status).toBe('needs_human'); // 9→9 gain 0%<5%
+  }, 60000);
+});
+
 describe('Task-03 rewrite 落地保全 + task 尾部摘要块', () => {
   function insertCh4(blueprint: string): void {
     db.prepare(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIMENSIONS, type ChapterBlueprint } from '@inkforge/shared';
-import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderDraft, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
+import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderDraft, renderExpandContinuation, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
 import { parseBlueprint, parseOutline } from '../../src/llm/plainproto';
 import { MANDATE_TEXT_PREFIX } from '../../src/pipeline/mandate';
 
@@ -294,6 +294,16 @@ describe('renderCharacterCards 契约', () => {
       expect(out).not.toContain('尺度：');
       expect(out).not.toContain('【高频词提醒】');
     });
+  });
+});
+
+describe('renderExpandContinuation 四行钉死文案（Task-09 DEC-2026-1201-01）', () => {
+  it('首行含缺口字数，【已写正文】先于【从断点继续】', () => {
+    const out = renderExpandContinuation('已写文本', 1900);
+    expect(out.split('\n')[0]).toContain('还差约 1900 字');
+    expect(out).toContain('禁止重复已写内容、禁止总结、禁止提前收尾');
+    expect(out.indexOf('【已写正文】')).toBeLessThan(out.indexOf('【从断点继续】'));
+    expect(out).toContain('已写文本');
   });
 });
 
