@@ -35,13 +35,13 @@ function bundle(over: {
 }
 
 describe('mergeStyleProfiles 风格合并纯函数', () => {
-  it('单主档案：七维全主、六轴原值、样本配额 3', () => {
+  it('单主档案：七维全主、六轴原值、样本池取尽 4（席位 6，Task-06）', () => {
     const axes = { ...fullAxes, 叙述温度: 70, 幽默: 80 };
     const b = bundle({ profiles: { p1: prof({ dims: { ...fullDims }, axes, samples: [{ id: 's0', text: 't0' }, { id: 's1', text: 't1' }, { id: 's2', text: 't2' }, { id: 's3', text: 't3' }] }) } });
     const m = mergeStyleProfiles(b, 1);
     for (const d of STYLE_DIMENSIONS) expect(m.dims[d]).toBe(`${d}的画像描述`);
     expect(m.axes).toEqual(axes);
-    expect(m.samples).toHaveLength(3);
+    expect(m.samples).toHaveLength(4); // 池 4<席位 6 → min 封顶取尽（Task-06）
     expect(m.primaryMetricsJson).toBe('');
   });
 
@@ -151,7 +151,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     expect(none.freqTerms).toEqual([]);
   });
 
-  it('样本席位均分：3 席 2 档案 → A2+B1（余数平手按绑定序主先，DEC-2026-1129-01④）', () => {
+  it('样本席位均分：6 席 2 档案 → A3+B2（池容量封顶取尽不重复，Task-06；余数平手按绑定序主先，DEC-2026-1129-01④）', () => {
     const dimsA = { 语言与描写: 'A对话；A描写', 结构与节奏: 'A节奏', 情感基调: 'A情感' } as Partial<Record<StyleDimension, string>>;
     const dimsB = { 叙述方式: 'B写作', 特色词汇: 'B词汇', 结构与节奏: 'B章节' } as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }];
@@ -164,14 +164,14 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     });
     const m = mergeStyleProfiles(b, 1);
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2);
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(3);
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(2);
     // id 命名空间前缀且不改池内原对象
     expect(ids.every((id) => id.includes(':'))).toBe(true);
     expect(poolA[0].id).toBe('a0');
   });
 
-  it('样本逐章轮转：chapterNo=1 → [pA:s0,pA:s1]，chapterNo=2 → [pA:s1,pA:s2]', () => {
+  it('样本逐章轮转（6 席）：chapterNo=1 → pA [s0,s1,s2]+顺延 s3，chapterNo=2 → pA [s1,s2,s3]+顺延 s0', () => {
     const dimsA = { 结构与节奏: 'A节奏', 语言与描写: 'A对话' } as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 's0', text: 'x0' }, { id: 's1', text: 'x1' }, { id: 's2', text: 'x2' }, { id: 's3', text: 'x3' }];
     const poolB: StyleSample[] = [{ id: 'b0', text: 'xb0' }];
@@ -183,13 +183,13 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     });
     const m1 = mergeStyleProfiles(b, 1);
     const idsA1 = m1.samples.map((s) => s.id).filter((id) => id.startsWith('pA:'));
-    expect(idsA1).toEqual(['pA:s0', 'pA:s1']);
+    expect(idsA1).toEqual(['pA:s0', 'pA:s1', 'pA:s2', 'pA:s3']); // 席位 6：exact 3/3 → pA min(3,4)=3 + 顺延 +1（B 池 1 已尽）
     const m2 = mergeStyleProfiles(b, 2);
     const idsA2 = m2.samples.map((s) => s.id).filter((id) => id.startsWith('pA:'));
-    expect(idsA2).toEqual(['pA:s1', 'pA:s2']);
+    expect(idsA2).toEqual(['pA:s1', 'pA:s2', 'pA:s3', 'pA:s0']); // 轮转起点随章号平移，顺延同型
   });
 
-  it('辅样本不足 → 空缺席位顺延主池补满 3', () => {
+  it('辅样本不足 → 空缺席位顺延主池（6 席下主池取尽=4，Task-06）', () => {
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }, { id: 'a3', text: 'xa3' }];
     const b = bundle({
       primaryProfileId: 'pA',
@@ -198,8 +198,8 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
       profiles: { pA: prof({ dims: { ...fullDims }, samples: poolA }), pB: prof({ dims: { ...fullDims }, samples: [] }) },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.samples).toHaveLength(3);
-    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pA:a2']);
+    expect(m.samples).toHaveLength(4); // pA exact=3 + 顺延取尽池内第 4 条（B 池空无补）
+    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pA:a2', 'pA:a3']);
   });
 
   it('V1 旧快照适配：单主七维全主、注入形状齐备', () => {
@@ -305,7 +305,7 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     expect(m.rulesText.endsWith('丙'.repeat(60))).toBe(true);
   });
 
-  it('样本顺延多轮循环：A 池 1/B 池 0/C 池 5 → A1+C2', () => {
+  it('样本顺延多轮循环（6 席）：A 池 1/B 池 0/C 池 5 → A1+C5（C 池取尽补满，Task-06）', () => {
     const dimsA = { 结构与节奏: 'A节奏', 语言与描写: 'A对话；A描写' } as Partial<Record<StyleDimension, string>>;
     const dimsB = { 情感基调: 'B情感', 叙述方式: 'B写作' } as Partial<Record<StyleDimension, string>>;
     const dimsC = { 特色词汇: 'C词汇', 结构与节奏: 'C章节' } as Partial<Record<StyleDimension, string>>;
@@ -321,8 +321,8 @@ describe('mergeStyleProfiles 风格合并纯函数', () => {
     const ids = m.samples.map((s) => s.id);
     expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(1);
     expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(0);
-    expect(ids.filter((id) => id.startsWith('pC:'))).toHaveLength(2);
-    expect(ids).toEqual(['pA:a0', 'pC:c0', 'pC:c1']);
+    expect(ids.filter((id) => id.startsWith('pC:'))).toHaveLength(5); // exact 2/2/2 → A1+B0+C2，顺延循环 C 独力补至 6（A/B 池已尽）
+    expect(ids).toEqual(['pA:a0', 'pC:c0', 'pC:c1', 'pC:c2', 'pC:c3', 'pC:c4']);
   });
 
   it('辅列表含主去重：同一档案不双计权重与样本', () => {
@@ -385,7 +385,7 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     expect(m.dims['结构与节奏']).toBe('B章节');
   });
 
-  it('均分样本席位：2 档案 3 席 → pA 2 席 pB 1 席（余数平手绑定序主先）', () => {
+  it('均分样本席位：2 档案 6 席 → pA 4 席 pB 2 席（池容量封顶+顺延主先，Task-06）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
@@ -394,8 +394,8 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     });
     const m = mergeStyleProfiles(b, 1);
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2);
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(4); // exact 3/3 → A min(3,4)=3 + 顺延 +1；B min(3,2)=2
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(2);
   });
 
   it('旧快照残留 weights 键 → parse 剥弃、合并结果与无键一致（dead key 钉）', () => {
@@ -415,7 +415,7 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     expect(JSON.stringify(round)).not.toContain('"weights"');
   });
 
-  it('三档案均分：轴=round(平均)（70/56/50 → 59），席位各 1', () => {
+  it('三档案均分：轴=round(平均)（70/56/50 → 59），席位 exact 各 2 但池各 1 → 各取尽 1（Task-06）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB', 'pC'],
@@ -434,7 +434,7 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     expect(ids.filter((id) => id.startsWith('pC:'))).toHaveLength(1);
   });
 
-  it('四档案均分：轴=round(平均)（70/56/56/70 → 63），3 席按绑定序归前三、第四档 0 席', () => {
+  it('四档案均分：轴=round(平均)（70/56/56/70 → 63），席位各池 1 全取（6 席取不尽=4，Task-06）', () => {
     const mk = (name: string, temp: number) => prof({ dims: { ...fullDims }, axes: { ...fullAxes, 叙述温度: temp }, samples: [{ id: `${name}-s0`, text: 'x' }] });
     const b = bundle({
       primaryProfileId: 'pA',
@@ -445,10 +445,10 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     const m = mergeStyleProfiles(b, 1);
     expect(m.axes['叙述温度']).toBe(63); // (70+56+56+70)/4=63
     const ids = m.samples.map((s) => s.id);
-    expect(ids).toEqual(['pA:pA-s0', 'pB:pB-s0', 'pC:pC-s0']); // exact 0.75×4 → floor 0，余 3 席按绑定序主先
+    expect(ids).toEqual(['pA:pA-s0', 'pB:pB-s0', 'pC:pC-s0', 'pD:pD-s0']); // exact 1.5×4 → floor 各 1，池各 1 全取；顺延无从进行（Task-06）
   });
 
-  it('均分下席位顺延：B 池空 → 其席顺延主池补满 3（A2+B1 形态消失为 A3）', () => {
+  it('均分下席位顺延：B 池空 → 主池取尽 4（6 席补不满，Task-06）', () => {
     const b = bundle({
       primaryProfileId: 'pA',
       auxProfileIds: ['pB'],
@@ -459,10 +459,10 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
       },
     });
     const m = mergeStyleProfiles(b, 1);
-    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pA:a2']);
+    expect(m.samples.map((s) => s.id)).toEqual(['pA:a0', 'pA:a1', 'pA:a2', 'pA:a3']); // exact 3 + 顺延取尽池第 4 条（Task-06）
   });
 
-  it('单档案：均分退化=原值、样本 3、dims 全主', () => {
+  it('单档案：均分退化=原值、样本池取尽 4（席位 6，Task-06）、dims 全主', () => {
     const p = prof({
       dims: { ...fullDims },
       axes: { ...fullAxes, 叙述温度: 70 },
@@ -470,8 +470,23 @@ describe('均分语义（DEC-2026-1129-01④，weights 字段与 legacy 计权�
     });
     const m = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: p } }), 1);
     expect(m.axes['叙述温度']).toBe(70);
-    expect(m.samples).toHaveLength(3);
+    expect(m.samples).toHaveLength(4); // 池 4<席位 6 → min 封顶取尽（Task-06）
     for (const d of STYLE_DIMENSIONS) expect(m.dims[d]).toBe(`${d}的画像描述`);
+  });
+
+  it('单档案池 8 样本 ≥ 席位 6：取满 6、id 命名空间前缀形态不变（Task-06）', () => {
+    const pool = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, text: `x${i}` }));
+    const m = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: prof({ dims: { ...fullDims }, axes: { ...fullAxes }, samples: pool }) } }), 1);
+    expect(m.samples).toHaveLength(6);
+    expect(m.samples.every((s) => s.id.startsWith('p1:'))).toBe(true); // ch1 startIdx=0 → s0..s5
+    expect(m.samples.map((s) => s.id)).toEqual(['p1:s0', 'p1:s1', 'p1:s2', 'p1:s3', 'p1:s4', 'p1:s5']);
+  });
+
+  it('单档案池 4 样本 < 席位 6：顺延取尽不重复（Task-06）', () => {
+    const pool = Array.from({ length: 4 }, (_, i) => ({ id: `s${i}`, text: `x${i}` }));
+    const m = mergeStyleProfiles(bundle({ primaryProfileId: 'p1', profiles: { p1: prof({ dims: { ...fullDims }, axes: { ...fullAxes }, samples: pool }) } }), 1);
+    expect(m.samples).toHaveLength(4);
+    expect(new Set(m.samples.map((s) => s.id)).size).toBe(4); // 无重复样本
   });
 });
 
@@ -501,7 +516,7 @@ describe('七维共存（DEC-2026-1118-03）', () => {
     expect(m.axes['叙述温度']).toBe(63); // 均分：贡献记录已退役，权重恒等
   });
 
-  it('共存均分：六维全共存主辅文本各异 → 恒等权 → 轴 63、样本 A2+B1（余数平手主先）', () => {
+  it('共存均分：六维全共存主辅文本各异 → 恒等权 → 轴 63、样本 A3+B1（池容量封顶，Task-06）', () => {
     const dimsA = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, `A${d}`])) as Partial<Record<StyleDimension, string>>;
     const dimsB = Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, `B${d}`])) as Partial<Record<StyleDimension, string>>;
     const poolA: StyleSample[] = [{ id: 'a0', text: 'xa0' }, { id: 'a1', text: 'xa1' }, { id: 'a2', text: 'xa2' }];
@@ -515,8 +530,8 @@ describe('七维共存（DEC-2026-1118-03）', () => {
     const m = mergeStyleProfiles(b, 1);
     expect(m.axes['叙述温度']).toBe(63); // (6×70+6×56)/12
     const ids = m.samples.map((s) => s.id);
-    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(2); // 1.5/1.5 平手主先补足
-    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith('pA:'))).toHaveLength(3); // exact 3/3；pA 池 3 取尽（Task-06）
+    expect(ids.filter((id) => id.startsWith('pB:'))).toHaveLength(1); // pB 池 1 封顶，顺延无从补
     expect(m.dims['结构与节奏']).toBe('A结构与节奏；B结构与节奏');
   });
 

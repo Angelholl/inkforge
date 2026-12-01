@@ -15,11 +15,11 @@ export function sampleReferenceText(text: string, opts?: { segmentChars?: number
   return picked;
 }
 
-/** few-shot 滑窗均匀取（count 段，每段 minChars-maxChars），确定性。 */
+/** few-shot 滑窗均匀取（count 段，每段 minChars-maxChars），确定性。Task-06（DEC-2026-1201-01）默认窗口 400→800（仅新蒸馏生效，存量档案只读不受影响）。 */
 export function pickFewShotSamples(text: string, opts?: { count?: number; minChars?: number; maxChars?: number }): string[] {
   const count = opts?.count ?? 12;
   const minChars = opts?.minChars ?? 200;
-  const maxChars = opts?.maxChars ?? 400;
+  const maxChars = opts?.maxChars ?? 800;
   const clean = text;
   if (clean.length < minChars) return [];
   const windows: string[] = [];
@@ -47,7 +47,7 @@ export function pickFewShotAndHeldOut(
   const count = opts?.count ?? 12;
   const heldOutCount = opts?.heldOutCount ?? 2;
   const minChars = opts?.minChars ?? 200;
-  const maxChars = opts?.maxChars ?? 400;
+  const maxChars = opts?.maxChars ?? 800; // Task-06（DEC-2026-1201-01）：与 pickFewShotSamples 同步 400→800
   if (text.length < minChars) return { fewShot: [], heldOut: [] };
   const windows: string[] = [];
   for (let i = 0; i + minChars <= text.length && windows.length < 1000; i += minChars) {

@@ -130,7 +130,7 @@ describe('buildRewriteSlots', () => {
     expect(sd.budgetChars).toBe(1600); // 对齐 draft 槽（config.ts BUDGETS_DRAFT.styleDims）
     const fs = slots.find((s) => s.name === 'fewShot')!;
     expect(fs.stable).toBe(false);
-    expect(fs.budgetChars).toBe(2500); // 对齐 draft 槽（config.ts BUDGETS_DRAFT.fewShot）
+    expect(fs.budgetChars).toBe(5000); // 对齐 draft 槽（config.ts BUDGETS_DRAFT.fewShot，Task-06 DEC-2026-1201-01 扩容）
   });
 
   it('full 传入 styleDims 时经 draftSlots 产出 styleDims 槽', () => {

@@ -39,7 +39,7 @@ describe('loadConfig', () => {
       blueprint: 1000,
       continuity: 2500,
       prevTail: 1500,
-      fewShot: 2500,
+      fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算扩容
       task: 800,
     });
     expect(c.budgets.draft8k).toEqual({
@@ -62,7 +62,7 @@ describe('loadConfig', () => {
       styleRules: 400,
       styleDims: 1600, // DEC-2026-1122-03①：targeted 补画像与样本槽，预算对齐 draft
       freqTerms: 600, // DEC-2026-1125-03①
-      fewShot: 2500,
+      fewShot: 5000, // Task-06（DEC-2026-1201-01）：与 draft 槽同步扩容
       original: 6000,
       findings: 800,
       factBaseline: 1000,

@@ -114,8 +114,8 @@ const BUDGETS_DRAFT: DraftBudgets = {
   blueprint: 1000,
   continuity: 2500,
   prevTail: 1500,
-  fewShot: 2500,
-  task: 800,
+  fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算 2500→5000（算术自检 6×(5+800)+术语表≤66≈4896<5000 无截断）
+  task: 800, // Task-07 改 1200
 };
 
 const BUDGETS_DRAFT_8K: DraftBudgets = {
@@ -139,11 +139,11 @@ const BUDGETS_REWRITE: RewriteBudgets = {
   styleRules: 400,
   styleDims: 1600, // DEC-2026-1122-03①：targeted 补画像与样本槽，预算对齐 draft（:106/:110）
   freqTerms: 600, // DEC-2026-1125-03①
-  fewShot: 2500,
+  fewShot: 5000, // Task-06（DEC-2026-1201-01）：与 draft 槽同步扩容（对齐注释 :140）
   original: 6000,
   findings: 800,
   factBaseline: 1000,
-  task: 800,
+  task: 800, // Task-07 改 1200
 };
 // task 800：协议行占 ~210，世界观走独立 2000 槽（DEC-2026-1125-03）
 // DEC-2026-1130-01 A 卡：continuity 3000（planner 摘要窗口 6）、prevTail 4000 keep tail（章尾承接）
