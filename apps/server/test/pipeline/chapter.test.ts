@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
-import { createBook, createCharacter, setBookStyleBinding } from '../../src/db/repositories/books';
+import { createBook, createCharacter, setBookFewshot, setBookStyleBinding } from '../../src/db/repositories/books';
 import { buildStyleBundle, type StyleProfileContent } from '../../src/style/merge';
 import { appendChapterVersion, getChapter, getCurrentVersion, listVersions, setCurrentVersion } from '../../src/db/repositories/chapters';
 import { listSteps } from '../../src/db/repositories/runs';
@@ -564,6 +564,29 @@ COMMENT: 节奏拖沓，需压缩。`;
     const draft = cap.calls.find((c) => c.step === 'draft')!;
     expect(draft.system).not.toContain('特色词汇：');
     expect(draft.system).toContain('结构与节奏：辅章节结构文本');
+  }, 60000);
+
+  it('Task-04 draft 侧 fewShotGuard 对称化：fewshot 开时 draft task 含防抄护栏句（DEC-2026-1201-01）', async () => {
+    const bid = boundProfileBook('t04on', '范例长样本：' + pseudoDraft(210, 'smp')); // ≥200 字中性样本（禁周期→用 pseudoDraft）
+    db.prepare('UPDATE books SET style_fewshot_on = 1 WHERE id = ?').run(bid); // 裸 SQL 绑定不设开关，显式开（沿 :305 先例）
+    const runId = runFor(bid);
+    const cap = capturing(createDefaultMockProvider());
+    await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    const draft = cap.calls.find((c) => c.step === 'draft')!;
+    expect(draft.user).toContain('【范例片段】'); // 前置条件：block 在场
+    expect(draft.user).toContain('不得复用其中连续 15 字以上'); // 护栏句进 draft task（与 rewrite 对称）
+  }, 60000);
+
+  it('Task-04 guard 随 fewshot 开关不单飞：关闭后 draft task 不含护栏句', async () => {
+    const bid = boundProfileBook('t04off', '范例长样本：' + pseudoDraft(210, 'smp'));
+    db.prepare('UPDATE books SET style_fewshot_on = 1 WHERE id = ?').run(bid);
+    setBookFewshot(db, bid, false); // 计划钉死走仓库函数（非裸 SQL）
+    const runId = runFor(bid);
+    const cap = capturing(createDefaultMockProvider());
+    await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
+    const draft = cap.calls.find((c) => c.step === 'draft')!;
+    expect(draft.user).not.toContain('【范例片段】');
+    expect(draft.user).not.toContain('不得复用其中连续 15 字以上');
   }, 60000);
 });
 

@@ -68,6 +68,9 @@ function makeAbort(): Error {
   return e;
 }
 
+// D-A（DEC-2026-1122-03①）防抄护栏句：Task-04（DEC-2026-1201-01）起 draft/rewrite 双侧共用同一常量
+const FEWSHOT_GUARD_TEXT = '范例片段仅供腔调与尺度参照，不得复用其中连续 15 字以上的原文（去空白比对，plagiarism 闸门硬拦）。';
+
 function blueprintText(bp: ChapterBlueprint): string {
   return JSON.stringify(bp);
 }
@@ -264,7 +267,7 @@ export async function runChapterPipeline(
             continuity: continuityText,
             prevTail: prevTexts.length > 0 ? prevTexts[0] : '',
             fewShot: fewShotBlock,
-            task: renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords }),
+            task: renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords }),
           },
           config.budgets.draft,
         ),
@@ -368,8 +371,8 @@ export async function runChapterPipeline(
       const scriptFix = l0.checks.find((c) => c.name === 'script_consistency' && !c.pass) ? '正文脚本必须与前文完全一致（简体/繁体不得混用），逐字清除相反脚本字符。' : '';
       const landingPreserve = blueprint.mustHaveBeats.length > 0 ? '蓝图必含节拍（含关键词）不得在修订中丢失，缺失必须补写。' : '';
       const shrinkGuardFix = `修订不得缩水：本轮正文字数必须 ≥ 原草稿的 60%（原草稿 ${draftCharCount} 字，下限 ${Math.round(draftCharCount * 0.6)} 字），只许修问题不许整段删减。`;
-      // D-A（DEC-2026-1122-03①）：few-shot 样本仅供腔调与尺度参照，prompt 层防逐字搬运（plagiarism 检查器零改动）
-      const fewShotGuard = fewShotBlock ? '范例片段仅供腔调与尺度参照，不得复用其中连续 15 字以上的原文（去空白比对，plagiarism 闸门硬拦）。' : '';
+      // D-A（DEC-2026-1122-03①）：few-shot 样本仅供腔调与尺度参照，prompt 层防逐字搬运（plagiarism 检查器零改动）；Task-04 起改引模块级常量（与 draft 侧对称共享文本）
+      const fewShotGuard = fewShotBlock ? FEWSHOT_GUARD_TEXT : '';
       const taskInstruction =
         mode === 'targeted'
           ? `仅修复所列问题，其余内容保持原样；输出前清点正文字数，必须落在 ${Math.round(targetChars * 0.9)}-${Math.round(targetChars * 1.1)} 字之间（绝对上限 ${Math.round(targetChars * 1.2)} 字）；${shrinkGuardFix}章尾不得与前文章尾段落复现；${fewShotGuard}${echoFix}${scriptFix}${clicheFix}${landingPreserve}直接输出修订后的完整章节正文。`
