@@ -12,6 +12,8 @@ export interface ProviderConfig {
   contextWindow: number;
   maxOutput: number;
   supportsJsonSchema: boolean;
+  /** Card-07：思考模式强制开关（env INKFORGE_LLM_THINKING，on/off；缺省=不注入字段维持现状）。 */
+  thinking?: 'on' | 'off';
 }
 
 interface DraftBudgets {
@@ -97,6 +99,7 @@ const envSchema = z.object({
   INKFORGE_ROLE_REWRITER: z.enum(['local', 'cloud']).default('local'),
   INKFORGE_ROLE_SUMMARIZER: z.enum(['local', 'cloud']).default('local'),
   INKFORGE_ROLE_REFINER: z.enum(['local', 'cloud']).default('local'),
+  INKFORGE_LLM_THINKING: z.enum(['on', 'off']).optional(), // Card-07：缺省（unset）=零行为变化
   INKFORGE_TEST_HEARTBEAT_MS: z.string().optional(),
   INKFORGE_SUPERVISOR_BACKOFF_MS: z.string().optional(),
 });
@@ -166,6 +169,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     contextWindow: 524288,
     maxOutput: 8192,
     supportsJsonSchema: false,
+    ...(e.INKFORGE_LLM_THINKING ? { thinking: e.INKFORGE_LLM_THINKING } : {}),
   };
   let cloud: ProviderConfig | undefined;
   if (e.INKFORGE_CLOUD_BASE_URL && e.INKFORGE_CLOUD_API_KEY && e.INKFORGE_CLOUD_MODEL) {
@@ -177,6 +181,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       contextWindow: 200000,
       maxOutput: 8192,
       supportsJsonSchema: true,
+      ...(e.INKFORGE_LLM_THINKING ? { thinking: e.INKFORGE_LLM_THINKING } : {}),
     };
   }
   const roles = {

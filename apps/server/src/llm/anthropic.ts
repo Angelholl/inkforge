@@ -23,6 +23,14 @@ export function createAnthropicProvider(cfg: ProviderConfig): LlmProvider {
       temperature: req.temperature,
       top_p: req.topP,
       stream: !!req.onDelta,
+      // Card-07：思考模式强制开关（cfg.thinking 由 env INKFORGE_LLM_THINKING 挂载；未设=不注入零行为变化）。
+      // Anthropic Messages 兼容形态：off → {type:'disabled'}；on → {type:'enabled', budget_tokens:4096}。
+      // 探针结论（2026-12-02，Strata 本地端点 iq3_s）：off → 仅 text 块 out=7；on → thinking+text 块 out=92，注入字段生效。
+      ...(cfg.thinking === 'off'
+        ? { thinking: { type: 'disabled' } }
+        : cfg.thinking === 'on'
+          ? { thinking: { type: 'enabled', budget_tokens: 4096 } }
+          : {}),
     };
     return fetch(`${cfg.baseURL}/messages`, {
       method: 'POST',

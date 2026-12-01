@@ -130,6 +130,21 @@ describe('loadConfig', () => {
     const c = loadConfig({ ...LEGAL_ENV, INKFORGE_ROLE_REFINER: 'cloud' });
     expect(c.roles.refiner.provider).toBe('cloud');
   });
+
+  it('Card-07：INKFORGE_LLM_THINKING 未设 → providers.*.thinking 均未定义（零行为钉死）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.providers.local.thinking).toBeUndefined();
+    expect(c.providers.cloud?.thinking).toBeUndefined();
+  });
+
+  it('Card-07：INKFORGE_LLM_THINKING=on/off → providers 挂载 thinking', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_LLM_THINKING: 'on' }).providers.local.thinking).toBe('on');
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_LLM_THINKING: 'off' }).providers.local.thinking).toBe('off');
+  });
+
+  it('Card-07：INKFORGE_LLM_THINKING 非法值 → ZodError', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_LLM_THINKING: 'maybe' })).toThrow(/INKFORGE_LLM_THINKING/);
+  });
 });
 
 describe('设置文件通道封闭（回归 DEC-2026-1117-02 P2：mock 仅认环境变量）', () => {

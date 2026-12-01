@@ -146,6 +146,45 @@ describe('anthropic provider', () => {
     expect(r.finishReason).toBe('length');
   });
 
+  it('Card-07：默认（未配置 thinking）请求体不含 thinking 字段（unset 零行为变化钉死）', async () => {
+    let captured: string | null = null;
+    const port = await startServer((_req, res, body) => {
+      captured = body;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(CANNED));
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await p.complete(baseReq());
+    const sent = JSON.parse(captured!) as Record<string, unknown>;
+    expect('thinking' in sent).toBe(false);
+  });
+
+  it('Card-07：thinking=off → 注入 thinking:{type:"disabled"}', async () => {
+    let captured: string | null = null;
+    const port = await startServer((_req, res, body) => {
+      captured = body;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(CANNED));
+    });
+    const p = createAnthropicProvider({ ...cfg, thinking: 'off', baseURL: `http://127.0.0.1:${port}/v1` });
+    await p.complete(baseReq());
+    const sent = JSON.parse(captured!) as Record<string, unknown>;
+    expect(sent.thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('Card-07：thinking=on → 注入 thinking:{type:"enabled",budget_tokens}', async () => {
+    let captured: string | null = null;
+    const port = await startServer((_req, res, body) => {
+      captured = body;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(CANNED));
+    });
+    const p = createAnthropicProvider({ ...cfg, thinking: 'on', baseURL: `http://127.0.0.1:${port}/v1` });
+    await p.complete(baseReq());
+    const sent = JSON.parse(captured!) as Record<string, unknown>;
+    expect(sent.thinking).toEqual({ type: 'enabled', budget_tokens: expect.any(Number) });
+  });
+
   it('流式：stop_reason=max_tokens 归一为 length（DEC stitch 回路回归）', async () => {
     const events = [
       'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_3","role":"assistant","usage":{"input_tokens":12}}}',
