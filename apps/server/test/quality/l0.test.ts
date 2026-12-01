@@ -302,7 +302,7 @@ describe('L0 书级落地策略条目（DEC-2026-1122-01）', () => {
     expect(cover('她抬手碰了碰床头的玉佩光。', [beat], LW).pass).toBe(true);
     const oneL = cover('铜镜摇了一下。', [beat], LW);
     expect(oneL.pass).toBe(false);
-    expect(oneL.details).toContain('书级H未达·落地策略');
+    expect(oneL.details).toContain('落地词未达'); // C 门锚语义迁移（details 落点级读数升级：书级未达 →（落地词未达））
     expect(cover('铜镜摇了一下，铜镜暗又亮起。', [beat], LW).pass).toBe(true);
   });
 
@@ -443,5 +443,59 @@ describe('L0 intra_echo_20gram', () => {
     expect(r.hardFail).toBe(true);
     expect(c.details).toContain('selfHits=6');
     expect(c.details).toContain('offset=0');
+  });
+});
+
+describe('L0 beat_coverage 落点级（续写质量批 C）', () => {
+  const run = (bp: object, draft: string, landingWords?: { h: string[]; l: string[] }) =>
+    runL0Checks({ draft, targetChars: 100, prevTexts: [], blueprint: bp as never, continuity: { characters: [] }, cliches, landingWords });
+
+  it('① 双关键词仅含其一 → fail、details 含「缺关键词：更鼓」（AND 收紧）', () => {
+    const bp = { goal: 'g', beats: [], mustHaveBeats: [{ text: '取信', keywords: ['密信', '更鼓'] }], bannedTopics: [] };
+    const r = run(bp, BEAT_MISS_DRAFT + '他在枕下摸出那封密信。');
+    const c = r.checks.find((x) => x.name === 'beat_coverage')!;
+    expect(c.pass).toBe(false);
+    expect(c.details).toContain('缺关键词：更鼓');
+  });
+
+  it('② 关键词全含 → pass、details 含「落点级」', () => {
+    const bp = { goal: 'g', beats: [], mustHaveBeats: [{ text: '取信', keywords: ['密信', '更鼓'] }], bannedTopics: [] };
+    const r = run(bp, BEAT_MISS_DRAFT + '更鼓敲过三巡，他在枕下摸出那封密信。');
+    const c = r.checks.find((x) => x.name === 'beat_coverage')!;
+    expect(c.pass).toBe(true);
+    expect(c.details).toContain('落点级');
+  });
+
+  it('③ mustHaveBeats 空 + beats 非空 → pass、details 含「2 条常规节拍未做机械核验」', () => {
+    const bp = { goal: 'g', beats: ['夜探', '取信'], mustHaveBeats: [], bannedTopics: [] };
+    const r = run(bp, BEAT_MISS_DRAFT);
+    const c = r.checks.find((x) => x.name === 'beat_coverage')!;
+    expect(c.pass).toBe(true);
+    expect(c.details).toContain('2 条常规节拍未做机械核验');
+  });
+
+  it('④ grade H 条目关键词全含但词表零命中 → fail（grade 牙保持）', () => {
+    const bp = { goal: 'g', beats: [], mustHaveBeats: [{ text: '撞见', keywords: ['阿美'], grade: 'H' as const }], bannedTopics: [] };
+    const r = run(bp, BEAT_MISS_DRAFT + '阿美在门口张望。', { h: ['玉佩光'], l: ['铜镜摇'] });
+    expect(r.checks.find((x) => x.name === 'beat_coverage')!.pass).toBe(false);
+  });
+});
+
+describe('L0 characterTruthPresent（续写质量批 C）', () => {
+  it('① continuity.characters 空数组 → false', () => {
+    const r = runL0Checks({ draft: HAPPY_DRAFT, targetChars: 120, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches });
+    expect(r.characterTruthPresent).toBe(false);
+  });
+
+  it('② 一条非空 state → true', () => {
+    const r = runL0Checks({
+      draft: HAPPY_DRAFT,
+      targetChars: 120,
+      prevTexts: [],
+      blueprint: BP_EMPTY,
+      continuity: { characters: [{ name: '甲', state: { 伤: '臂' } }] },
+      cliches,
+    });
+    expect(r.characterTruthPresent).toBe(true);
   });
 });

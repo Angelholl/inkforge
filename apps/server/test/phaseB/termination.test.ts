@@ -42,10 +42,11 @@ afterAll(() => {
   }
 });
 
+// C 门锚语义迁移（真值源降级）：本夹具 continuity 无人物状态 → 设定一致 blocker 会被降 minor，恒 blocker 场景失效；改用非真值源维度「节奏」保持 never-pass 语义
 const BLOCKER_QC = `OVERALL: 5
 ---
 SEVERITY: blocker
-DIMENSION: 设定一致
+DIMENSION: 节奏
 QUOTE: 【章
 COMMENT: 恒定 blocker`;
 

@@ -16,10 +16,11 @@ function l0(over: Partial<Pick<L0Report, 'hardFail' | 'softMajors' | 'checks'>> 
     softMajors: over.softMajors ?? 0,
     metrics: { charCount: 0, replayRatio: 0 },
     clicheHits: [],
+    characterTruthPresent: true, // C 门锚语义迁移：真值源在场（不触发降级路径）
   };
 }
 function l1(findings: Finding[]): L1Report {
-  return { findings, invalidQuotes: 0, overall: 8.5, parseErrors: [], repaired: false };
+  return { findings, invalidQuotes: 0, overall: 8.5, parseErrors: [], repaired: false, warnings: [] };
 }
 
 describe('chooseRewriteMode 表驱动 4 例', () => {

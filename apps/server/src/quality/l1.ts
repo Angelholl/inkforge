@@ -61,12 +61,22 @@ export async function runL1Qc(
     report = second.errors.length > 0 ? first : second;
   }
 
-  // 引用证据校验：quote 必须是 draft 子串，否则丢弃
+  // 引用证据校验（续写质量批 C）：双侧去空白核验（verifyQuote），仍不匹配的纯幻觉丢弃
   let invalidQuotes = 0;
   const findings = [];
   for (const f of report.findings) {
-    if (input.draft.includes(f.quote)) findings.push(f);
+    if (verifyQuote(input.draft, f.quote)) findings.push(f);
     else invalidQuotes++;
   }
-  return { findings, invalidQuotes, overall: report.overall, parseErrors: report.errors, repaired };
+  const warnings = invalidQuotes > 0 ? [`引用幻觉丢弃 ${invalidQuotes} 条（去空白核验后仍不匹配，已剔除）`] : [];
+  return { findings, invalidQuotes, overall: report.overall, parseErrors: report.errors, repaired, warnings };
+}
+
+/** 引用核验（续写质量批 C）：双侧去空白（\s 全剥，与 ngram clean 同式）后 includes——
+ *  容忍换行/空格差异的合法摘录（取证 invalidQuotes 每轮 2-5 条的主要假阳源），纯幻觉仍拦。
+ *  该函数是「quote 嵌入 rewrite 指令前已对正文核验」契约的唯一守卫点：runL1Qc 产出的 findings
+ *  全部经此核验，renderRewrite（render.ts:110-120）只消费 l1.findings，故下游嵌入必然已核验。 */
+export function verifyQuote(sourceText: string, quote: string): boolean {
+  if (quote === '' || sourceText === '') return false;
+  return sourceText.replace(/\s/g, '').includes(quote.replace(/\s/g, ''));
 }

@@ -4,8 +4,8 @@ import type { L0Report } from '../../src/quality/l0';
 
 const CFG = { scoreThreshold: 8.0, maxRounds: 2, minGain: 0.05 };
 
-function l0(over: Partial<Pick<L0Report, 'hardFail' | 'softMajors' | 'checks'>> = {}): L0Report {
-  return { checks: over.checks ?? [], hardFail: over.hardFail ?? false, softMajors: over.softMajors ?? 0, metrics: { charCount: 0, replayRatio: 0 }, clicheHits: [] };
+function l0(over: Partial<Pick<L0Report, 'hardFail' | 'softMajors' | 'checks' | 'characterTruthPresent'>> = {}): L0Report {
+  return { checks: over.checks ?? [], hardFail: over.hardFail ?? false, softMajors: over.softMajors ?? 0, metrics: { charCount: 0, replayRatio: 0 }, clicheHits: [], characterTruthPresent: over.characterTruthPresent ?? true };
 }
 function l1(over: Partial<L1Report> = {}): L1Report {
   return {
@@ -14,6 +14,7 @@ function l1(over: Partial<L1Report> = {}): L1Report {
     overall: over.overall ?? 9,
     parseErrors: [],
     repaired: false,
+    warnings: [],
   };
 }
 
@@ -55,6 +56,26 @@ describe('decideGate 表驱动 8 例', () => {
   it("⑤' prevOverall 5.0 → 5.2（增益 4%）→ needs_human（无改善先于阈值）", () => {
     const r = decideGate({ l0: l0(), l1: l1({ overall: 5.2 }), roundsUsed: 0, prevOverall: 5.0 }, { ...CFG, maxRounds: 5 });
     expect(r.action).toBe('needs_human');
+  });
+});
+
+describe('人物真值源缺失降级（续写质量批 C）', () => {
+  const blockerTruth = l1({ findings: [{ severity: 'blocker', dimension: '人物一致', quote: 'q', comment: 'c' }] });
+
+  it('① characterTruthPresent=false → 人物一致 blocker 降 minor → pass + reasons 含降级 + demotedFindings===1', () => {
+    const r = decideGate({ l0: l0({ characterTruthPresent: false }), l1: blockerTruth, roundsUsed: 0 }, CFG);
+    expect(r.action).toBe('pass');
+    expect(r.reasons.some((s) => s.includes('降级'))).toBe(true);
+    expect(r.demotedFindings).toBe(1);
+  });
+
+  it('② characterTruthPresent=true → blocker 生效（rewrite）', () => {
+    expect(decideGate({ l0: l0({ characterTruthPresent: true }), l1: blockerTruth, roundsUsed: 1 }, CFG).action).toBe('rewrite');
+  });
+
+  it('③ 字段缺省（undefined，旧式手工报告）→ 行为同 ②（零新增放行回归钉）', () => {
+    const oldL0 = { ...l0(), characterTruthPresent: undefined } as unknown as L0Report;
+    expect(decideGate({ l0: oldL0, l1: blockerTruth, roundsUsed: 1 }, CFG).action).toBe('rewrite');
   });
 });
 

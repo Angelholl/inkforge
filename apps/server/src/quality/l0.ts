@@ -24,6 +24,8 @@ export interface L0Report {
   metrics: { charCount: number; replayRatio: number };
   /** 硬禁套话的实际命中句（供重写指令引用） */
   clicheHits: string[];
+  /** 续写质量批 C：人物真值源在场（任一角色 state 非空对象）——gate 对人物一致/设定一致降级判据 */
+  characterTruthPresent: boolean;
 }
 
 /** 套话表：每行一条 JS 正则 source；`!` 前缀=建议级。缺文件/不可读 → 空表 fail-open（镜像 loadLandingWords，
@@ -261,17 +263,36 @@ export function runL0Checks(input: {
     const pool = grade === 'H' ? [...lw.h, ...lw.l] : lw.l;
     return pool.some((w) => input.draft.includes(w));
   };
-  const missed = input.blueprint.mustHaveBeats.filter((m) => {
+  // 5. beat_coverage（续写质量批 C 落点级收紧）：卡源/带关键词条目从「任一关键词命中即过」（OR，转述级）收紧为
+  //    「每个关键词逐一在场」（AND，落点级）——与 renderDraft 申报口径对齐；grade 词表 AND 层（wordHit）语义不动；
+  //    mandate 无关键词条目（最小牙）语义不动；词表缺失 fail-open 不动。
+  const beatAudit = input.blueprint.mustHaveBeats.map((m) => {
     if (m.source === 'mandate' && m.keywords.length === 0) {
-      if (wordsEmpty) return false; // 词表缺失 fail-open 同旧（wordHit 早退放行）
+      if (wordsEmpty) return { m, missedKw: [] as string[], gradeMiss: false, open: true };
       const lHits = lw!.l.filter((w) => input.draft.includes(w));
-      if (m.grade === 'H') return !(lw!.h.some((w) => input.draft.includes(w)) || lHits.length >= 2); // 最小牙：≥1 H 词或 ≥2 不同 L 词
-      return lHits.length === 0; // L：≥1 L 词
+      const gradeMiss = m.grade === 'H' ? !(lw!.h.some((w) => input.draft.includes(w)) || lHits.length >= 2) : lHits.length === 0; // 最小牙：≥1 H 词或 ≥2 不同 L 词 / L：≥1 L 词
+      return { m, missedKw: [] as string[], gradeMiss, open: false };
     }
-    // 卡源/旧条目：旧回调体逐字保留
-    return !m.keywords.some((k) => input.draft.includes(k)) || (m.grade !== undefined && !wordHit(m.grade));
+    const missedKw = m.keywords.filter((k) => !input.draft.includes(k));
+    const gradeMiss = m.grade !== undefined && !wordHit(m.grade);
+    return { m, missedKw, gradeMiss, open: false };
   });
-  checks.push({ name: 'beat_coverage', pass: missed.length === 0, details: missed.length === 0 ? '必含节拍全覆盖' : `缺失: ${missed.map((m) => m.source === 'mandate' ? `${m.text}（书级${m.grade}未达·落地策略）` : m.text).join('、')}` });
+  const missed = beatAudit.filter((a) => !a.open && (a.missedKw.length > 0 || a.gradeMiss));
+  const missDesc = missed.map((a) => {
+    const tags: string[] = [];
+    if (a.missedKw.length > 0) tags.push(`（缺关键词：${a.missedKw.join('、')}）`);
+    if (a.gradeMiss) tags.push('（落地词未达）');
+    return `${a.m.text}${tags.join('')}`;
+  });
+  const noMandate = input.blueprint.mustHaveBeats.length === 0 && input.blueprint.beats.length > 0;
+  checks.push({
+    name: 'beat_coverage',
+    pass: missed.length === 0,
+    details:
+      missed.length === 0
+        ? `必含节拍全覆盖（落点级逐词核验）${noMandate ? `；mustHaveBeats 空，${input.blueprint.beats.length} 条常规节拍未做机械核验` : ''}`
+        : `缺失: ${missDesc.join('、')}${noMandate ? `；mustHaveBeats 空，${input.blueprint.beats.length} 条常规节拍未做机械核验` : ''}`,
+  });
 
   // 5b. word_density（Task-03 DEC-2026-1201-01）：落地词表由「出现与否」升密度软门 ≥6.0/千字（OD-5 默认，阈值取原文低档）；不入 hardFail 名单
   if (!wordsEmpty) {
@@ -304,5 +325,6 @@ export function runL0Checks(input: {
   }
 
   const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts', 'script_consistency', 'shrink_guard', 'intra_echo_20gram'].includes(c.name));
-  return { checks, hardFail, softMajors, metrics: { charCount, replayRatio: ratio }, clicheHits };
+  const characterTruthPresent = input.continuity.characters.some((c) => c.state != null && Object.keys(c.state as object).length > 0);
+  return { checks, hardFail, softMajors, metrics: { charCount, replayRatio: ratio }, clicheHits, characterTruthPresent };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
-import { runL1Qc } from '../../src/quality/l1';
+import { runL1Qc, verifyQuote } from '../../src/quality/l1';
 import { createMockProvider } from '../../src/llm/mock';
 
 const config = loadConfig({
@@ -52,6 +52,30 @@ describe('runL1Qc', () => {
     const r = await runL1Qc({ provider: p, config }, { draft: DRAFT, blueprintText: '目标', continuityText: '', round: 0 });
     expect(r.findings.length).toBe(2);
     expect(r.invalidQuotes).toBe(1);
+  });
+
+  it('quote 换行差异（双侧去空白核验）→ findings 保留、invalidQuotes===0（续写质量批 C）', async () => {
+    const nlQuote = GOOD_QC.replace('QUOTE: 他推开门', 'QUOTE: 他推开\n门');
+    const p = createMockProvider({ qc: { text: nlQuote } });
+    const r = await runL1Qc({ provider: p, config }, { draft: DRAFT, blueprintText: '目标', continuityText: '', round: 0 });
+    expect(r.findings.length).toBe(3);
+    expect(r.invalidQuotes).toBe(0);
+  });
+
+  it('verifyQuote 单元（续写质量批 C）', () => {
+    expect(verifyQuote(DRAFT, '')).toBe(false);
+    expect(verifyQuote('', '他推开门')).toBe(false);
+    expect(verifyQuote(DRAFT, '他推开\n门')).toBe(true);
+    expect(verifyQuote(DRAFT, '他推开门')).toBe(true);
+  });
+
+  it('invalidQuotes>0 → warnings 恰 1 条且含「1 条」（续写质量批 C）', async () => {
+    const badQuote = GOOD_QC.replace('QUOTE: 他推开门', 'QUOTE: 这句话不在正文里出现');
+    const p = createMockProvider({ qc: { text: badQuote } });
+    const r = await runL1Qc({ provider: p, config }, { draft: DRAFT, blueprintText: '目标', continuityText: '', round: 0 });
+    expect(r.invalidQuotes).toBe(1);
+    expect(r.warnings.length).toBe(1);
+    expect(r.warnings[0]).toContain('1 条');
   });
 
   it('qc 请求携带输出协议与待审正文标记', async () => {
