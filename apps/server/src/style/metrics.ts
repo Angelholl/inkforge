@@ -25,17 +25,21 @@ export function computeStyleMetrics(text: string): StyleMetrics {
   };
 }
 
-/** style_drift 判定：|draft−基准|/基准 ≤0.4 → pass；基准 0 跳过；返回超带项数。 */
-export function driftOverBandItems(draft: string, ref: StyleMetrics): number {
+/** style_drift 判定：|draft−基准|/基准 ≤0.4 → pass；基准非有限正数跳过（旧档案缺 p90 键的 undefined 不得产生 NaN 恒超带）；
+ *  返回超带项清单（Task-02 DEC-2026-1201-01：l0 接线本函数，四项名序=句长中位数→句长p90→对话比→去重字符比）。 */
+export function driftOverBandItems(
+  draft: string,
+  ref: StyleMetrics,
+): { overBandItems: number; items: string[]; details: string } {
   const cur = computeStyleMetrics(draft);
-  let over = 0;
-  const check = (c: number, b: number) => {
-    if (b === 0) return;
-    if (Math.abs(c - b) / b > 0.4) over++;
+  const items: string[] = [];
+  const check = (name: string, c: number, b: number) => {
+    if (typeof b !== 'number' || !Number.isFinite(b) || b === 0) return;
+    if (Math.abs(c - b) / b > 0.4) items.push(`${name}(cur=${c.toFixed(2)}, base=${b.toFixed(2)})`);
   };
-  check(cur.medianSentenceLen, ref.medianSentenceLen);
-  check(cur.p90SentenceLen, ref.p90SentenceLen);
-  check(cur.dialogueRatio, ref.dialogueRatio);
-  check(cur.uniqueCharRatio, ref.uniqueCharRatio);
-  return over;
+  check('句长中位数', cur.medianSentenceLen, ref.medianSentenceLen);
+  check('句长p90', cur.p90SentenceLen, ref.p90SentenceLen);
+  check('对话比', cur.dialogueRatio, ref.dialogueRatio);
+  check('去重字符比', cur.uniqueCharRatio, ref.uniqueCharRatio);
+  return { overBandItems: items.length, items, details: items.length === 0 ? '风格带内' : `超带: ${items.join('; ')}（每项记 1 softMajor）` };
 }

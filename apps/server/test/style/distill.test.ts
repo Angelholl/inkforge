@@ -168,7 +168,7 @@ describe('l0 集成 voiceRefMetrics', () => {
       prevTexts: [],
       blueprint: { goal: 'g', beats: [], mustHaveBeats: [], bannedTopics: [] },
       continuity: { characters: [] },
-      voiceRefMetrics: { medianSentenceLen: 30, p90SentenceLen: 60, dialogueRatio: 0, uniqueCharRatio: 0 },
+      voiceRefMetrics: { medianSentenceLen: 30, p90SentenceLen: 1, dialogueRatio: 0, uniqueCharRatio: 0 }, // Task-02：四指标接线后重设——draft p90=1 与基准相等入带，保持「恰 1 项超带（median）」语义
       cliches,
     });
     expect(l0.softMajors).toBe(1);

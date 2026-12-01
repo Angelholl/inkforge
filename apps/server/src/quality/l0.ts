@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { countChars, type ChapterBlueprint } from '@inkforge/shared';
 import { parseLandingWordsText } from './landing-words';
 import { checkScriptConsistency } from './scriptCheck';
+import { driftOverBandItems } from '../style/metrics';
 
 interface L0Check {
   name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard';
@@ -238,37 +239,13 @@ export function runL0Checks(input: {
     checks.push({ name: 'script_consistency', pass: script.softMajor ? true : script.pass, details: script.details });
   }
 
-  // 7. style_drift（T32 接线；voiceRefMetrics 存在才启用）
+  // 7. style_drift（T32 接线；voiceRefMetrics 存在才启用）——Task-02 起接 metrics.ts 四指标版（补 p90），本地三指标副本删除
   if (input.voiceRefMetrics) {
-    const drift = checkStyleDrift(input.draft, input.voiceRefMetrics);
+    const drift = driftOverBandItems(input.draft, input.voiceRefMetrics);
     softMajors += drift.overBandItems;
     checks.push({ name: 'style_drift', pass: drift.overBandItems === 0, details: drift.details });
   }
 
   const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts', 'script_consistency', 'shrink_guard'].includes(c.name));
   return { checks, hardFail, softMajors, metrics: { charCount, replayRatio: ratio }, clicheHits };
-}
-
-function checkStyleDrift(draft: string, ref: StyleMetrics): { overBandItems: number; details: string } {
-  // 句切分 /[。！？；\n]+/；dialogueRatio=引号内字符数/countChars；uniqueCharRatio 同 T32 口径
-  const sentences = draft.split(/[。！？；\n]+/).filter((s) => s.trim() !== '');
-  const lens = sentences.map((s) => s.length).sort((a, b) => a - b);
-  const median = lens.length === 0 ? 0 : lens[Math.floor(lens.length / 2)];
-  const inQuotes = [...draft.matchAll(/[“"]([^”"]*)[”"]/g)].reduce((acc, m) => acc + m[1].length, 0);
-  const dialogueRatio = charCountOf(draft) === 0 ? 0 : inQuotes / charCountOf(draft);
-  const unique = new Set(draft.replace(/\s/g, '')).size;
-  const uniqueCharRatio = charCountOf(draft) === 0 ? 0 : unique / charCountOf(draft);
-  const items: string[] = [];
-  const check = (name: string, cur: number, base: number) => {
-    if (base === 0) return;
-    if (Math.abs(cur - base) / base > 0.4) items.push(`${name}(cur=${cur.toFixed(2)}, base=${base.toFixed(2)})`);
-  };
-  check('句长中位数', median, ref.medianSentenceLen);
-  check('对话比', dialogueRatio, ref.dialogueRatio);
-  check('去重字符比', uniqueCharRatio, ref.uniqueCharRatio);
-  return { overBandItems: items.length, details: items.length === 0 ? '风格带内' : `超带: ${items.join('; ')}（每项记 1 softMajor）` };
-}
-
-function charCountOf(s: string): number {
-  return countChars(s);
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pickFewShotSamples, sampleReferenceText } from '../../src/style/sample';
 import { pickStyleSamples, renderStyleBlock } from '../../src/style/inject';
-import { computeStyleMetrics, driftOverBandItems } from '../../src/style/metrics';
+import { computeStyleMetrics, driftOverBandItems, type StyleMetrics } from '../../src/style/metrics';
 
 describe('sampleReferenceText', () => {
   it('确定性（两次 deep equal）', () => {
@@ -73,6 +73,26 @@ describe('computeStyleMetrics', () => {
   it('driftOverBandItems：超带计数与 0 基准跳过', () => {
     const ref = { medianSentenceLen: 10, p90SentenceLen: 20, dialogueRatio: 0, uniqueCharRatio: 0 };
     const draft = '短。'.repeat(5); // median 1 → |1-10|/10=0.9 超带
-    expect(driftOverBandItems(draft, ref)).toBe(2); // median + p90，dialogue/unique 基准 0 跳过
+    const d = driftOverBandItems(draft, ref);
+    expect(d.overBandItems).toBe(2); // median + p90，dialogue/unique 基准 0 跳过（Task-02 断言迁移）
+    expect(d.items.join(';')).toContain('句长p90');
+    expect(d.items.join(';')).toContain('句长中位数');
+  });
+
+  it('driftOverBandItems：仅 p90 超带（名序首项句长中位数，本例仅第 2 项入列）', () => {
+    const ref = { medianSentenceLen: 10, p90SentenceLen: 60, dialogueRatio: 0, uniqueCharRatio: 0 };
+    const draft = '甲乙丙丁戊己庚辛壬癸。'.repeat(20); // 20 句每句 10 字：median=10 带内，p90=10 vs base=60 超带
+    const d = driftOverBandItems(draft, ref);
+    expect(d.overBandItems).toBe(1);
+    expect(d.items[0].startsWith('句长p90')).toBe(true);
+    expect(d.details).toContain('超带');
+  });
+
+  it('driftOverBandItems：ref 缺 p90 键（旧档案）→ undefined 守卫跳过，不产生 NaN 恒超带', () => {
+    const ref = { medianSentenceLen: 10, dialogueRatio: 0, uniqueCharRatio: 0 } as StyleMetrics;
+    const draft = '甲乙丙丁戊己庚辛壬癸。'.repeat(20); // median=10 vs base=10 带内；p90 undefined 守卫跳过
+    const d = driftOverBandItems(draft, ref);
+    expect(d.items.join(';')).not.toContain('句长p90');
+    expect(d.overBandItems).toBe(0);
   });
 });
