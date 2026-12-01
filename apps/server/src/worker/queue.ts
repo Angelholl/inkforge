@@ -2,7 +2,7 @@ import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
 import { backupBook } from '../db/backup';
-import { getRun, resumePoint, updateRunStatus, listSteps, takeoverStaleSteps } from '../db/repositories/runs';
+import { getRun, resumePoint, updateRunStatus, takeoverStaleSteps } from '../db/repositories/runs';
 import { getChapter, setChapterStatus } from '../db/repositories/chapters';
 import { runChapterPipeline } from '../pipeline/chapter';
 import { ensureMandateBeat } from '../pipeline/mandate';
@@ -106,6 +106,5 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
   } finally {
     clearInterval(poll);
     keepSystemAwake(false); // 空闲恢复
-    void listSteps;
   }
 }

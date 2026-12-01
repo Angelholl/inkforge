@@ -54,7 +54,7 @@ async function backfillChapter(
   }
   const version = getVersion(db, chapter.currentVersionId);
   if (!version || version.content === '') {
-    return { no, text: 'skip(no-version)' };
+    return { no, text: 'skip(empty-content)' };
   }
   if (input.hasSummary && !input.force) {
     return { no, text: 'skip(has-summary)' };
