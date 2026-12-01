@@ -79,7 +79,7 @@ describe('Phase A mock 单章闭环 e2e', () => {
     expect(content).toContain(curFull.content);
   }, 30000);
 
-  it('needs_human：maxRounds=1 + qc 恒 blocker → ≤1 轮重写必停', async () => {
+  it('gate 收口 needs_human → 降档入库：章状态 done + 版本 params.degraded、≤1 轮重写必停（E 止损语义迁移）', async () => {
     const { app, bookId } = await makeApp(
       createMockProvider({
         draft: { textFn: (m) => `【章${m.chapterNo}e2e】恒定正文。` + pseudoDraft(480, 'stop') },
@@ -90,8 +90,11 @@ describe('Phase A mock 单章闭环 e2e', () => {
     const gen = await app.inject({ method: 'POST', url: `/api/books/${bookId}/chapters/1/generate`, payload: { maxRounds: 1 } });
     const runId = (gen.json() as { runId: string }).runId;
     await pollRun(app, runId, ['done'], 15000);
-    const book = (await app.inject({ method: 'GET', url: `/api/books/${bookId}` })).json() as { chapters: Array<{ status: string }> };
-    expect(book.chapters[0].status).toBe('needs_human');
+    const book = (await app.inject({ method: 'GET', url: `/api/books/${bookId}` })).json() as { chapters: Array<{ status: string; currentVersionId?: string }> };
+    expect(book.chapters[0].status).toBe('done'); // E 止损语义迁移：章状态恒 done
+    const cur = (await app.inject({ method: 'GET', url: `/api/versions/${book.chapters[0].currentVersionId}` })).json() as { params?: { degraded?: { reason: string; reasons: string[] } } };
+    expect(cur.params?.degraded?.reason).toBe('gate_needs_human'); // 降档标记落库
+    expect(cur.params?.degraded?.reasons.length).toBeGreaterThan(0);
     const run = (await app.inject({ method: 'GET', url: `/api/runs/${runId}` })).json() as RunWithStepsDto;
     const rewrites = run.steps.filter((s) => s.step === 'rewrite');
     expect(rewrites.length).toBeLessThanOrEqual(1);

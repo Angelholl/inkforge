@@ -22,7 +22,7 @@ export interface QueueDeps {
  * concurrency=1 队列：取最早 queued/running run → backupBook → 逐章顺序执行（章内复用 resumePoint）。
  * pause：run.status='paused' → 当前章完成后退出（不 abort 当前请求）；/resume 置 queued 后继续。
  * cancel：轮询到 cancelled → abort 当前章 → run cancelled，剩余章节无 step 行。
- * 章失败（provider 重试耗尽）→ 章 needs_human → skip_failures=1 时继续下一章，run 最终 done。
+ * 章失败（provider 重试耗尽）→ 章 needs_human → run failed，停止续跑后续章（E 防护，owner 2026-12-01 拍板：堵死一律停，skipFailures 不再消费）。
  */
 export async function runQueueLoop(deps: QueueDeps, signal?: AbortSignal): Promise<void> {
   const { db } = deps;
@@ -68,11 +68,9 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
           const aborted = ac.signal.aborted || (e as Error).name === 'AbortError';
           if (aborted) break;
           setChapterStatus(db, chapter.id, 'needs_human');
-          if (!run.skipFailures) {
-            updateRunStatus(db, runId, 'failed', { endedAt: new Date().toISOString(), error: (e as Error).message });
-            return;
-          }
-          continue;
+          // E 防护（owner 2026-12-01 拍板）：堵死一律停，skipFailures 不再消费（字段保留，DB/GUI 兼容）
+          updateRunStatus(db, runId, 'failed', { endedAt: new Date().toISOString(), error: `章 ${no} 异常堵死：${(e as Error).message}` });
+          return;
         }
         const curPolish = getRun(db, runId)!;
         if (curPolish.status === 'paused' || curPolish.status === 'cancelled') break;
@@ -81,18 +79,22 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
       const resume = resumePoint(db, runId, chapter.id);
       if (!resume) continue; // 本章已完成
       ensureMandateBeat(db, run.bookId, no); // polish run 已在上方按 kind 分支 continue，此处仅 pipeline 路径到达（DEC-2026-1122-01）
+      let outcome: Awaited<ReturnType<typeof runChapterPipeline>> | undefined;
       try {
-        await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal, resumeFrom: resume });
+        outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal, resumeFrom: resume });
       } catch (e) {
         const aborted = ac.signal.aborted || (e as Error).name === 'AbortError';
         if (aborted) break;
-        // 章失败：章 needs_human；skip_failures=1 → 继续下一章
+        // E 防护（owner 2026-12-01 拍板）：堵死一律停，skipFailures 不再消费（字段保留，DB/GUI 兼容）
         setChapterStatus(db, chapter.id, 'needs_human');
-        if (!run.skipFailures) {
-          updateRunStatus(db, runId, 'failed', { endedAt: new Date().toISOString(), error: (e as Error).message });
-          return;
-        }
-        continue;
+        updateRunStatus(db, runId, 'failed', { endedAt: new Date().toISOString(), error: `章 ${no} 异常堵死：${(e as Error).message}` });
+        return;
+      }
+      // 纵深防御：E 后管线不再产 needs_human，此判兜底（真实堵死路径=上方 catch）
+      const chRow = getChapter(db, run.bookId, no)!;
+      if (outcome.status === 'needs_human' || chRow.status === 'needs_human') {
+        updateRunStatus(db, runId, 'failed', { endedAt: new Date().toISOString(), error: `章 ${no} 堵死（needs_human），停止续跑后续章` });
+        return;
       }
       const cur = getRun(db, runId)!;
       if (cur.status === 'paused' || cur.status === 'cancelled') break;

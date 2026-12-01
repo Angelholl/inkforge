@@ -267,7 +267,7 @@ STATE:
     });
 
     try {
-      // done + 生成失败：错误上抛不 finalize → run 无 finalize 版本指针
+      // done + 生成失败：错误上抛不 finalize → run 无 finalize 版本指针（E 止损语义迁移：堵死一律停 → run failed，owner 2026-12-01 拍板）
       {
         const { app, bookId } = await makeApp(
           createMockProvider({ draft: draft('done'), qc: { text: 'OVERALL: 9' }, summarize: { error: 'http_500', afterMs: 0 } }),
@@ -275,7 +275,7 @@ STATE:
         const gen = await app.inject({ method: 'POST', url: `/api/books/${bookId}/chapters/1/generate`, payload: {} });
         const runId = (gen.json() as { runId: string }).runId;
         const run = await pollRun(app, runId, ['done', 'failed'], 15000);
-        expect(run.status).toBe('done');
+        expect(run.status).toBe('failed'); // E 防护：堵死不续跑（skipFailures 不再消费）
         expect(run.steps.find((s) => s.step === 'summarize')?.status).toBe('failed');
         expect(run.steps.find((s) => s.step === 'finalize')?.outputVersionId).toBeUndefined();
       }
@@ -304,7 +304,7 @@ STATE:
         const gen = await app.inject({ method: 'POST', url: `/api/books/${bookId}/chapters/1/generate`, payload: {} });
         const runId = (gen.json() as { runId: string }).runId;
         const run = await pollRun(app, runId, ['done', 'failed'], 15000);
-        expect(run.status).toBe('done');
+        expect(run.status).toBe('failed'); // E 止损语义迁移：堵死一律停（owner 2026-12-01 拍板），无 finalize 指针
         expect(run.steps.find((s) => s.step === 'summarize')?.status).toBe('failed');
         expect(run.steps.find((s) => s.step === 'finalize')?.outputVersionId).toBeUndefined();
       }

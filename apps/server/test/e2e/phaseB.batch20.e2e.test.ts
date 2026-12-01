@@ -65,7 +65,7 @@ describe('Phase B batch20 e2e', () => {
     void run;
   }, 120000);
 
-  it('ch7 注入 draft 失败 → run done、ch7 无 current_version', async () => {
+  it('ch7 注入 draft 失败 → run failed（E 防护：堵死一律停，owner 2026-12-01 拍板）、ch7 needs_human 无 current_version、ch8 不续跑', async () => {
     const mod = await import('../../src/llm/mock');
     const fallback = mod.createDefaultMockProvider();
     const provider = {
@@ -80,7 +80,7 @@ describe('Phase B batch20 e2e', () => {
     } as never;
     const { app, bookId } = await makeApp(provider);
     const { status } = await runAll(app, bookId);
-    expect(status).toBe('done'); // skip_failures=1
+    expect(status).toBe('failed'); // E 止损语义迁移：堵死不续跑后续章（skipFailures 不再消费）
     const book = (await app.inject({ method: 'GET', url: `/api/books/${bookId}` })).json() as {
       chapters: Array<{ chapterNo: number; status: string; currentVersionId?: string }>;
     };
@@ -88,6 +88,6 @@ describe('Phase B batch20 e2e', () => {
     expect(ch7.status).toBe('needs_human');
     expect(ch7.currentVersionId).toBeUndefined();
     const ch8 = book.chapters.find((c) => c.chapterNo === 8)!;
-    expect(ch8.status).toBe('done'); // 后续章继续
+    expect(ch8.status).toBe('planned'); // ch8 不续跑（E 防护，E 止损语义迁移：原「后续章继续」语义废止）
   }, 120000);
 });

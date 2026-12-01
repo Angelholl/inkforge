@@ -52,7 +52,7 @@ COMMENT: 恒定 blocker`;
 const mkDraft = (chapterNo: number) => `【章${chapterNo}t】终止回归正文。` + pseudoDraft(478, 't');
 
 describe('终止条件回归（基线只增不减）', () => {
-  it('never-pass：max_rounds=2 + qc 恒 blocker → rewrite×2 必停 needs_human', async () => {
+  it('never-pass：max_rounds=2 + qc 恒 blocker → rewrite×2 必停降档入库（E 止损语义迁移）', async () => {
     const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 1 }, maxRounds: 2 });
     const provider = createMockProvider({
       draft: { textFn: (m) => mkDraft(m.chapterNo ?? 1) },
@@ -61,7 +61,9 @@ describe('终止条件回归（基线只增不减）', () => {
       summarize: { text: 'SUMMARY: x' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId: run.id, bookId, chapterNo: 1 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
+    expect(outcome.degraded?.reasons.length).toBeGreaterThan(0);
     expect(outcome.rounds).toBe(2);
     const steps = listSteps(db, run.id);
     expect(steps.filter((s) => s.step === 'rewrite')).toHaveLength(2);
@@ -69,8 +71,8 @@ describe('终止条件回归（基线只增不减）', () => {
     expect(versions.map((v) => v.kind)).toEqual(['revised', 'revised', 'draft']); // DESC：两次重写最新在前
     const cur = getCurrentVersion(db, versions[0].chapterId)!;
     expect(cur.id).toBe(versions[0].id); // overall 相等取新
-    expect(getChapter(db, bookId, 1)!.status).toBe('needs_human');
-    // D3 追加断言：needs_human 终态也必须落 summarize 与摘要，且 finalize 指针=最佳版本
+    expect(getChapter(db, bookId, 1)!.status).toBe('done'); // E 止损语义迁移：章状态恒 done
+    // D3 平移断言（E 止损语义迁移）：降档终态也必须落 summarize 与摘要，且 finalize 指针=最佳版本
     expect(steps.some((s) => s.step === 'summarize' && s.status === 'done')).toBe(true);
     const summaryCount = (db.prepare('SELECT COUNT(*) AS c FROM chapter_summaries WHERE book_id=? AND chapter_no=1').get(bookId) as { c: number }).c;
     expect(summaryCount).toBe(1);
@@ -90,11 +92,12 @@ describe('终止条件回归（基线只增不减）', () => {
       summarize: { text: 'SUMMARY: x' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId: run.id, bookId, chapterNo: 2 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：无改善停降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     expect(outcome.rounds).toBe(1);
     const steps = listSteps(db, run.id);
     expect(steps.filter((s) => s.step === 'rewrite')).toHaveLength(1); // 无改善停早于轮数停（maxRounds=5 未用满）
-    expect(getChapter(db, bookId, 2)!.status).toBe('needs_human');
+    expect(getChapter(db, bookId, 2)!.status).toBe('done'); // E 止损语义迁移：章状态恒 done
   }, 30000);
 
   it('no-improve 三版 6/7/5：摘要取 best 版正文且重入幂等', async () => {
@@ -114,7 +117,8 @@ describe('终止条件回归（基线只增不减）', () => {
       },
     };
     const outcome = await runChapterPipeline({ db, provider: wrappingProvider, config, emit: () => {} }, { runId: run.id, bookId, chapterNo: 3 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     expect(outcome.rounds).toBe(2);
     expect(summarizeUsers).toHaveLength(1);
     // 摘要请求必须携带 best（7 分乙版）正文，而非 currentVersion（丙版）或首版（甲版）

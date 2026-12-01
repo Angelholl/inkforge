@@ -134,7 +134,7 @@ COMMENT: 引文锚定测试块（blocker）`;
     expect(steps.map((s) => s.step)).toEqual(['draft', 'qc', 'rewrite', 'qc', 'summarize', 'finalize']);
   }, 30000);
 
-  it('场景三 永不通过（maxRounds=1）：needs_human rounds=1，状态 needs_human', async () => {
+  it('场景三 永不通过（maxRounds=1）：降档入库 degraded rounds=1，章状态 done（E 止损语义迁移）', async () => {
     const runId = freshRun(3);
     db.prepare('UPDATE runs SET max_rounds = 1 WHERE id = ?').run(runId);
     const blockerQc = `OVERALL: 5
@@ -150,11 +150,14 @@ COMMENT: 恒定 blocker`;
       summarize: { text: 'SUMMARY: 第3章停滞。\nBEATS:\nTHREADS:\nSTATE:' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId, chapterNo: 3 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
+    expect(outcome.degraded?.reasons.length).toBeGreaterThan(0);
     expect(outcome.rounds).toBe(1);
-    expect(getChapter(db, bookId, 3)!.status).toBe('needs_human');
+    expect(getChapter(db, bookId, 3)!.status).toBe('done'); // E 止损语义迁移：章状态恒 done
+    expect(versionDegraded(chapterIdOf(3))?.reasons.length).toBeGreaterThan(0); // 版本 params.degraded 非空
     const steps = listSteps(db, runId);
-    expect(steps.map((s) => s.step)).toEqual(['draft', 'qc', 'rewrite', 'qc', 'summarize', 'finalize']); // 裁决 B：needs_human 走 summarize→finalize 公共路径（D3）
+    expect(steps.map((s) => s.step)).toEqual(['draft', 'qc', 'rewrite', 'qc', 'summarize', 'finalize']); // E 止损语义迁移：降档走 summarize→finalize 公共路径（D3 平移），步骤序不变
     // 计划原文"current version=draft"与"相等取新"规则冲突：重写内容与原稿相同时按取新规则取 revised（内容等价），此处断言等价性
     const cur = getCurrentVersion(db, chapterIdOf(3))!;
     const draftV = versionsByKind(chapterIdOf(3), 'draft');
@@ -198,11 +201,35 @@ COMMENT: 恒定 blocker`;
       qc: { text: 'OVERALL: 9' },
       summarize: { text: 'SUMMARY: 续写完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     }));
-    await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId, chapterNo: 1 });
+    // 续写质量批 D：绑定文风档案使 contStyleBlock 非空，验证续写段 user 注入【文风锚定】
+    const dims = { 结构与节奏: '', 语言与描写: '', 情感基调: '', 叙述方式: '', 特色词汇: '', 尺度: '高直白度' };
+    const axes = { 叙述温度: 50, 语言密度: 50, 叙述者姿态: 50, 节奏: 50, 幽默: 50, 情绪表达: 50 };
+    db.prepare(
+      'INSERT INTO style_profiles(id, name, source_path, source_hash, version, rules_json, samples_json, metrics_json, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+    ).run(
+      'stitch-style-profile',
+      '续写锚档案',
+      'src/stitch.txt',
+      'stitchhash',
+      1,
+      JSON.stringify({ rulesText: '短句为主。\n白描为主。\n对话推动剧情。', dims, axes }),
+      JSON.stringify([]),
+      JSON.stringify({}),
+      new Date().toISOString(),
+    );
+    db.prepare('UPDATE books SET style_profile_id = ? WHERE id = ?').run('stitch-style-profile', bookId);
+    try {
+      await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId, chapterNo: 1 });
+    } finally {
+      db.prepare('UPDATE books SET style_profile_id = NULL WHERE id = ?').run(bookId);
+    }
     const draftCalls = cap.calls.filter((c) => c.step === 'draft');
     expect(draftCalls).toHaveLength(2);
     expect(draftCalls[1].user).toContain('禁止重复已写内容');
     expect(draftCalls[1].user).toContain(seg1);
+    expect(draftCalls[1].user).toContain('【文风锚定】'); // 续写质量批 D：风格锚只进续写段
+    expect(draftCalls[1].user).toContain('短句为主。');
+    expect(draftCalls[0].user).not.toContain('【文风锚定】'); // 首段 draft 不拼块
     const draftStep = listSteps(db, runId).find((s) => s.step === 'draft')!;
     const v = db.prepare('SELECT content, params_json FROM chapter_versions WHERE id = ?').get(draftStep.outputVersionId!) as { content: string; params_json: string };
     expect(v.content).toBe(seg1 + seg2.slice(overlap.length));
@@ -234,6 +261,16 @@ COMMENT: 恒定 blocker`;
     }
   }, 30000);
 });
+
+/** E 止损语义迁移：取该章任一版本的 params.degraded（无则 undefined） */
+function versionDegraded(chapterId: string): { reason: string; reasons: string[] } | undefined {
+  const rows = db.prepare('SELECT params_json FROM chapter_versions WHERE chapter_id = ?').all(chapterId) as Array<{ params_json: string }>;
+  for (const r of rows) {
+    const p = JSON.parse(r.params_json) as { degraded?: { reason: string; reasons: string[] } };
+    if (p.degraded) return p.degraded;
+  }
+  return undefined;
+}
 
 function versionsByKind(chapterId: string, kind: string): { content: string } {
   const rows = db.prepare('SELECT content FROM chapter_versions WHERE chapter_id = ? AND kind = ? ORDER BY rowid DESC').all(chapterId, kind) as Array<{ content: string }>;
@@ -384,8 +421,9 @@ COMMENT: 节奏拖沓，需压缩。`;
     });
     const cap = capturing(inner);
     const outcome = await runChapterPipeline({ db, provider: cap.provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
-    // 抄用命中是 L0 硬失败 → 第一轮 qc 即转人工（不是重写），与 gate 语义一致
-    expect(outcome.status).toBe('needs_human');
+    // 抄用命中是 L0 硬失败 → 第一轮 qc 即触发降档收口（E 止损语义迁移：不再 needs_human）
+    expect(outcome.status).toBe('done');
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
 
     const draft = cap.calls.find((c) => c.step === 'draft')!;
     expect(draft.user).not.toContain('【范例片段】'); // 注入被开关拦下
@@ -685,7 +723,8 @@ describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
     });
     const runId = taskRun(bid);
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(4104); // 池空回退旧行为 → r1（与基线同结果）
   }, 60000);
 
@@ -703,7 +742,8 @@ describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
     });
     const runId = taskRun(bid);
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(4104); // 全带外 → 旧行为高分版
   }, 60000);
 
@@ -718,7 +758,8 @@ describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
     });
     const runId = taskRun(bid);
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
-    expect(outcome.status).toBe('needs_human'); // gain -28.6% <5% 无改善停
+    expect(outcome.status).toBe('done'); // gain -28.6% <5% 无改善停（E 止损语义迁移：降档入库）
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(6800); // 带内干净稿胜出
   }, 60000);
 
@@ -733,14 +774,16 @@ describe('Task-08 finalize 带内偏向（DEC-2026-1201-01）', () => {
     });
     const runId = taskRun(bid);
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: bid, chapterNo: 1 });
-    expect(outcome.status).toBe('needs_human');
+    expect(outcome.status).toBe('done'); // E 止损语义迁移：降档入库
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
     // 同状态二次进入 resumeFrom='qc'：currentVersion 从 draft 步输出恢复（硬挂版）→ gate① 再重写一次（增益 0%<5% 停），
     // roundVersions=回填池 [draft(7,hardFail) excluded, revised1(5,in-band)] + 新 rewrite 版——带内平手取追加序后者，指针仍钉带内数
     const outcome2 = await runChapterPipeline(
       { db, provider: createMockProvider({ qc: { repeat: { text: 'OVERALL: 5' } }, rewrite: { sequence: [{ text: pseudoDraft(6800, 'd3b') }] }, summarize: { text: 'SUMMARY: x' } }), config, emit: () => {} },
       { runId, bookId: bid, chapterNo: 1, resumeFrom: 'qc' },
     );
-    expect(outcome2.status).toBe('needs_human'); // 幂等重入（termination 先例：finalize 指针消除 UNIQUE 冲突）
+    expect(outcome2.status).toBe('done'); // 幂等重入（E 止损语义迁移：降档入库；finalize 指针消除 UNIQUE 冲突）
+    expect(outcome2.degraded?.reason).toBe('gate_needs_human');
     expect(getCurrentVersion(db, chapterId)!.wordCount).toBe(6800); // 硬挂高分版（4114）不得当 best——池归属回填生效
   }, 60000);
 });
@@ -818,7 +861,8 @@ describe('Task-09 draft 低带扩写回路（DEC-2026-1201-01）', () => {
     expect(draftV.content.length).toBe(5500); // 两段扩写后仍低于触发线也须停（上限优先）
     const draftParams = JSON.parse((db.prepare('SELECT params_json FROM chapter_versions WHERE chapter_id=? AND kind=? ORDER BY rowid DESC').get(chapterId, 'draft') as { params_json: string }).params_json) as { expandSegments?: number };
     expect(draftParams.expandSegments).toBe(2); // 上限两段照记参数（>0 才写键）
-    expect(outcome.status).toBe('needs_human'); // 9→9 gain 0%<5%
+    expect(outcome.status).toBe('done'); // 9→9 gain 0%<5%（E 止损语义迁移：降档入库）
+    expect(outcome.degraded?.reason).toBe('gate_needs_human');
   }, 60000);
 });
 

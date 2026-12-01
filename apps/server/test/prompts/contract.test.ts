@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIMENSIONS, type ChapterBlueprint } from '@inkforge/shared';
-import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderDraft, renderExpandContinuation, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
+import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderContinuationStyleBlock, renderDescriptionSuggestTask, renderDraft, renderExpandContinuation, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderStitchContinuation, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
 import { parseBlueprint, parseOutline } from '../../src/llm/plainproto';
 import { MANDATE_TEXT_PREFIX } from '../../src/pipeline/mandate';
 
@@ -294,6 +294,61 @@ describe('renderCharacterCards 契约', () => {
       expect(out).not.toContain('尺度：');
       expect(out).not.toContain('【高频词提醒】');
     });
+  });
+});
+
+describe('renderContinuationStyleBlock + 续写风格锚（续写质量批 D）', () => {
+  const styleInput = {
+    styleRulesText: '规则一：短句为主。\n\n规则二：多白描少形容。\n规则三：对话推动剧情。\n规则四：这一行应被截断。',
+    freqTerms: [
+      { term: '青芒', note: '剑光' },
+      { term: '蹄声', note: '马队' },
+      { term: '粗瓷', note: '器物' },
+    ] as Array<{ term: string; note: string }>,
+    scaleDimText: '高直白度',
+  };
+
+  it('① 可选参缺省 → 输出与既有钉逐字节一致（行为不变回归钉）', () => {
+    expect(renderStitchContinuation('甲乙')).toBe(['从断点直接续写正文，禁止重复已写内容、禁止总结。', '【已写正文】', '甲乙', '【从断点继续】'].join('\n'));
+    expect(renderExpandContinuation('甲乙', 900)).toBe([`【扩写任务】正文尚未达到目标字数，还差约 900 字。从断点直接续写正文补足，禁止重复已写内容、禁止总结、禁止提前收尾。`, '【已写正文】', '甲乙', '【从断点继续】'].join('\n'));
+  });
+
+  it('② 带 block 调用：块整体位于首行之后、【已写正文】之前', () => {
+    const block = renderContinuationStyleBlock(styleInput);
+    const out = renderStitchContinuation('甲乙', block);
+    expect(out.indexOf(block)).toBeGreaterThan(out.indexOf('\n'));
+    expect(out.indexOf(block)).toBeLessThan(out.indexOf('【已写正文】'));
+    const outExpand = renderExpandContinuation('甲乙', 900, block);
+    expect(outExpand.indexOf(block)).toBeGreaterThan(outExpand.indexOf('\n'));
+    expect(outExpand.indexOf(block)).toBeLessThan(outExpand.indexOf('【已写正文】'));
+  });
+
+  it('③ 块形齐备：3 规则行原样在场 + 尺度行 + 【高频词提醒】+ 2 条词行（300 字贪心截第 3 词）', () => {
+    const block = renderContinuationStyleBlock(styleInput);
+    expect(block).toContain('规则一：短句为主。');
+    expect(block).toContain('规则二：多白描少形容。');
+    expect(block).toContain('规则三：对话推动剧情。');
+    expect(block).not.toContain('规则四');
+    expect(block).toContain('· 尺度：高直白度');
+    expect(block).toContain('【文风锚定】');
+    expect(block).toContain('【高频词提醒】');
+    expect(block).toContain('· 青芒：剑光');
+    expect(block).toContain('· 蹄声：马队');
+    expect(block.split('\n').filter((l) => l.startsWith('· ') && !l.startsWith('· 尺度')).map((l) => l.slice(2).split('：')[0])).toContain('粗瓷');
+  });
+
+  it('④ 三输入全空 → \'\' 且 stitch 输出不含【文风锚定】', () => {
+    expect(renderContinuationStyleBlock({})).toBe('');
+    expect(renderContinuationStyleBlock({ styleRulesText: '', freqTerms: [], scaleDimText: '' })).toBe('');
+    expect(renderStitchContinuation('甲乙', renderContinuationStyleBlock({}))).not.toContain('【文风锚定】');
+  });
+
+  it('⑤ 块内无样本入口守卫：签名只收 rules/freqTerms/scale 三输入，输出不含 few-shot 样本块标记（类型层面杜绝原文片段）', () => {
+    const block = renderContinuationStyleBlock(styleInput);
+    expect(block).not.toContain('【范例片段】');
+    expect(block).not.toContain('【文风规则】');
+    expect(block).not.toContain('【文风画像】');
+    expect(block).not.toContain('【已写正文】');
   });
 });
 

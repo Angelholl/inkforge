@@ -119,24 +119,51 @@ export function renderRewrite(input: { findings: Finding[]; taskInstruction: str
   ].join('\n');
 }
 
-/** 顶格续写指令（DEC-2026-1126-07）：断点直续、禁重复、禁总结，已写全文随指令一并回灌。 */
-export function renderStitchContinuation(writtenSoFar: string): string {
+/** 顶格续写指令（DEC-2026-1126-07）：断点直续、禁重复、禁总结，已写全文随指令一并回灌。
+ *  续写质量批 D：第二可选参 styleBlock 非空时插首行指令之后、【已写正文】之前；缺省/空串输出与旧签名逐字节一致。 */
+export function renderStitchContinuation(writtenSoFar: string, styleBlock?: string): string {
   return [
     '从断点直接续写正文，禁止重复已写内容、禁止总结。',
+    ...(styleBlock ? [styleBlock] : []),
     '【已写正文】',
     writtenSoFar,
     '【从断点继续】',
   ].join('\n');
 }
 
-/** draft 低带扩写指令（Task-09，DEC-2026-1201-01）：起草版低于字数带下限时定向续写补足；四行文案钉死（contract.test 钉形态）。 */
-export function renderExpandContinuation(writtenSoFar: string, deficitChars: number): string {
+/** draft 低带扩写指令（Task-09，DEC-2026-1201-01）：起草版低于字数带下限时定向续写补足；四行文案钉死（contract.test 钉形态）。
+ *  续写质量批 D：第三可选参 styleBlock 同构插入首行之后（缺省零变化）。 */
+export function renderExpandContinuation(writtenSoFar: string, deficitChars: number, styleBlock?: string): string {
   return [
     `【扩写任务】正文尚未达到目标字数，还差约 ${deficitChars} 字。从断点直接续写正文补足，禁止重复已写内容、禁止总结、禁止提前收尾。`,
+    ...(styleBlock ? [styleBlock] : []),
     '【已写正文】',
     writtenSoFar,
     '【从断点继续】',
   ].join('\n');
+}
+
+/** 续写段浓缩风格块（续写质量批 D）：只带规则/词表行——禁带 fewShot 样本、七维画像文本、任何原文片段
+ *  （plagiarism 15 字闸门防误触，取证样本口径）。块形钉死：
+ *  【文风锚定】\n<rulesText 前 3 非空行原样整行>\n· 尺度：<scaleDimText>（非空才产）\n【高频词提醒】\n· <term>：<note>（前 5 条，300 字贪心，同 renderTaskSummaryBlock 手法）
+ *  输入全空 → ''（调用方不拼块，零污染）。 */
+export function renderContinuationStyleBlock(input: { styleRulesText?: string; freqTerms?: StyleTermDto[]; scaleDimText?: string }): string {
+  const parts: string[] = [];
+  const ironRules = (input.styleRulesText ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '').slice(0, 3);
+  const scaleLine = (input.scaleDimText ?? '').trim();
+  if (ironRules.length > 0) {
+    parts.push(['【文风锚定】', ...ironRules, ...(scaleLine !== '' ? [`· 尺度：${scaleLine}`] : [])].join('\n'));
+  }
+  if ((input.freqTerms?.length ?? 0) > 0) {
+    const lines = input.freqTerms!.slice(0, 5).map((t) => `· ${t.term}：${t.note}`);
+    let accLines: string[] = [];
+    for (const cand of lines) {
+      if (['【高频词提醒】', ...accLines, cand].join('\n').length > LANDING_POOL_BUDGET_CHARS && accLines.length > 0) break;
+      accLines.push(cand);
+    }
+    parts.push(['【高频词提醒】', ...accLines].join('\n'));
+  }
+  return parts.join('\n\n');
 }
 
 /** 显性词池贪心预算（D-C，DEC-2026-1122-03②）：词池作用=可执行词清单非全量字典，不得挤压任务协议（task 槽 800）。 */

@@ -12,7 +12,7 @@ import { assembleContext, draftSlots } from '../context/assembler';
 import type { AppConfig } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
-import { renderCharacterCards, renderDraft, renderExpandContinuation, renderHardRules, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock } from '../prompts/render';
+import { renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock } from '../prompts/render';
 import { loadCliches, loadLandingWords, runL0Checks } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
@@ -35,6 +35,8 @@ export interface RunOutcome {
   status: 'done' | 'needs_human' | 'failed';
   finalVersionId?: string;
   rounds: number;
+  /** E 止损降档标记：gate 收口 needs_human 时非空（章照常入库，状态 done，标记在入库版 params.degraded） */
+  degraded?: { reason: string; reasons: string[]; overall: number | null; roundsUsed: number; ts: string };
 }
 
 type PipelineRole = 'drafter' | 'qc' | 'rewriter' | 'summarizer';
@@ -247,6 +249,8 @@ export async function runChapterPipeline(
       book.styleFewshotOn && styleSamples.length > 0
         ? renderStyleBlock('', styleSamples, config.budgets.draft.fewShot, styleTerms)
         : undefined;
+    // 续写质量批 D：续写回路浓缩风格块（只带规则/词表行，禁带样本防 plagiarism 误触）；generate 模式同样无条件注入
+    const contStyleBlock = renderContinuationStyleBlock({ styleRulesText, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
 
     // ── draft（复用或新建）──
     if (resumeFrom && resumeFrom !== 'draft' && doneCount('draft') > 0) {
@@ -299,7 +303,7 @@ export async function runChapterPipeline(
           },
         }).finally(() => draftFlusher.flush());
       const draftFirst = await draftComplete(draftAssembled.user);
-      const draftStitched = await runStitchLoop(draftFirst, (written) => draftComplete(renderStitchContinuation(written)));
+      const draftStitched = await runStitchLoop(draftFirst, (written) => draftComplete(renderStitchContinuation(written, contStyleBlock)));
       const draftStitchJson = draftStitched.segments > 1 ? { stitchSegments: draftStitched.segments } : {};
       // Task-09（DEC-2026-1201-01）：低带扩写回路——起草版低于字数带下限（80% 严格小于，恰带内不触发）时定向续写补足，上限 2 段；
       //   每段=一次完整生成调用（实测吞吐 ~47 tok/s，单段分钟级成本）。仅作用 draft 轮，rewrite 轮既有 band 文案+缩水门不变。
@@ -307,7 +311,7 @@ export async function runChapterPipeline(
       let draftText = draftStitched.text;
       let expandSegments = 0;
       while (countChars(draftText) < lowerBand && expandSegments < 2) {
-        const more = await draftComplete(renderExpandContinuation(draftText, targetChars - countChars(draftText)));
+        const more = await draftComplete(renderExpandContinuation(draftText, targetChars - countChars(draftText), contStyleBlock));
         draftText = stitchSegments([draftText, more.text]);
         expandSegments++;
       }
@@ -337,7 +341,7 @@ export async function runChapterPipeline(
     const draftVersionId = currentVersion.id;
 
     // ── qc / rewrite 循环 ──
-    let finalOutcome: 'done' | 'needs_human' = 'done';
+    let degraded: RunOutcome['degraded'] = undefined;
     for (;;) {
       chaptersRepo.setChapterStatus(db, chapter.id, 'in_qc');
       const qcStep = ensureStep('qc', rounds + 1);
@@ -376,7 +380,8 @@ export async function runChapterPipeline(
 
       if (gate.action === 'pass') break;
       if (gate.action === 'needs_human') {
-        finalOutcome = 'needs_human';
+        // E 止损（owner 2026-12-01 拍板）：轮尽/无改善即停一律降档入库 + 标记，不再产 needs_human 章状态
+        degraded = { reason: 'gate_needs_human', reasons: gate.reasons, overall: l1.overall, roundsUsed: rounds, ts: now() };
         break;
       }
       // gate.action === 'rewrite' → 轮数已由 decideGate 保证未满
@@ -453,7 +458,7 @@ export async function runChapterPipeline(
           },
         }).finally(() => rwFlusher.flush());
       const rwFirst = await rewriteComplete(rwAssembled.user);
-      const rwStitched = await runStitchLoop(rwFirst, (written) => rewriteComplete(renderStitchContinuation(written)));
+      const rwStitched = await runStitchLoop(rwFirst, (written) => rewriteComplete(renderStitchContinuation(written, contStyleBlock)));
       const rwStitchJson = rwStitched.segments > 1 ? { stitchSegments: rwStitched.segments } : {};
       const revised = chaptersRepo.appendChapterVersion(db, {
         chapterId: chapter.id,
@@ -492,11 +497,12 @@ export async function runChapterPipeline(
       });
       finishStep('summarize', 1, {});
     } catch (e) {
-      if (finalOutcome === 'done') throw e;
+      // D3 平移（E 语义）：降档章 summarize 失败仍吞掉、照常 finalize；正常章失败即抛
+      if (!degraded) throw e;
       runsRepo.markStep(db, inflightRef.current!.id, { status: 'failed', endedAt: now(), error: (e as Error).message });
       inflightRef.current = null;
     }
-    return finalize(db, chapter.id, best, finalOutcome, args, emit);
+    return finalize(db, chapter.id, best, args, emit, degraded);
   } catch (e) {
     const err = e as Error;
     if (inflightRef.current) {
@@ -520,9 +526,9 @@ function finalize(
   db: Database,
   chapterId: string,
   best: { id: string; overall: number },
-  outcome: 'done' | 'needs_human',
   args: { runId: string; bookId: string; chapterNo: number },
   emit: (e: RunEvent) => void,
+  degraded?: RunOutcome['degraded'],
 ): RunOutcome {
   // 幂等：同章已有 finalize 行则复用（不重 appendStep，消除重入 UNIQUE 冲突）
   const existingFin = runsRepo.listSteps(db, args.runId).find((s) => s.chapterId === chapterId && s.step === 'finalize');
@@ -535,12 +541,15 @@ function finalize(
   }
   emit({ type: 'step.status', runId: args.runId, chapterNo: args.chapterNo, step: 'finalize', attempt: finAttempt, status: 'inflight', ts: now() });
   chaptersRepo.setCurrentVersion(db, chapterId, best.id);
+  // E 止损：降档标记写入库版 params（merge-patch，与 overall 写入同函数族，零 schema 迁移）
+  if (degraded) chaptersRepo.setVersionParams(db, best.id, { degraded });
   const content = chaptersRepo.getVersion(db, best.id)!.content;
   ftsRepo.syncFts(db, chapterId, content);
-  chaptersRepo.setChapterStatus(db, chapterId, outcome === 'done' ? 'done' : 'needs_human');
+  // E 止损：章状态恒 done（不再产 needs_human 章状态）
+  chaptersRepo.setChapterStatus(db, chapterId, 'done');
   emit({ type: 'step.status', runId: args.runId, chapterNo: args.chapterNo, step: 'finalize', attempt: finAttempt, status: 'done', ts: now() });
-  // run 层语义：本章处理完毕即 done（needs_human 是章状态，由章节行承载）
+  // run 层语义：本章处理完毕即 done（降档信息由版本 params.degraded 承载）
   emit({ type: 'run.status', runId: args.runId, status: 'done', ts: now() });
   const rounds = runsRepo.listSteps(db, args.runId).filter((s) => s.chapterId === chapterId && s.step === 'rewrite' && s.status === 'done').length;
-  return { status: outcome, finalVersionId: best.id, rounds };
+  return { status: 'done', finalVersionId: best.id, rounds, ...(degraded ? { degraded } : {}) };
 }

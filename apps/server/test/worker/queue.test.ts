@@ -90,7 +90,7 @@ describe('runQueueLoop', () => {
     expect(backups.length).toBeGreaterThanOrEqual(1);
   }, 30000);
 
-  it('场景二：ch2 draft 注入 http_500 → skip_failures=1 → run done、ch2 needs_human、ch3 done', async () => {
+  it('场景二：ch2 draft 注入 http_500 → skip_failures=1 → run failed、ch2 needs_human、ch3 无 step 行（E 防护：堵死一律停，owner 2026-12-01 拍板语义变化）', async () => {
     const bookId = makeBook();
     const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 } });
     // 自定义 provider：ch2 的 draft 抛 ProviderError，其余走默认 mock
@@ -108,9 +108,70 @@ describe('runQueueLoop', () => {
     } as never;
     startLoop(custom);
     const done = await pollRun(run.id, ['done', 'failed'], 20000);
-    expect(done.status).toBe('done'); // skip_failures=1 继续
+    expect(done.status).toBe('failed'); // E 止损语义迁移：堵死不续跑后续章（skipFailures 不再消费）
+    expect(done.error).toContain('堵死');
     expect(getChapter(db, bookId, 2)!.status).toBe('needs_human');
-    expect(getChapter(db, bookId, 3)!.status).toBe('done');
+    const ch3Steps = listSteps(db, run.id).filter((s) => s.chapterId === getChapter(db, bookId, 3)!.id);
+    expect(ch3Steps.length).toBe(0); // ch3 无 step 行
+  }, 30000);
+
+  it('场景二①：qc 恒 blocker 降档入库 → ch2 done + params.degraded 非空、ch3 照常 done（降档不堵后续章，E 止损语义迁移）', async () => {
+    const bookId = makeBook();
+    const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 } });
+    const blockerQc = `OVERALL: 5
+---
+SEVERITY: blocker
+DIMENSION: 设定一致
+QUOTE: 【章
+COMMENT: 恒定 blocker`;
+    const mod = await import('../../src/llm/mock');
+    const fallback = mod.createDefaultMockProvider();
+    const custom = {
+      async complete(req: { meta: { step?: string } }) {
+        if (req.meta.step === 'qc') return { text: blockerQc, usage: { promptTokens: 1, completionTokens: 1 } } as never;
+        return fallback.complete(req as never);
+      },
+    } as never;
+    startLoop(custom);
+    const done = await pollRun(run.id, ['done', 'failed'], 30000);
+    expect(done.status).toBe('done'); // 降档入库不堵后续章
+    expect(getChapter(db, bookId, 2)!.status).toBe('done');
+    const ch2DraftStep = listSteps(db, run.id).find((s) => s.step === 'draft' && s.chapterId === getChapter(db, bookId, 2)!.id)!;
+    const v = db.prepare('SELECT params_json FROM chapter_versions WHERE id = ?').get(ch2DraftStep.outputVersionId!) as { params_json: string };
+    // best 版（恒 blocker 时取当前轮版本）params.degraded 非空：查该章全部版本的并集
+    const degradedRows = db
+      .prepare("SELECT params_json FROM chapter_versions WHERE chapter_id = ? AND params_json LIKE '%degraded%'")
+      .all(getChapter(db, bookId, 2)!.id) as Array<{ params_json: string }>;
+    expect(degradedRows.length).toBeGreaterThan(0);
+    const degraded = JSON.parse(degradedRows[0].params_json) as { degraded: { reason: string; reasons: string[] } };
+    expect(degraded.degraded.reason).toBe('gate_needs_human');
+    expect(Array.isArray(degraded.degraded.reasons)).toBe(true);
+    expect(degraded.degraded.reasons.length).toBeGreaterThan(0);
+    expect(getChapter(db, bookId, 3)!.status).toBe('done'); // ch3 照常 done
+    void v;
+  }, 40000);
+
+  it('场景二②：ch2 draft 异常 + skipFailures=0 → run failed、ch3 无 step（堵死停跑回归钉，与旧行为一致）', async () => {
+    const bookId = makeBook();
+    const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 }, skipFailures: false });
+    const mod = await import('../../src/llm/mock');
+    const fallback = mod.createDefaultMockProvider();
+    const custom = {
+      async complete(req: { meta: { chapterNo?: number; step: string } }) {
+        if (req.meta.step === 'draft' && req.meta.chapterNo === 2) {
+          const e = new Error('mock injected error: http_500');
+          e.name = 'ProviderError';
+          throw e;
+        }
+        return fallback.complete(req as never);
+      },
+    } as never;
+    startLoop(custom);
+    const done = await pollRun(run.id, ['done', 'failed'], 20000);
+    expect(done.status).toBe('failed');
+    expect(getChapter(db, bookId, 2)!.status).toBe('needs_human');
+    const ch3Steps = listSteps(db, run.id).filter((s) => s.chapterId === getChapter(db, bookId, 3)!.id);
+    expect(ch3Steps.length).toBe(0);
   }, 30000);
 
   it('场景三：ch2 进行中 cancel → run cancelled、ch3 无 step 行、被中止 step failed', async () => {
