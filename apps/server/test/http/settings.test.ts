@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -157,5 +158,51 @@ describe('GET/PUT /api/settings/quality（B3 入库分阈值可调）', () => {
     const get = await app.inject({ method: 'GET', url: '/api/settings/quality' });
     expect(get.statusCode).toBe(200);
     expect(get.json()).toMatchObject({ scoreThreshold: 8, isDefault: true });
+  });
+});
+
+describe('POST /api/settings/test（连接测试，owner 12-01 令）', () => {
+  // 起一个最小 Anthropic Messages 桩：任意 POST /messages 回合法 completion JSON
+  async function startStub(): Promise<string> {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ content: [{ type: 'text', text: 'pong' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as { port: number };
+    (server as unknown as { _port?: number })._port = port;
+    stubServer = server;
+    return `http://127.0.0.1:${port}`;
+  }
+  let stubServer: http.Server | undefined;
+  afterEach(() => {
+    stubServer?.close();
+    stubServer = undefined;
+  });
+
+  it('草稿值指向可用端点 → 200 {ok:true, model}，且不落盘（下次 GET 配置不变）', async () => {
+    const base = await startStub();
+    const r = await app.inject({ method: 'POST', url: '/api/settings/test', payload: { strataBaseUrl: base, strataModel: 'stub-model', strataApiKey: 'test-key' } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ ok: true, model: 'stub-model' });
+    expect(fs.existsSync(configFile)).toBe(false);
+    const get = await app.inject({ method: 'GET', url: '/api/settings' });
+    expect(get.json()).toMatchObject({ strataBaseUrl: '', strataModel: '' });
+  });
+
+  it('端点不可达 → 502 且 error 含 连接失败 报错原文', async () => {
+    delete process.env.STRATA_BASE_URL;
+    delete process.env.STRATA_MODEL;
+    const r = await app.inject({ method: 'POST', url: '/api/settings/test', payload: { strataBaseUrl: 'http://127.0.0.1:1/v1', strataModel: 'm' } });
+    expect(r.statusCode).toBe(502);
+    expect((r.json() as { error: string }).error).toContain('连接失败');
+  });
+
+  it('端点与模型均空（文件/env 也无）→ 400 提示填地址', async () => {
+    delete process.env.STRATA_BASE_URL;
+    delete process.env.STRATA_MODEL;
+    const r = await app.inject({ method: 'POST', url: '/api/settings/test', payload: {} });
+    expect(r.statusCode).toBe(400);
+    expect((r.json() as { error: string }).error).toContain('端点地址为空');
   });
 });

@@ -235,4 +235,66 @@ describe('SettingsPage', () => {
 
     await waitFor(() => expect(screen.getByText(/节头格式非法/)).toBeTruthy());
   });
+
+  it('测试连接：POST /api/settings/test（草稿值），成功显示 连接成功（模型 …）', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/settings/test')) return jsonResponse({ ok: true, model: 'stub-model' });
+      if (url.endsWith('/api/settings/quality')) {
+        return jsonResponse(
+          init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true },
+        );
+      }
+      if (url.endsWith('/api/landing-words')) {
+        return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
+      }
+      if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
+      return jsonResponse(settingsResponse);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    await waitFor(() =>
+      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+
+    await waitFor(() => expect(screen.getByText('连接成功（模型 stub-model）')).toBeTruthy());
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    expect(postCall?.[0]).toBe('/api/settings/test');
+    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+      strataBaseUrl: 'https://api.example.com/v1',
+      strataModel: 'gpt-test',
+    });
+  });
+
+  it('测试连接失败 → 502 响应体 error 文案原样进错误区', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/api/settings/test')) {
+          return jsonResponse({ error: '连接失败：anthropic http 404: {"error":"model not found"}' }, 502);
+        }
+        if (url.endsWith('/api/settings/quality')) {
+          return jsonResponse(
+            init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true },
+          );
+        }
+        if (url.endsWith('/api/landing-words')) {
+          return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
+        }
+        if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
+        return jsonResponse(settingsResponse);
+      }),
+    );
+    renderPage();
+
+    await waitFor(() =>
+      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/连接失败：anthropic http 404/)).toBeTruthy(),
+    );
+  });
 });

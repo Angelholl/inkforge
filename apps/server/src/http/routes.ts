@@ -46,11 +46,12 @@ import { collectSummarizeContext, commitSummarize, generateSummarize } from '../
 import { estimateOutputBudget, estimateRequestTimeoutMs } from '../pipeline/budget';
 import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
+import { createAnthropicProvider } from '../llm/anthropic';
 import { createRoleProvider, pickProviderForRole } from '../llm/factory';
 import { parseBlueprint, parseOutline, parseOutlineTree, type ParsedBlueprint } from '../llm/plainproto';
 import { repairPrompt } from '../quality/l1';
 import { renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask, renderPlannerCharacterBrief } from '../prompts/render';
-import type { AppConfig } from '../config';
+import type { AppConfig, ProviderConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
 
 const WEB_DIST = process.env.INKFORGE_WEB_DIST ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../web/dist');
@@ -1934,6 +1935,42 @@ ${repairPrompt(first.errors)}`))).text,
     setOrDelete('INKFORGE_CLOUD_MODEL', body.cloudModel);
     writeSettingsFile(next);
     reply.send({ saved: true, restartRequired: true });
+  });
+
+  // 连接测试（owner 12-01 令）：用表单草稿值（缺省回落已存文件→env，与 loadConfig 合并序一致）临时打一次真连接；
+  // 不落盘、不影响在跑 run。LM Studio 等本地端点填其 Anthropic 兼容地址（/api/v0 或 /api/v1 前缀）。
+  app.post('/api/settings/test', async (req, reply) => {
+    const body = parseBody(reply, settingsPutSchema, req.body ?? {});
+    if (!body) return;
+    const stored = readSettingsFile();
+    const baseURL = body.strataBaseUrl?.trim() || stored.STRATA_BASE_URL || process.env.STRATA_BASE_URL;
+    const model = body.strataModel?.trim() || stored.STRATA_MODEL || process.env.STRATA_MODEL;
+    const apiKey = body.strataApiKey?.trim() || stored.STRATA_API_KEY || process.env.STRATA_API_KEY;
+    if (!baseURL) return reply.code(400).send({ error: '端点地址为空：请先填写本地端点地址' });
+    if (!model) return reply.code(400).send({ error: '模型名为空：请先填写模型名' });
+    const cfg: ProviderConfig = {
+      name: 'local',
+      baseURL,
+      apiKey: apiKey ?? '',
+      model,
+      contextWindow: 524288,
+      maxOutput: 8192,
+      supportsJsonSchema: false,
+    };
+    try {
+      await createAnthropicProvider(cfg).complete({
+        system: 'ping',
+        user: 'ping',
+        temperature: 0,
+        topP: 1,
+        maxOutputTokens: 1,
+        timeoutMs: 10000,
+        meta: { step: 'draft' },
+      });
+      reply.send({ ok: true, model });
+    } catch (e) {
+      reply.code(502).send({ error: `连接失败：${(e as Error).message}` });
+    }
   });
 
   // ── 质量阈值（B3：app_meta 持久化，章级生效，改值不重启）──

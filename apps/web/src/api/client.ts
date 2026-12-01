@@ -263,6 +263,9 @@ export const api = {
     req<VersionDto>(`/api/runs/${runId}/chapters/${chapterNo}/partial/adopt`, { method: 'POST', body: '{}' }),
   getReport: (runId: string) => req<ReportDto>(`/api/runs/${runId}/report`),
   getQuality: () => req<SettingsQualityDto>('/api/settings/quality'),
+  // 连接测试（owner 12-01 令）：草稿值直接测真连接，不改配置
+  testSettingsConnection: (body: { strataBaseUrl?: string; strataApiKey?: string; strataModel?: string }) =>
+    req<{ ok: boolean; model: string }>('/api/settings/test', { method: 'POST', body: JSON.stringify(body) }),
   putQuality: (scoreThreshold: number) =>
     req<{ saved: boolean; restartRequired: boolean }>('/api/settings/quality', {
       method: 'PUT',

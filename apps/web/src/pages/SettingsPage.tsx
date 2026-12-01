@@ -110,6 +110,29 @@ export default function SettingsPage() {
     }
   };
 
+  // 连接测试（owner 12-01 令）：草稿值直接打真连接，成功/失败都显示服务端文案（含 ProviderError 报错原文）
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState('');
+  const [testError, setTestError] = useState('');
+
+  const testConnection = async (): Promise<void> => {
+    setTesting(true);
+    setTestMsg('');
+    setTestError('');
+    try {
+      const r = await api.testSettingsConnection({
+        strataBaseUrl: baseUrl,
+        strataModel: model,
+        strataApiKey: apiKey.trim() || undefined,
+      });
+      setTestMsg(`连接成功（模型 ${r.model}）`);
+    } catch (e) {
+      setTestError(apiErrorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const saveQuality = async (): Promise<void> => {
     setQualityMsg('');
     const v = Number(scoreThreshold);
@@ -190,10 +213,17 @@ export default function SettingsPage() {
             placeholder="模型名称"
           />
         </div>
-        <Button type="submit" variant="primary" loading={saving}>
-          保存
-        </Button>
+        <div className="flex items-center gap-3">
+          <Button type="submit" variant="primary" loading={saving}>
+            保存
+          </Button>
+          <Button type="button" variant="secondary" loading={testing} onClick={() => void testConnection()}>
+            测试连接
+          </Button>
+        </div>
       </form>
+      {testMsg && <p className="mt-2 text-sm text-ok">{testMsg}</p>}
+      {testError && <p className="mt-2 text-sm text-danger">{testError}</p>}
       <section className="mt-8">
         <SectionHeader title="质量" size="lg" />
         <div className="mt-3 space-y-3">
