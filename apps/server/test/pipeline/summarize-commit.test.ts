@@ -11,6 +11,7 @@ import { upsertBlueprint } from '../../src/db/repositories/chapters';
 import { getContinuitySnapshot, getRecentSummaries, listForeshadowings, upsertForeshadowing } from '../../src/db/repositories/continuity';
 import { SUMMARIZE_ROSTER_CAP, collectSummarizeContext, commitSummarize, generateSummarize, runSummarizeStep, SummarizeParseError } from '../../src/pipeline/summarize';
 import { createMockProvider } from '../../src/llm/mock';
+import { pseudoDraft } from '../quality/fixtures';
 
 const config = loadConfig({ STRATA_BASE_URL: 'http://x', STRATA_API_KEY: 'k', STRATA_MODEL: 'm' });
 
@@ -262,7 +263,7 @@ STATE:
       }
     };
     const draft = (tag: string) => ({
-      textFn: (m: { chapterNo?: number }) => `【章${m.chapterNo}${tag}】恒定正文。` + '停'.repeat(480),
+      textFn: (m: { chapterNo?: number }) => `【章${m.chapterNo}${tag}】恒定正文。` + pseudoDraft(480, 'stop'),
     });
 
     try {

@@ -113,3 +113,8 @@ export const WORD_DENSITY_LW = { h: ['甲乙'], l: ['丙丁'] };
 export const WORD_DENSITY_PASS_DRAFT = Array.from({ length: 50 }, (_, i) => '甲乙' + pseudoDraft(4, String(i))).join('');
 /** 2002 字 1 命中 → density=0.5。 */
 export const WORD_DENSITY_FAIL_DRAFT = pseudoDraft(2000) + '甲乙';
+
+/** intra_echo_20gram 门夹具（Task-05 DEC-2026-1201-01）：FREE=非周期单跑必过；HIT=S+S → 去重文本计数≥2 的 gram 恰 6 个（起点 0..5）。 */
+export const INTRA_FREE_DRAFT = pseudoDraft(497);
+const INTRA_S = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥子丑寅'; // 25 字
+export const INTRA_HIT_DRAFT = INTRA_S + INTRA_S; // clean 50 字，重复 gram=6、首 offset=0

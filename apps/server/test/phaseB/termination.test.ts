@@ -10,6 +10,7 @@ import { upsertBlueprint, listVersions, getCurrentVersion, getChapter } from '..
 import { createRun, listSteps } from '../../src/db/repositories/runs';
 import { runChapterPipeline } from '../../src/pipeline/chapter';
 import { createMockProvider } from '../../src/llm/mock';
+import { pseudoDraft } from '../quality/fixtures';
 import type { CompletionRequest } from '../../src/llm/types';
 import type { ChapterBlueprint } from '@inkforge/shared';
 
@@ -48,7 +49,7 @@ DIMENSION: 设定一致
 QUOTE: 【章
 COMMENT: 恒定 blocker`;
 
-const mkDraft = (chapterNo: number) => `【章${chapterNo}t】终止回归正文。` + 't'.repeat(478);
+const mkDraft = (chapterNo: number) => `【章${chapterNo}t】终止回归正文。` + pseudoDraft(478, 't');
 
 describe('终止条件回归（基线只增不减）', () => {
   it('never-pass：max_rounds=2 + qc 恒 blocker → rewrite×2 必停 needs_human', async () => {
@@ -82,10 +83,10 @@ describe('终止条件回归（基线只增不减）', () => {
     upsertBlueprint(db, { bookId, chapterNo: 2, title: '章二', blueprint: BP, targetChars: 500 });
     const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 2, to: 2 }, maxRounds: 5 });
     const provider = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}n】无改善正文。` + 'n'.repeat(478) },
+      draft: { textFn: (m) => `【章${m.chapterNo}n】无改善正文。` + pseudoDraft(478, 'n') },
       // 计划钉值矛盾修正：OVERALL 解析钉死 1-10 整数，小数 5.0/5.2 会触发修复重试——改整数 [5→5]（增益 0%<5%）
       qc: { sequence: [{ text: 'OVERALL: 5' }, { repeat: { text: 'OVERALL: 5' } }] },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}n】无改善正文改。` + 'm'.repeat(477) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}n】无改善正文改。` + pseudoDraft(477, 'm') },
       summarize: { text: 'SUMMARY: x' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId: run.id, bookId, chapterNo: 2 });
@@ -100,8 +101,8 @@ describe('终止条件回归（基线只增不减）', () => {
     upsertBlueprint(db, { bookId, chapterNo: 3, title: '章三', blueprint: BP, targetChars: 500 });
     const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 3, to: 3 }, maxRounds: 2 });
     const provider = createMockProvider({
-      draft: { text: '【甲版】' + 'x'.repeat(485) },
-      rewrite: { sequence: [{ text: '【乙版】' + 'y'.repeat(485) }, { text: '【丙版】' + 'z'.repeat(485) }] },
+      draft: { text: '【甲版】' + pseudoDraft(485, 'x') },
+      rewrite: { sequence: [{ text: '【乙版】' + pseudoDraft(485, 'y') }, { text: '【丙版】' + pseudoDraft(485, 'z') }] },
       qc: { sequence: [{ text: 'OVERALL: 6' }, { text: 'OVERALL: 7' }, { text: 'OVERALL: 5' }, { repeat: { text: 'OVERALL: 5' } }] },
       summarize: { text: 'SUMMARY: x' },
     });

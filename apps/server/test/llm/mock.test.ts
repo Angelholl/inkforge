@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { countChars } from '@inkforge/shared';
 import { createDefaultMockProvider, createMockProvider, makeMockDraft } from '../../src/llm/mock';
 import { ProviderError, type CompletionRequest } from '../../src/llm/types';
+import { runL0Checks } from '../../src/quality/l0';
+import { BP_EMPTY } from '../quality/fixtures';
 
 const baseReq = (over: Partial<CompletionRequest> = {}): CompletionRequest => ({
   system: 's',
@@ -89,6 +91,11 @@ describe('默认 mock 脚本', () => {
   it('makeMockDraft 500 字、章间不同', () => {
     expect(countChars(makeMockDraft(3))).toBe(500);
     expect(makeMockDraft(1)).not.toBe(makeMockDraft(2));
+  });
+
+  it('makeMockDraft 在 intra_echo_20gram 落地后仍干净过 L0（Task-05 DEC-2026-1201-01）', () => {
+    const r = runL0Checks({ draft: makeMockDraft(1), targetChars: 500, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] } });
+    expect(r.checks.find((c) => c.name === 'intra_echo_20gram')!.pass).toBe(true);
   });
 
   it('默认 provider 四步齐备且 qc 为 OVERALL 9 文样', async () => {

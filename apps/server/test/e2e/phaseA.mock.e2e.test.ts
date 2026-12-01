@@ -6,6 +6,7 @@ import type { RunDto, RunWithStepsDto } from '@inkforge/shared';
 import { loadConfig } from '../../src/config';
 import { buildApp } from '../../src/app';
 import { createDefaultMockProvider, createMockProvider } from '../../src/llm/mock';
+import { pseudoDraft } from '../quality/fixtures';
 
 const BP = { goal: '推进主线', beats: [], mustHaveBeats: [], bannedTopics: [] };
 const BLOCKER_QC = `OVERALL: 5
@@ -81,9 +82,9 @@ describe('Phase A mock 单章闭环 e2e', () => {
   it('needs_human：maxRounds=1 + qc 恒 blocker → ≤1 轮重写必停', async () => {
     const { app, bookId } = await makeApp(
       createMockProvider({
-        draft: { textFn: (m) => `【章${m.chapterNo}e2e】恒定正文。` + '停'.repeat(480) },
+        draft: { textFn: (m) => `【章${m.chapterNo}e2e】恒定正文。` + pseudoDraft(480, 'stop') },
         qc: { repeat: { text: BLOCKER_QC } },
-        rewrite: { textFn: (m) => `【章${m.chapterNo}e2e】恒定正文。` + '停'.repeat(480) },
+        rewrite: { textFn: (m) => `【章${m.chapterNo}e2e】恒定正文。` + pseudoDraft(480, 'stop') },
       }),
     );
     const gen = await app.inject({ method: 'POST', url: `/api/books/${bookId}/chapters/1/generate`, payload: { maxRounds: 1 } });
@@ -99,7 +100,7 @@ describe('Phase A mock 单章闭环 e2e', () => {
   it('cancel：draft 流式中取消 → run cancelled', async () => {
     const { app, bookId } = await makeApp(
       createMockProvider({
-        draft: { text: '慢慢输出的正文。'.repeat(60), chunks: 60, chunkDelayMs: 200 },
+        draft: { text: pseudoDraft(480, 'stream'), chunks: 60, chunkDelayMs: 200 },
         qc: { text: 'OVERALL: 9' },
         rewrite: { text: 'OVERALL: 9' },
         summarize: { text: 'SUMMARY: x' },

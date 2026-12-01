@@ -10,6 +10,7 @@ import { buildStyleBundle, type StyleProfileContent } from '../../src/style/merg
 import { appendChapterVersion, getChapter, getCurrentVersion, listVersions, setCurrentVersion } from '../../src/db/repositories/chapters';
 import { listSteps } from '../../src/db/repositories/runs';
 import { createDefaultMockProvider, createMockProvider } from '../../src/llm/mock';
+import { pseudoDraft } from '../quality/fixtures';
 import type { RunEvent } from '@inkforge/shared';
 import { runChapterPipeline } from '../../src/pipeline/chapter';
 import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
@@ -116,9 +117,9 @@ QUOTE: 【章
 COMMENT: 引文锚定测试块（blocker）`;
     const goodQc = `OVERALL: 9`;
     const provider = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + '线'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + pseudoDraft(480, 'xian') },
       qc: { sequence: [{ text: blockerQc }, { repeat: { text: goodQc } }] },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第2章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId, chapterNo: 2 });
@@ -143,9 +144,9 @@ DIMENSION: 设定一致
 QUOTE: 【章
 COMMENT: 恒定 blocker`;
     const provider = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}三】开头。` + '三'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}三】开头。` + pseudoDraft(480, 'san') },
       qc: { repeat: { text: blockerQc } },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}三】开头。` + '三'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}三】开头。` + pseudoDraft(480, 'san') },
       summarize: { text: 'SUMMARY: 第3章停滞。\nBEATS:\nTHREADS:\nSTATE:' },
     });
     const outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId, chapterNo: 3 });
@@ -190,8 +191,8 @@ COMMENT: 恒定 blocker`;
   it('场景六 draft 顶格续写：length 触发接缝拼接，两次调用/两段/JSON 标记落库', async () => {
     const runId = freshRun(1);
     const overlap = '接缝重叠标记';
-    const seg1 = '【章1段1】' + '甲'.repeat(244) + overlap;
-    const seg2 = overlap + '乙'.repeat(244);
+    const seg1 = '【章1段1】' + pseudoDraft(244, 'jia') + overlap;
+    const seg2 = overlap + pseudoDraft(244, 'yi');
     const cap = capturing(createMockProvider({
       draft: { sequence: [{ text: seg1, finishReason: 'length' }, { text: seg2, finishReason: 'end_turn' }] },
       qc: { text: 'OVERALL: 9' },
@@ -329,9 +330,9 @@ DIMENSION: 节奏
 QUOTE: 【章
 COMMENT: 节奏拖沓，需压缩。`;
     const inner = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}修】独有开头。` + '线'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}修】独有开头。` + pseudoDraft(480, 'xian') },
       qc: { sequence: [{ text: majorQc }, { repeat: { text: 'OVERALL: 9' } }] },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}改】重写开头。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}改】重写开头。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第1章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const cap = capturing(inner);
@@ -354,9 +355,9 @@ DIMENSION: 节奏
 QUOTE: 【章
 COMMENT: 节奏拖沓，需压缩。`;
     const inner = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}修】独有开头。` + '线'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}修】独有开头。` + pseudoDraft(480, 'xian') },
       qc: { sequence: [{ text: majorQc }, { repeat: { text: 'OVERALL: 9' } }] },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}改】重写开头。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}改】重写开头。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第1章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const cap = capturing(inner);
@@ -376,9 +377,9 @@ COMMENT: 节奏拖沓，需压缩。`;
     expect((db.prepare('SELECT style_fewshot_on AS fs FROM books WHERE id = ?').get(bid) as { fs: number }).fs).toBe(0);
     const runId = runFor(bid);
     const inner = createMockProvider({
-      draft: { textFn: () => `少年推开木门，庭院的积水映着冷月，他没有回头。${'线'.repeat(480)}` },
+      draft: { textFn: () => `少年推开木门，庭院的积水映着冷月，他没有回头。${pseudoDraft(480, 'xian')}` },
       qc: { sequence: [{ text: 'OVERALL: 9' }, { repeat: { text: 'OVERALL: 9' } }] },
-      rewrite: { textFn: (m) => `第${m.chapterNo}章改。${'改'.repeat(480)}` },
+      rewrite: { textFn: (m) => `第${m.chapterNo}章改。${pseudoDraft(480, 'gai')}` },
       summarize: { text: 'SUMMARY: 第1章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const cap = capturing(inner);
@@ -594,9 +595,9 @@ describe('B3 入库分阈值 app_meta 覆盖（章级生效）', () => {
 
   function providerOverall8(): LlmProvider {
     return createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}阈】独有开头。` + '阈'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}阈】独有开头。` + pseudoDraft(480, 'yu') },
       qc: { repeat: { text: 'OVERALL: 8' } },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}阈】重写后。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}阈】重写后。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第1章完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
   }
@@ -673,9 +674,9 @@ DIMENSION: 设定一致
 QUOTE: 【章
 COMMENT: 引文锚定测试块（blocker）`;
     const provider = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + '线'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + pseudoDraft(480, 'xian') },
       qc: { repeat: { text: blockerQc } },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第4章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const cap = capturing(provider);
@@ -742,9 +743,9 @@ DIMENSION: 设定一致
 QUOTE: 【章
 COMMENT: 引文锚定测试块（blocker）`;
     const provider = createMockProvider({
-      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + '线'.repeat(480) },
+      draft: { textFn: (m) => `【章${m.chapterNo}改】独有开头。` + pseudoDraft(480, 'xian') },
       qc: { repeat: { text: blockerQc } },
-      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + '改'.repeat(480) },
+      rewrite: { textFn: (m) => `【章${m.chapterNo}修】重写后开头。` + pseudoDraft(480, 'gai') },
       summarize: { text: 'SUMMARY: 第1章推进完成。\nBEATS:\n- 完成\nTHREADS:\nSTATE:' },
     });
     const cap = capturing(provider);

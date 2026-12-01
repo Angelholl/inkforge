@@ -10,6 +10,7 @@ import { upsertBlueprint, listVersions } from '../../src/db/repositories/chapter
 import { listSteps } from '../../src/db/repositories/runs';
 import { runChapterPipeline } from '../../src/pipeline/chapter';
 import { createMockProvider } from '../../src/llm/mock';
+import { pseudoDraft } from '../quality/fixtures';
 import type { ChapterBlueprint } from '@inkforge/shared';
 
 const BP: ChapterBlueprint = { goal: 'g', beats: [], mustHaveBeats: [], bannedTopics: [] };
@@ -49,7 +50,7 @@ describe('routing e2e（双 mock 分账）', () => {
     void run;
     const runId = (db.prepare('SELECT id FROM runs ORDER BY created_at DESC LIMIT 1').get() as { id: string }).id;
 
-    const localDraft = createMockProvider({ draft: { textFn: (m) => `【章${m.chapterNo}L】本地稿。` + 'L'.repeat(479) } });
+    const localDraft = createMockProvider({ draft: { textFn: (m) => `【章${m.chapterNo}L】本地稿。` + pseudoDraft(479, 'cap') } });
     const cloudQc = createMockProvider({ qc: { text: 'OVERALL: 9' } });
     await runChapterPipeline(
       {

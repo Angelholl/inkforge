@@ -17,6 +17,7 @@ import {
   HAPPY_DRAFT,
   PLAGIARISM_DRAFT,
   PLAGIARISM_REF,
+  pseudoDraft,
   REPLAY_DRAFT,
   REPLAY_PREV,
   SHORT_DRAFT,
@@ -25,9 +26,27 @@ import {
   WORD_DENSITY_LW,
   WORD_DENSITY_PASS_DRAFT,
   WORD_DENSITY_FAIL_DRAFT,
+  INTRA_FREE_DRAFT,
+  INTRA_HIT_DRAFT,
 } from './fixtures';
 
 const cliches = loadCliches(path.join(process.cwd(), 'config/quality/cliches.default.txt'));
+
+/** 确定性 Fisher-Yates 洗牌（种子固定）——Task-05 扫雷：纯 .repeat 周期文本会被 intra_echo_20gram 抓到；
+ *  多重集不变 → scriptCheck 字形占比/计数断言原样成立。 */
+function shuffleChars(s: string): string {
+  const arr = [...s];
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648; // LCG 取高位段（低 4 位短周期坑，见 fixtures.pseudoDraft 注释）
+    return Math.floor(seed / 65536) / 32768;
+  };
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr.join('');
+}
 
 describe('L0 length + cliche', () => {
   it('HAPPY 以 target=120 过；SHORT 以 target=300 fail', () => {
@@ -327,9 +346,11 @@ describe('loadCliches 容错（audit 2026-11-23 F-1）', () => {
 });
 
 describe('L0 script_consistency（DEC-2026-1129-01③）', () => {
-  // 自造中性字形夹具（配对表取字拼句，无真实小说文本）
-  const TRAD = '我們說話時見開關頭個過還進動聽對氣經來讓談錯覺車馬門風飛龍愛樂實條認識應該體間點給與詞語'.repeat(6);
-  const SIMP = '我们说话时见开关头个过还进动听对气经来让谈错觉车马门风飞龙爱乐实条认识应该体间点给与词语'.repeat(6);
+  // 自造中性字形夹具（配对表取字拼句，无真实小说文本）；Task-05 扫雷：.repeat→确定性洗牌（多重集不变，占比断言不动）
+  const TRAD_POOL = '我們說話時見開關頭個過還進動聽對氣經來讓談錯覺車馬門風飛龍愛樂實條認識應該體間點給與詞語';
+  const SIMP_POOL = '我们说话时见开关头个过还进动听对气经来让谈错觉车马门风飞龙爱乐实条认识应该体间点给与词语';
+  const TRAD = shuffleChars(TRAD_POOL.repeat(6));
+  const SIMP = shuffleChars(SIMP_POOL.repeat(6));
   const base = { prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches };
 
   it('硬失败：ref=simp + draft=trad → 产检查项且 hardFail=true', () => {
@@ -341,8 +362,8 @@ describe('L0 script_consistency（DEC-2026-1129-01③）', () => {
   });
 
   it('softMajor：相反脚本超阈 → softMajors+1 且 hardFail 不翻转', () => {
-    const residue = '後'.repeat(Math.ceil(countChars(SIMP) * 0.06));
-    const draft = SIMP + residue;
+    const residue = shuffleChars(SIMP + '後'.repeat(Math.ceil(countChars(SIMP) * 0.06))); // 字形计数不变（≥6% 阈值语义保持），破周期防 intra
+    const draft = residue;
     const r = runL0Checks({ ...base, draft, targetChars: countChars(draft), referenceText: SIMP });
     const c = r.checks.find((x) => x.name === 'script_consistency')!;
     expect(c.details).toContain('脚本残留超阈');
@@ -370,7 +391,7 @@ describe('L0 shrink_guard（DEC-2026-1129-01③）', () => {
   });
 
   it('revised=2864 ≥ 下限=2864 → pass 且 details 钉值', () => {
-    const r = runL0Checks({ ...base, draft: '字'.repeat(2864), targetChars: 2864, minCharsFloor: 2864 });
+    const r = runL0Checks({ ...base, draft: pseudoDraft(2864, 'zi'), targetChars: 2864, minCharsFloor: 2864 }); // Task-05 扫雷：pass 路径禁周期文本（hardFail=false 断言）
     const c = r.checks.find((x) => x.name === 'shrink_guard')!;
     expect(c.pass).toBe(true);
     expect(c.details).toBe('revised=2864 ≥ 下限=2864');
@@ -404,5 +425,23 @@ describe('L0 word_density', () => {
   it('③ 空词表 → checks 不含 word_density（fail-open 同 beat_coverage）', () => {
     const r = runL0Checks({ draft: HAPPY_DRAFT, targetChars: 120, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: { h: [], l: [] } });
     expect(r.checks.find((x) => x.name === 'word_density')).toBeUndefined();
+  });
+});
+
+describe('L0 intra_echo_20gram', () => {
+  it('FREE 夹具（非周期）→ pass，不触发 hardFail', () => {
+    const r = runL0Checks({ draft: INTRA_FREE_DRAFT, targetChars: 500, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] } });
+    const c = r.checks.find((x) => x.name === 'intra_echo_20gram')!;
+    expect(c.pass).toBe(true);
+    expect(r.hardFail).toBe(false);
+  });
+
+  it('HIT 夹具 S+S → fail、hardFail=true，details 含 selfHits=6 与 offset=0', () => {
+    const r = runL0Checks({ draft: INTRA_HIT_DRAFT, targetChars: 50, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] } });
+    const c = r.checks.find((x) => x.name === 'intra_echo_20gram')!;
+    expect(c.pass).toBe(false);
+    expect(r.hardFail).toBe(true);
+    expect(c.details).toContain('selfHits=6');
+    expect(c.details).toContain('offset=0');
   });
 });

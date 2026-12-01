@@ -73,10 +73,13 @@ const SENTENCES = [
   '临别赠牌。',
 ];
 
-/** 专属章尾句：按 chapterNo 确定性构造（无随机/时钟），章号每 ≤7 字出现一次，保证尾部任意 8 字窗口均含章号。 */
+/** 专属章尾句：按 chapterNo 确定性构造（无随机/时钟），章号每 ≤7 字出现一次，保证尾部任意 8 字窗口均含章号。
+ *  Task-05（DEC-2026-1201-01）：原 unit.repeat(8) 系纯周期文本，intra_echo_20gram 落地后必自挂默认 mock；改计数器破周期——
+ *  单数字章号单元仍 10 字×8=80（500 字钉值不受影响），「任意 8 字窗口含章号」保证不变。 */
 function chapterTail(chapterNo: number): string {
-  const unit = `夜${chapterNo}灯灭，更${chapterNo}鼓歇。`;
-  return unit.repeat(8);
+  let out = '';
+  for (let i = 1; i <= 8; i++) out += `夜${chapterNo}灯灭${i}，更${chapterNo}鼓歇${i}。`;
+  return out;
 }
 
 /**

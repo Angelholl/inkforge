@@ -5,7 +5,7 @@ import { checkScriptConsistency } from './scriptCheck';
 import { driftOverBandItems } from '../style/metrics';
 
 interface L0Check {
-  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard' | 'word_density';
+  name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard' | 'word_density' | 'intra_echo_20gram';
   pass: boolean;
   details: string;
 }
@@ -88,6 +88,27 @@ function echo20gram(draft: string, prevTexts: string[]): { hits: string[]; offse
   const hits = [...draftGrams].filter((g) => prevGrams.has(g));
   const offset = hits.length > 0 ? clean.indexOf(hits[0]) : 0;
   return { hits, offset, cleanLen: clean.length };
+}
+
+/** 章内自重复检查（Task-05 DEC-2026-1201-01）：全文 20-gram Map 计数（步进 1），selfHits=计数≥2 的去重 gram 数；
+ *  首个重复 gram 按插入序取并以 clean.indexOf 定位；无重复 firstOffset=-1、firstGram=''。 */
+function intraEcho20gram(draft: string): { selfHits: number; firstGram: string; firstOffset: number; cleanLen: number } {
+  const clean = draft.replace(/\s/g, '');
+  const counts = new Map<string, number>();
+  for (let i = 0; i + 20 <= clean.length; i++) {
+    const g = clean.slice(i, i + 20);
+    counts.set(g, (counts.get(g) ?? 0) + 1);
+  }
+  let selfHits = 0;
+  let firstGram = '';
+  for (const [g, c] of counts) {
+    if (c >= 2) {
+      selfHits++;
+      if (!firstGram) firstGram = g;
+    }
+  }
+  const firstOffset = firstGram ? clean.indexOf(firstGram) : -1;
+  return { selfHits, firstGram, firstOffset, cleanLen: clean.length };
 }
 
 /** 与前文相比的 8-gram 重合率（占当前 draft 的 8-gram 比例）。 */
@@ -219,6 +240,14 @@ export function runL0Checks(input: {
     details: `echoHits=${echo.hits.length} (n=20); 首命中 draft offset=${echo.offset}（≈${((echo.offset / echo.cleanLen) * 100).toFixed(1)}% 处）; 示例「${echo.hits[0] ?? ''}」`,
   });
 
+  // 3d. intra_echo_20gram（Task-05 DEC-2026-1201-01）：章内自重复硬门（n=20 零容忍，OD-4 已钉实证回退条款）；与跨章 echo 互补
+  const echo2 = intraEcho20gram(input.draft);
+  checks.push({
+    name: 'intra_echo_20gram',
+    pass: echo2.selfHits === 0,
+    details: `selfHits=${echo2.selfHits} (n=20 章内重复); 首个重复片段 offset=${echo2.firstOffset}${echo2.selfHits > 0 ? `（示例「${echo2.firstGram}」）` : ''}`,
+  });
+
   // 4. plagiarism ≥15 连续字命中 few-shot/参考
   const copied = input.referenceTexts ? hasLongCopy(input.draft, input.referenceTexts) : false;
   checks.push({ name: 'plagiarism_ngram', pass: !copied, details: copied ? '发现 ≥15 连续字与参考文本重合' : '无 ≥15 连续字重合' });
@@ -274,6 +303,6 @@ export function runL0Checks(input: {
     checks.push({ name: 'style_drift', pass: drift.overBandItems === 0, details: drift.details });
   }
 
-  const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts', 'script_consistency', 'shrink_guard'].includes(c.name));
+  const hardFail = checks.some((c) => !c.pass && ['length', 'cliche', 'replay_ngram', 'tail_replay', 'echo_20gram', 'plagiarism_ngram', 'beat_coverage', 'continuity_facts', 'script_consistency', 'shrink_guard', 'intra_echo_20gram'].includes(c.name));
   return { checks, hardFail, softMajors, metrics: { charCount, replayRatio: ratio }, clicheHits };
 }

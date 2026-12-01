@@ -15,6 +15,7 @@ import {
   HAPPY_DRAFT,
   PLAGIARISM_DRAFT,
   PLAGIARISM_REF,
+  pseudoDraft,
   REPLAY_DRAFT,
   REPLAY_PREV,
   SHORT_DRAFT,
@@ -44,11 +45,9 @@ export interface L0Sample {
   cliches?: false;
 }
 
-/** band_edge 构造：确定性基句（无空白、无套话命中），按去空白口径裁到精确字数。 */
-const BAND_EDGE_BASE = '他在灯下抄完最后一页书，把笔搁回砚边，吹熄了烛火。';
+/** band_edge 构造：Task-05 扫雷改非周期伪随机夹具（字数口径不变），防 intra_echo_20gram 自挂。 */
 function fitChars(n: number): string {
-  const reps = Math.ceil(n / BAND_EDGE_BASE.length);
-  return BAND_EDGE_BASE.repeat(reps).slice(0, n);
+  return pseudoDraft(n);
 }
 
 /** soft_cliche_only：含建议级套话「宛如」，其余全净。 */
