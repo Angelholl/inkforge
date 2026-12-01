@@ -38,7 +38,7 @@ describe('loadConfig', () => {
       freqTerms: 600, // DEC-2026-1125-03①
       blueprint: 1000,
       continuity: 2500,
-      prevTail: 1500,
+      prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner prevTail 4000
       fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算扩容
       task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200
     });
@@ -78,6 +78,11 @@ describe('loadConfig', () => {
   it('budgets.planner 钉值', () => {
     const c = loadConfig(LEGAL_ENV);
     expect(c.budgets.planner).toEqual({ hardRules: 300, continuity: 3000, prevTail: 4000, task: 800 });
+  });
+
+  it('draft prevTail 对齐 planner（续写质量批）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.budgets.draft.prevTail).toBe(c.budgets.planner.prevTail);
   });
 
   it('缺 STRATA_API_KEY → ZodError', () => {

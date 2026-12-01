@@ -113,7 +113,7 @@ const BUDGETS_DRAFT: DraftBudgets = {
   freqTerms: 600, // DEC-2026-1125-03①
   blueprint: 1000,
   continuity: 2500,
-  prevTail: 1500,
+  prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner :150 prevTail 4000 tail——取证 T2：ch6 全文 5947 字仅 ~1/4 入窗，声线/承接供给过薄
   fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算 2500→5000（算术自检 6×(5+800)+术语表≤66≈4896<5000 无截断）
   task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200 无截断
 };
