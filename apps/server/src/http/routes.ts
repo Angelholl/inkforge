@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Database } from '../db/open';
@@ -24,12 +25,13 @@ import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
-import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
 import { analyzePlot } from '../plot';
 import { analyzeSpectrum } from '../spectrum';
+import { analyzeWorldviewDigest } from '../worldview';
 import { buildTensionPrompt, parseTensionRows } from '../fusion/tension';
 import { applyFusionConfirm, type ConfirmDecisions } from '../fusion/apply';
 import { computeFusionRows, type FusionCarriers } from '../fusion/engine';
@@ -39,6 +41,7 @@ import { ensureLandingWordsUserFile, parseLandingWordsText, readLandingWordsUser
 import { analyzeStyle } from '../style/analysis';
 import * as plotRepo from '../db/repositories/plot';
 import * as spectrumRepo from '../db/repositories/spectrum';
+import * as worldviewRepo from '../db/repositories/worldview';
 import { saveStyleProfile } from '../style/analysis';
 import { buildStyleBundle, contentFromProfileRow, type StyleProfileContent } from '../style/merge';
 import * as distillJobRepo from '../style/distill-job';
@@ -1454,6 +1457,52 @@ ${repairPrompt(first.errors)}`))).text,
     }
     booksRepo.setBookSpectrumProfile(db, bookId, body.profileId);
     reply.send({ ok: true, spectrumProfileId: body.profileId });
+  });
+
+  // ── 世界观摘要蒸馏（L1 二阶段 #1）：五端点沿剧情同构；注入面=draft stable prose 装配槽（W-B 接线）──
+  app.post('/api/worldview-digests/analyze', async (req, reply) => {
+    const body = parseBody(reply, worldviewDigestAnalyzeSchema, req.body);
+    if (!body) return;
+    try {
+      const draft = await analyzeWorldviewDigest({ db, provider }, body);
+      reply.send({ draft });
+    } catch (e) {
+      reply.code(502).send({ error: (e as Error).message });
+    }
+  });
+
+  app.post('/api/worldview-digests', async (req, reply) => {
+    const body = parseBody(reply, worldviewDigestSaveSchema, req.body);
+    if (!body) return;
+    const saved = worldviewRepo.saveWorldviewDigestProfile(db, body.draft);
+    reply.code(201).send(saved);
+  });
+
+  app.get('/api/worldview-digests', async () =>
+    worldviewRepo.listWorldviewDigestProfiles(db).map((p) => ({ ...p, boundBooks: booksRepo.listBooksBoundToProfile(db, 'worldview', p.id) })),
+  );
+
+  app.delete('/api/worldview-digests/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!worldviewRepo.deleteWorldviewDigestProfile(db, id)) return reply.code(404).send({ error: 'not found' });
+    reply.send({ ok: true });
+  });
+
+  app.put('/api/books/:bookId/worldview-digest', async (req, reply) => {
+    const { bookId } = req.params as { bookId: string };
+    const book = booksRepo.getBook(db, bookId);
+    if (!book) return reply.code(404).send({ error: 'not found' });
+    const body = parseBody(reply, worldviewDigestBindSchema, req.body);
+    if (!body) return;
+    if (body.profileId !== null) {
+      const profile = worldviewRepo.getWorldviewDigestProfile(db, body.profileId);
+      if (!profile) return reply.code(404).send({ error: 'profile not found' });
+      if (profile.sourceHash !== createHash('sha256').update(book.description).digest('hex')) {
+        return reply.code(409).send({ error: 'worldview description changed since distill; re-analyze before bind' });
+      }
+    }
+    booksRepo.setBookWorldviewDigest(db, bookId, body.profileId);
+    reply.send({ ok: true, worldviewDigestId: body.profileId });
   });
 
   // ── 融合门张力对照（Task-03；POST analyze 无写；降级可见钉：恒 200，绝不 500 阻断确认）──

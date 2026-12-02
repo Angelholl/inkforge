@@ -13,6 +13,8 @@ export interface Book {
   imitationProfileId: string | null;
   /** 剧情档案绑定（DEC-2026-1120-03）：blueprint-suggest planner 槽注入【剧情参考】 */
   plotProfileId: string | null;
+  /** 世界观摘要档案绑定（L1 二阶段 #1）：draft stable prose 装配槽 */
+  worldviewDigestId: string | null;
   /** 人物光谱档案绑定（DEC-2026-1120-09）：blueprint-suggest planner 槽注入【人物光谱参考】 */
   spectrumProfileId: string | null;
   /** 书级落地策略（DEC-2026-1122-01）：原始 JSON 串（null=off）；客户端读走 parseLandingMandate 解析形态 */
@@ -39,6 +41,7 @@ interface BookRow {
   style_snapshot_json: string | null;
   imitation_profile_id: string | null;
   plot_profile_id: string | null;
+  worldview_digest_id: string | null;
   spectrum_profile_id: string | null;
   landing_mandate_json: string | null;
   gen_gate_json: string | null;
@@ -48,7 +51,7 @@ interface BookRow {
 }
 
 function toBook(r: BookRow): Book {
-  return { id: r.id, title: r.title, description: r.description, outline: r.outline, styleProfileId: r.style_profile_id, styleSnapshotJson: r.style_snapshot_json, imitationProfileId: r.imitation_profile_id, plotProfileId: r.plot_profile_id, spectrumProfileId: r.spectrum_profile_id, landingMandateJson: r.landing_mandate_json ?? null, genGateJson: r.gen_gate_json ?? null, styleFewshotOn: r.style_fewshot_on === 1, createdAt: r.created_at, updatedAt: r.updated_at };
+  return { id: r.id, title: r.title, description: r.description, outline: r.outline, styleProfileId: r.style_profile_id, styleSnapshotJson: r.style_snapshot_json, imitationProfileId: r.imitation_profile_id, plotProfileId: r.plot_profile_id, worldviewDigestId: r.worldview_digest_id, spectrumProfileId: r.spectrum_profile_id, landingMandateJson: r.landing_mandate_json ?? null, genGateJson: r.gen_gate_json ?? null, styleFewshotOn: r.style_fewshot_on === 1, createdAt: r.created_at, updatedAt: r.updated_at };
 }
 
 export function createBook(
@@ -65,6 +68,7 @@ export function createBook(
     styleSnapshotJson: null,
     imitationProfileId: null,
     plotProfileId: null,
+    worldviewDigestId: null,
     spectrumProfileId: null,
     landingMandateJson: null,
     genGateJson: null,
@@ -195,7 +199,7 @@ export function getBookStyleBinding(db: Database, bookId: string): StyleBinding 
 /** 只读徽标反查：该档案当前绑在哪本书。style=0010 关联表引用真相（含辅档命中）；plot/spectrum=books 镜像列固定字面量映射（无用户输入拼接）。 */
 export function listBooksBoundToProfile(
   db: Database,
-  kind: 'style' | 'plot' | 'spectrum' | 'imitation',
+  kind: 'style' | 'plot' | 'spectrum' | 'imitation' | 'worldview',
   profileId: string,
 ): Array<{ id: string; title: string }> {
   if (kind === 'style') {
@@ -206,8 +210,15 @@ export function listBooksBoundToProfile(
       )
       .all(profileId) as Array<{ id: string; title: string }>;
   }
-  // plot/spectrum/imitation=books 镜像列固定字面量映射（无用户输入拼接）
-  const column = kind === 'plot' ? 'plot_profile_id' : kind === 'spectrum' ? 'spectrum_profile_id' : 'imitation_profile_id';
+  // plot/spectrum/imitation/worldview=books 镜像列固定字面量映射（无用户输入拼接）
+  const column =
+    kind === 'plot'
+      ? 'plot_profile_id'
+      : kind === 'spectrum'
+        ? 'spectrum_profile_id'
+        : kind === 'worldview'
+          ? 'worldview_digest_id'
+          : 'imitation_profile_id';
   return db.prepare(`SELECT id, title FROM books WHERE ${column} = ? ORDER BY created_at DESC`).all(profileId) as Array<{
     id: string;
     title: string;
@@ -230,6 +241,11 @@ export function setBookPlotProfile(db: Database, bookId: string, profileId: stri
     new Date().toISOString(),
     bookId,
   );
+}
+
+/** 世界观摘要档案绑定（L1 二阶段 #1）：沿 setBookPlotProfile 同构。 */
+export function setBookWorldviewDigest(db: Database, bookId: string, profileId: string | null): void {
+  db.prepare('UPDATE books SET worldview_digest_id = ?, updated_at = ? WHERE id = ?').run(profileId, new Date().toISOString(), bookId);
 }
 
 /** 人物光谱档案绑定（DEC-2026-1120-09）：沿 setBookPlotProfile 同构。 */

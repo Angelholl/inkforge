@@ -253,6 +253,24 @@ export const plotBindSchema = z.object({
   profileId: z.string().min(1).nullable(),
 });
 
+// 世界观摘要蒸馏（L1 二阶段 #1）：prose 摘要草稿，沿 plot schema 同构（draft 无 source_path，表列清单按主审钉值）
+export const worldviewDigestAnalyzeSchema = z.object({
+  name: z.string().min(1),
+  text: z.string().min(1),
+});
+
+export const worldviewDigestSaveSchema = z.object({
+  draft: z.object({
+    name: z.string().min(1),
+    sourceHash: z.string().min(8),
+    digest: z.string().min(1),
+  }),
+});
+
+export const worldviewDigestBindSchema = z.object({
+  profileId: z.string().min(1).nullable(),
+});
+
 // 人物光谱蒸馏（DEC-2026-1120-09）：ROLE 行协议草稿（匿名化人物原型 3-16 条），沿 plot schema 同构
 export const spectrumAnalyzeSchema = z.object({
   name: z.string().min(1),

@@ -31,7 +31,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     const indexes = (
       db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?)").all(
         'idx_chapter_versions_chapter',
@@ -88,9 +88,10 @@ describe('migrate', () => {
     const before = snapshot();
     db.exec('ALTER TABLE characters DROP COLUMN aliases');
     db.exec('ALTER TABLE runs DROP COLUMN contract_hash');
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db.pragma('user_version = 2');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     expect(snapshot()).toEqual(before);
     expect(db.prepare("SELECT name FROM pragma_table_info('books') WHERE name = 'outline'").all()).toHaveLength(1);
 
@@ -102,7 +103,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     const newTables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('outline_nodes','imitation_profiles')").all() as Array<{ name: string }>)
       .map((r) => r.name)
       .sort();
@@ -139,9 +140,10 @@ describe('migrate', () => {
     db.exec('ALTER TABLE characters DROP COLUMN aliases');
     db.exec('ALTER TABLE runs DROP COLUMN contract_hash');
     const before = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db.pragma('user_version = 4');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     const after = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     expect(after).toEqual(before);
     expect((db.prepare("SELECT kind FROM runs WHERE id = 'r5'").get() as { kind: string }).kind).toBe('pipeline');
@@ -166,9 +168,10 @@ describe('migrate', () => {
     db.exec('ALTER TABLE books DROP COLUMN gen_gate_json');
     db.exec('ALTER TABLE runs DROP COLUMN contract_hash');
     db.prepare("INSERT INTO books(id, title, style_profile_id, created_at, updated_at) VALUES('b10','书十', 'p-legacy', ?, ?)").run(now, now);
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db.pragma('user_version = 9');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     // 0017 列已删：回填行仅三键可读（DEC-2026-1129-01④）
     const bound = db.prepare("SELECT profile_id, is_primary, dims_json FROM book_style_profiles WHERE book_id = 'b10'").get() as {
       profile_id: string;
@@ -208,9 +211,10 @@ describe('migrate', () => {
     db.exec('ALTER TABLE runs DROP COLUMN contract_hash');
     db.prepare("INSERT INTO books(id, title, style_profile_id, created_at, updated_at) VALUES('b11','书十一','p-old',?,?)").run(now, now);
     db.prepare("INSERT INTO book_style_profiles(book_id, profile_id, is_primary, dims_json, created_at) VALUES('b11','p-old',1,'{\"语言与描写\":\"p-old\"}',?)").run(now);
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db.pragma('user_version = 10');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     // 0011 加列 → 0017 删列：终态无 weights_json
     expect(db.prepare("SELECT name FROM pragma_table_info('book_style_profiles') WHERE name = 'weights_json'").all()).toHaveLength(0);
     // 存量绑定行升级后完整可读（dims_json 原文保留）
@@ -229,7 +233,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     const newTables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contract_versions','prompt_snapshots')").all() as Array<{ name: string }>)
       .map((r) => r.name)
       .sort();
@@ -258,9 +262,10 @@ describe('migrate', () => {
       "INSERT INTO runs(id, book_id, mode, chapter_scope_json, created_at) VALUES('r18','b18','generate','{\"from\":1,\"to\":1}',?)",
     ).run(now);
     const before = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db.pragma('user_version = 17');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     const after = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     expect(after).toEqual(before);
     expect((db.prepare("SELECT contract_hash FROM runs WHERE id = 'r18'").get() as { contract_hash: string | null }).contract_hash).toBeNull();
@@ -277,7 +282,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
     // 表 + 三索引在场
     expect(
       db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='reconcile_log'").all(),
@@ -334,9 +339,10 @@ describe('migrate', () => {
       "INSERT INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES('s2','v1','r19','b19','c19','draft','重复','u','[]',?)",
     ).run(now);
     const snapshotsBefore = db2.prepare('SELECT id, version_id, system_text FROM prompt_snapshots ORDER BY rowid').all();
+    db2.exec('ALTER TABLE books DROP COLUMN worldview_digest_id'); // 0020 增量物回退（新版本钉值联动）
     db2.pragma('user_version = 18');
     migrate(db2);
-    expect(db2.pragma('user_version', { simple: true })).toBe(19);
+    expect(db2.pragma('user_version', { simple: true })).toBe(20);
     expect(
       (db2.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='reconcile_log'").all() as Array<{ name: string }>).map((r) => r.name),
     ).toEqual(['reconcile_log']);
@@ -353,6 +359,33 @@ describe('migrate', () => {
 
     db.close();
     db2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('0020 worldview_profiles 表 + books.worldview_digest_id 列：user_version=20 且迁移物在场；v19 旧库升级 books 数据 intact', () => {
+    const dir = tmpDir();
+    const db = openDb(path.join(dir, 'inkforge.db'));
+    migrate(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='worldview_profiles'").all()).toHaveLength(1);
+    const bookCols = (db.prepare("SELECT name FROM pragma_table_info('books')").all() as Array<{ name: string }>).map((r) => r.name);
+    expect(bookCols).toContain('worldview_digest_id');
+
+    // 模拟 v19 旧库：移除 0020 增量物、造一本书，回拨后重迁验证数据 intact
+    const now = new Date().toISOString();
+    db.exec('DROP TABLE IF EXISTS worldview_profiles');
+    db.exec('ALTER TABLE books DROP COLUMN worldview_digest_id');
+    db.prepare(
+      "INSERT INTO books(id, title, description, created_at, updated_at) VALUES('b20','书二十','世界观摘要测试设定文本',?,?)",
+    ).run(now, now);
+    const before = db.prepare('SELECT id, title, description, created_at, updated_at FROM books WHERE id = ?').all('b20');
+    db.pragma('user_version = 19');
+    migrate(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
+    expect(db.prepare('SELECT id, title, description, created_at, updated_at FROM books WHERE id = ?').all('b20')).toEqual(before);
+    expect((db.prepare("SELECT worldview_digest_id FROM books WHERE id = 'b20'").get() as { worldview_digest_id: string | null }).worldview_digest_id).toBeNull();
+
+    db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
