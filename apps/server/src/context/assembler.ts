@@ -7,12 +7,13 @@ export interface ContextSlot {
   budgetChars: number;
   stable: boolean;
   keep: 'head' | 'tail';
+  source?: 'digest' | 'description'; // L1-WDIGEST 观测口径：worldview 槽来源标记（flag off 不设置=既有形状零变化）
 }
 
 export interface AssembledPrompt {
   system: string;
   user: string;
-  slotReport: Array<{ name: string; requestedChars: number; usedChars: number; truncated: boolean }>;
+  slotReport: Array<{ name: string; requestedChars: number; usedChars: number; truncated: boolean; source?: 'digest' | 'description' }>;
 }
 
 /** 单槽超预算即截断：head 取前 N 字符、tail 取后 N 字符。 */
@@ -58,6 +59,7 @@ export function assembleContext(slots: ContextSlot[], totalBudgetChars: number):
       requestedChars: a.slot.content.length,
       usedChars: a.content.length,
       truncated: a.truncated,
+      ...(a.slot.source ? { source: a.slot.source } : {}),
     })),
   };
 }
@@ -67,6 +69,7 @@ export function draftSlots(
   input: {
     hardRules: string;
     worldview: string;
+    worldviewSource?: 'digest' | 'description'; // L1-WDIGEST 观测口径：仅 worldview 槽透传来源，flag off 不传=形状零变化
     characters?: string;
     styleRules?: string;
     styleDims?: string;
@@ -82,7 +85,7 @@ export function draftSlots(
 ): ContextSlot[] {
   const slots: ContextSlot[] = [
     { name: 'hardRules', content: input.hardRules, budgetChars: budgets.hardRules, stable: true, keep: 'head' },
-    { name: 'worldview', content: input.worldview, budgetChars: budgets.worldview, stable: true, keep: 'head' },
+    { name: 'worldview', content: input.worldview, budgetChars: budgets.worldview, stable: true, keep: 'head', ...(input.worldviewSource ? { source: input.worldviewSource } : {}) },
   ];
   if (input.characters && input.characters.length > 0) {
     slots.push({ name: 'characters', content: input.characters, budgetChars: budgets.characters, stable: true, keep: 'head' });

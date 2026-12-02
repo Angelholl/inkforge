@@ -74,6 +74,7 @@ export interface AppConfig {
   roles: Record<RoleName, { provider: 'local' | 'cloud'; model: string }>;
   budgets: {
     draft: DraftBudgets;
+    draftDigest: DraftBudgets; // L1 二阶段 #1（WDIGEST）摘要重排档：仅 worldview/task/blueprint 三键改动
     draft8k: DraftBudgets;
     qc: QcBudgets;
     qc8k: QcBudgets;
@@ -84,6 +85,7 @@ export interface AppConfig {
   quality: { targetChars: number; scoreThreshold: number; minGain: number; maxRounds: number };
   timeouts: Record<Exclude<StepName, 'finalize'>, number>;
   refactor: { l1Contract: boolean; l1ContractShadow: boolean };
+  wdigest: boolean; // L1 二阶段 #1（WDIGEST）：顶层字段非 refactor 组——保 config.test refactor toEqual 全字面断言零改动（D6）
 }
 
 const envSchema = z.object({
@@ -107,6 +109,7 @@ const envSchema = z.object({
   INKFORGE_SUPERVISOR_BACKOFF_MS: z.string().optional(),
   INKFORGE_REFACTOR_L1_CONTRACT: z.enum(['on', 'off']).default('off'), // 重构①契约层钉版开关（缺省 off=零编译零行为变化）
   INKFORGE_REFACTOR_L1_CONTRACT_SHADOW: z.enum(['on', 'off']).default('off'), // 重构①影子快照开关（独立于钉版；影子开≠切流）
+  INKFORGE_REFACTOR_L1_WDIGEST: z.enum(['on', 'off']).default('off'), // L1 二阶段 #1：worldview 槽摘要化开关（缺省 off=零行为变化；docs/plans/2026-12-03-l1-wdigest.md）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -126,6 +129,24 @@ const BUDGETS_DRAFT: DraftBudgets = {
   prev2Tail: 500, // DEC-2026-1202-03（owner 2026-12-02 拍板）：维持前章 4000 不回退，追加次前章尾 500 补跨章衔接锚
   fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算 2500→5000（算术自检 6×(5+800)+术语表≤66≈4896<5000 无截断）
   task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200 无截断
+};
+
+// L1 二阶段 #1（WDIGEST）预算重排档：worldview 20000→3000（摘要 ≤2000 字+余量），省出预算给 task 1200→3000、blueprint 1000→3000
+// （毛颖调研 #1「扩到 3000+」；首轮灰度候选值，观测后可调）。仅动三键=单变量灰度归因（章程 G2② 不混归因），其余九键与 BUDGETS_DRAFT 逐值同。
+const BUDGETS_DRAFT_DIGEST: DraftBudgets = {
+  hardRules: 500,
+  worldview: 3000,
+  characters: 8000,
+  styleRules: 1000,
+  styleDims: 1600,
+  freqTerms: 600,
+  methodSlot: 800,
+  blueprint: 3000,
+  continuity: 2500,
+  prevTail: 4000,
+  prev2Tail: 500,
+  fewShot: 5000,
+  task: 3000,
 };
 
 const BUDGETS_DRAFT_8K: DraftBudgets = {
@@ -209,6 +230,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     roles,
     budgets: {
       draft: BUDGETS_DRAFT,
+      draftDigest: BUDGETS_DRAFT_DIGEST,
       draft8k: BUDGETS_DRAFT_8K,
       qc: BUDGETS_QC,
       qc8k: BUDGETS_QC_8K,
@@ -222,5 +244,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       l1Contract: e.INKFORGE_REFACTOR_L1_CONTRACT === 'on',
       l1ContractShadow: e.INKFORGE_REFACTOR_L1_CONTRACT_SHADOW === 'on',
     },
+    wdigest: e.INKFORGE_REFACTOR_L1_WDIGEST === 'on',
   };
 }

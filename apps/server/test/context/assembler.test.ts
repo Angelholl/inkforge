@@ -196,3 +196,21 @@ describe('prev2Tail 次前章锚（DEC-2026-1202-03：维持前章 4000+追加�
     expect(a.user).not.toContain(head.slice(0, 20));
   });
 });
+
+describe('worldviewSource 观测标记（L1-WDIGEST；flag off 不设置=既有形状零变化）', () => {
+  it('worldviewSource=digest → 槽与 slotReport 透传 source 标记', () => {
+    const slots = draftSlots({ ...INPUT, worldviewSource: 'digest' }, BUDGETS);
+    const wv = slots.find((s) => s.name === 'worldview')!;
+    expect(wv.source).toBe('digest');
+    const a = assembleContext(slots, 100000);
+    const row = a.slotReport.find((s) => s.name === 'worldview')!;
+    expect(row.source).toBe('digest');
+    expect(Object.keys(row)).toEqual(['name', 'requestedChars', 'usedChars', 'truncated', 'source']);
+  });
+
+  it('未传 worldviewSource → slotReport worldview 行恰 4 键（off 路径形状零变化机械证明）', () => {
+    const a = assembleContext(draftSlots(INPUT, BUDGETS), 100000);
+    const row = a.slotReport.find((s) => s.name === 'worldview')!;
+    expect(Object.keys(row)).toEqual(['name', 'requestedChars', 'usedChars', 'truncated']);
+  });
+});

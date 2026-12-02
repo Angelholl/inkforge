@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { countChars, type ChapterBlueprint, type Finding, type RunEvent, type StepName, type StyleAxis, type StyleDimension, type StyleTermDto } from '@inkforge/shared';
 import type { Database } from '../db/open';
@@ -7,12 +8,14 @@ import * as chaptersRepo from '../db/repositories/chapters';
 import * as continuityRepo from '../db/repositories/continuity';
 import * as ftsRepo from '../db/repositories/fts';
 import * as runsRepo from '../db/repositories/runs';
+import * as worldviewRepo from '../db/repositories/worldview';
 import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
 import type { AssembledPrompt } from '../context/assembler';
 import { appendPromptSnapshot } from '../db/repositories/contracts';
 import { runTailReconcile } from '../contract/reconcile';
 import type { AppConfig } from '../config';
+import { pickBudgetProfile } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
 import { OUTPUT_ANCHOR, POSITIVE_FIX_KINDS, renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderPositiveFixHint, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock, type PositiveFixKind } from '../prompts/render';
@@ -306,11 +309,22 @@ export async function runChapterPipeline(
         blueprintText(blueprint),
       );
       const charactersText = renderCharacterCards(roster.cards);
+      // L1 二阶段 #1（flag INKFORGE_REFACTOR_L1_WDIGEST，缺省 off=零行为变化）：worldview 槽改注入蒸馏摘要（docs/plans/2026-12-03-l1-wdigest.md）。
+      // 失效检测=读时比对 sha256(book.description) 与档案 source_hash；未绑定/失效/draft8k 机 → 回落 description（flag on 新路径内的源级回落，语义显式钉死）。
+      const digestProfile = book.worldviewDigestId ? worldviewRepo.getWorldviewDigestProfile(db, book.worldviewDigestId) : undefined;
+      const useDigest =
+        config.wdigest &&
+        digestProfile !== undefined &&
+        digestProfile.sourceHash === createHash('sha256').update(book.description).digest('hex') &&
+        pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+      const worldviewText = useDigest ? digestProfile!.digest : book.description;
+      const draftBudgets = useDigest ? config.budgets.draftDigest : config.budgets.draft; // 摘要档重排：worldview 3000 / task 3000 / blueprint 3000（首轮灰度候选值）
       const draftAssembled = assembleContext(
         draftSlots(
           {
             hardRules,
-            worldview: book.description,
+            worldview: worldviewText,
+            worldviewSource: config.wdigest ? (useDigest ? 'digest' as const : 'description' as const) : undefined, // flag off 时 undefined=键不透传，槽形状零变化
             characters: charactersText || undefined,
             styleDims: styleDimsText || undefined,
             styleRules: styleRulesText || undefined,
@@ -322,7 +336,7 @@ export async function runChapterPipeline(
             fewShot: fewShotBlock,
             task: renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] }),
           },
-          config.budgets.draft,
+          draftBudgets,
         ),
         totalBudget,
       );
@@ -332,7 +346,7 @@ export async function runChapterPipeline(
           user,
           temperature: 0.9,
           topP: 0.9,
-          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...config.budgets.draft }), config.providers.local),
+          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...draftBudgets }), config.providers.local),
           timeoutMs: config.timeouts.draft,
           meta: { step: 'draft', chapterNo: args.chapterNo },
           signal,

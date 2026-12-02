@@ -202,3 +202,53 @@ describe('budgets.outline', () => {
     expect(c.budgets.outline).toEqual({ hardRules: 300, worldview: 20000, characters: 8000, outline: 8000, task: 600 });
   });
 });
+
+describe('WDIGEST flag（L1 二阶段 #1，缺省 off=零行为变化）', () => {
+  it('WDIGEST flag 缺省 off（零行为变化）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.wdigest).toBe(false);
+    // 顶层字段不进 refactor 组——既有 refactor 全字面断言逐字节不动（机械证明）
+    expect(c.refactor).toEqual({ l1Contract: false, l1ContractShadow: false });
+  });
+
+  it('INKFORGE_REFACTOR_L1_WDIGEST=on → wdigest=true', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_WDIGEST: 'on' }).wdigest).toBe(true);
+  });
+
+  it('INKFORGE_REFACTOR_L1_WDIGEST 非法值 → ZodError(/INKFORGE_REFACTOR_L1_WDIGEST/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_WDIGEST: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L1_WDIGEST/);
+  });
+
+  it('budgets.draftDigest 钉值 + 单变量重排机械锁', () => {
+    const c = loadConfig(LEGAL_ENV);
+    // 十三键全字面（含 fb-f1 车道 freqTerms 键，勿删勿改）
+    expect(c.budgets.draftDigest).toEqual({
+      hardRules: 500,
+      worldview: 3000,
+      characters: 8000,
+      styleRules: 1000,
+      styleDims: 1600,
+      freqTerms: 600,
+      methodSlot: 800,
+      blueprint: 3000,
+      continuity: 2500,
+      prevTail: 4000,
+      prev2Tail: 500,
+      fewShot: 5000,
+      task: 3000,
+    });
+    // 单变量灰度归因机械锁：仅 worldview/blueprint/task 三键重排为 3000，其余九键逐值相等
+    const changed = new Set(['worldview', 'blueprint', 'task']);
+    const draft = c.budgets.draft;
+    const digest = c.budgets.draftDigest;
+    expect(Object.keys(digest).sort()).toEqual(Object.keys(draft).sort());
+    for (const key of Object.keys(draft) as Array<keyof typeof draft>) {
+      if (changed.has(key)) {
+        expect(digest[key]).toBe(3000);
+        expect(digest[key]).not.toBe(draft[key]);
+      } else {
+        expect(digest[key]).toBe(draft[key]);
+      }
+    }
+  });
+});
