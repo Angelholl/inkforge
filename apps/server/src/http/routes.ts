@@ -12,6 +12,9 @@ import * as booksRepo from '../db/repositories/books';
 import * as chaptersRepo from '../db/repositories/chapters';
 import * as continuityRepo from '../db/repositories/continuity';
 import * as runsRepo from '../db/repositories/runs';
+import * as contractsRepo from '../db/repositories/contracts';
+import { collectContractSources } from '../contract/collect';
+import { compileContract } from '../contract/compile';
 import * as outlineRepo from '../db/repositories/outline';
 import * as imitationRepo from '../db/repositories/imitation';
 import { searchChapters } from '../db/repositories/fts';
@@ -869,9 +872,26 @@ ${repairPrompt(first.errors)}`))).text,
     reply.send({ report: res.text });
   });
 
+  /** 重构①L1（flag INKFORGE_REFACTOR_L1_CONTRACT，缺省 off）：run 创建时编译契约并返回钉版 hash。
+   *  编译失败=失败矩阵「契约编译错」行：不兜底默认值，返回 { error }，由调用方记账后走旧路径。 */
+  const tryCompileContract = (bookId: string, chapterNo: number): { hash: string } | { error: string } | null => {
+    if (!config.refactor.l1Contract) return null;
+    try {
+      const sources = collectContractSources(db, bookId, config, chapterNo);
+      const { hash, bodyJson } = compileContract(sources);
+      contractsRepo.ensureContractVersion(db, { bookId, hash, bodyJson });
+      return { hash };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  };
+
   const startRun = (reply: FastifyReply, bookId: string, scope: { from: number; to: number }, maxRounds?: number): void => {
     // 委托 runs 队列：创建 run 即 202，执行由队列（inline 或 worker）负责
-    const run = runsRepo.createRun(db, { bookId, mode: 'generate', chapterScope: scope, maxRounds });
+    const contract = tryCompileContract(bookId, scope.from);
+    const run = runsRepo.createRun(db, { bookId, mode: 'generate', chapterScope: scope, maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
+    // runs.error done 态残留为既定语义（queue 失败路径会覆盖，done 路径不清理——多写入方共道）；worker claim 只看 status，不拦执行
+    if (contract && 'error' in contract) runsRepo.updateRunStatus(db, run.id, 'queued', { error: `contract compile failed: ${contract.error}` });
     reply.code(202).send({ runId: run.id });
   };
 
@@ -927,7 +947,10 @@ ${repairPrompt(first.errors)}`))).text,
       if (!ch || !ch.blueprint) return reply.code(400).send({ error: `chapter ${no} blueprint missing` });
     }
     // ④ createRun 透传 mode
-    const run = runsRepo.createRun(db, { bookId: body.bookId, mode: body.mode, chapterScope: { from: body.fromChapter, to: body.toChapter }, maxRounds: body.maxRounds });
+    const contract = tryCompileContract(body.bookId, body.fromChapter);
+    const run = runsRepo.createRun(db, { bookId: body.bookId, mode: body.mode, chapterScope: { from: body.fromChapter, to: body.toChapter }, maxRounds: body.maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
+    // 同 startRun：runs.error 记账（status 保持 queued，worker 不拦）
+    if (contract && 'error' in contract) runsRepo.updateRunStatus(db, run.id, 'queued', { error: `contract compile failed: ${contract.error}` });
     reply.code(202).send({ runId: run.id });
   });
 
@@ -956,7 +979,10 @@ ${repairPrompt(first.errors)}`))).text,
     const no = Number(chapterNo);
     const ch = chaptersRepo.getChapter(db, run.bookId, no);
     if (!ch || !ch.blueprint) return reply.code(400).send({ error: `chapter ${no} blueprint missing` });
-    const rerun = runsRepo.createRun(db, { bookId: run.bookId, mode: 'generate', chapterScope: { from: no, to: no }, maxRounds: run.maxRounds });
+    const contract = tryCompileContract(run.bookId, no);
+    const rerun = runsRepo.createRun(db, { bookId: run.bookId, mode: 'generate', chapterScope: { from: no, to: no }, maxRounds: run.maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
+    // 同 startRun：runs.error 记账（status 保持 queued，worker 不拦）
+    if (contract && 'error' in contract) runsRepo.updateRunStatus(db, rerun.id, 'queued', { error: `contract compile failed: ${contract.error}` });
     reply.code(202).send({ runId: rerun.id });
   });
 

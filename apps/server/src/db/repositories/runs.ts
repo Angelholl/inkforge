@@ -17,6 +17,8 @@ export interface Run {
   startedAt?: string;
   endedAt?: string;
   error?: string;
+  /** 重构①L1：run 创建时契约钉版 hash（flag off/编译失败为 NULL→undefined） */
+  contractHash?: string;
 }
 
 export interface RunStep {
@@ -49,6 +51,7 @@ interface RunRow {
   started_at: string | null;
   ended_at: string | null;
   error: string | null;
+  contract_hash: string | null;
 }
 
 interface StepRow {
@@ -82,6 +85,7 @@ function toRun(r: RunRow): Run {
     startedAt: r.started_at ?? undefined,
     endedAt: r.ended_at ?? undefined,
     error: r.error ?? undefined,
+    contractHash: r.contract_hash ?? undefined,
   };
 }
 
@@ -105,13 +109,13 @@ function toStep(r: StepRow): RunStep {
 
 export function createRun(
   db: Database,
-  input: { bookId: string; mode: 'generate' | 'continue'; chapterScope: { from: number; to: number }; maxRounds?: number; skipFailures?: boolean; salvagePartial?: boolean; kind?: 'pipeline' | 'polish' },
+  input: { bookId: string; mode: 'generate' | 'continue'; chapterScope: { from: number; to: number }; maxRounds?: number; skipFailures?: boolean; salvagePartial?: boolean; kind?: 'pipeline' | 'polish'; contractHash?: string },
 ): Run {
   const id = randomUUID();
   const now = new Date().toISOString();
   db.prepare(
-    'INSERT INTO runs(id, book_id, mode, kind, chapter_scope_json, skip_failures, salvage_partial, max_rounds, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-  ).run(id, input.bookId, input.mode, input.kind ?? 'pipeline', JSON.stringify(input.chapterScope), input.skipFailures === false ? 0 : 1, input.salvagePartial === false ? 0 : 1, input.maxRounds ?? 2, now);
+    'INSERT INTO runs(id, book_id, mode, kind, chapter_scope_json, skip_failures, salvage_partial, max_rounds, contract_hash, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+  ).run(id, input.bookId, input.mode, input.kind ?? 'pipeline', JSON.stringify(input.chapterScope), input.skipFailures === false ? 0 : 1, input.salvagePartial === false ? 0 : 1, input.maxRounds ?? 2, input.contractHash ?? null, now);
   return getRun(db, id)!;
 }
 

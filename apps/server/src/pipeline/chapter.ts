@@ -9,6 +9,8 @@ import * as ftsRepo from '../db/repositories/fts';
 import * as runsRepo from '../db/repositories/runs';
 import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
+import type { AssembledPrompt } from '../context/assembler';
+import { appendPromptSnapshot } from '../db/repositories/contracts';
 import type { AppConfig } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
@@ -143,6 +145,8 @@ export async function runChapterPipeline(
   const runRow = runsRepo.getRun(db, args.runId);
   const runMode = runRow?.mode ?? 'generate';
   const maxRounds = runRow?.maxRounds ?? config.quality.maxRounds;
+  // 重构①L1 影子快照开关 INKFORGE_REFACTOR_L1_CONTRACT_SHADOW（只看 SHADOW 单 flag——两 flag 独立，SHADOW 单开时 run.contract_hash 为 NULL 亦落快照）
+  const promptSnapshotOn = config.refactor.l1ContractShadow;
   // B3：入库分阈值可入库覆盖；每章管线开始读一次 → run 内逐章生效、单章中途不变（改值无需重启）
   const scoreThreshold = readScoreThreshold(db) ?? config.quality.scoreThreshold;
 
@@ -218,6 +222,16 @@ export async function runChapterPipeline(
       runsRepo.markStep(db, row.id, { status: 'done', endedAt: now(), ...patch });
       emit({ type: 'step.status', runId: args.runId, chapterNo: args.chapterNo, step, attempt: row.attempt, status: 'done', ts: now() });
       inflightRef.current = null;
+    }
+  };
+  /** 影子快照=只读旁路（章程 G1③）：失败不炸主路径，错误记账进 finishStep outputJson；禁在此兜底重试。 */
+  const writePromptSnapshot = (versionId: string, step: 'draft' | 'rewrite', assembled: AssembledPrompt): { snapshotError?: string } => {
+    if (!promptSnapshotOn) return {};
+    try {
+      appendPromptSnapshot(db, { runId: args.runId, bookId: args.bookId, chapterId: chapter.id, versionId, step, systemText: assembled.system, userText: assembled.user, slotReport: assembled.slotReport });
+      return {};
+    } catch (e) {
+      return { snapshotError: (e as Error).message };
     }
   };
 
@@ -352,9 +366,11 @@ export async function runChapterPipeline(
         styleSampleIds,
       });
       const rosterWarnJson = roster.warning ? { warnings: [roster.warning] } : {};
+      // 影子快照记首调装配面（与 promptHash 同源 draftAssembled；stitch/expand 后续调用不在快照范围）
+      const snap = writePromptSnapshot(draftVersion.id, 'draft', draftAssembled);
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };
@@ -499,9 +515,11 @@ export async function runChapterPipeline(
         parentVersionId: currentVersion.id,
         params: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson },
       });
+      // 影子快照与 rewrite promptHash 同源（rwAssembled 首调装配面）
+      const snap = writePromptSnapshot(revised.id, 'rewrite', rwAssembled);
       finishStep('rewrite', rwAttempt, {
         outputVersionId: revised.id,
-        outputJson: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson },
+        outputJson: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson, ...snap },
       });
       rwFlusher.discard();
       currentVersion = { id: revised.id, content: revised.content };

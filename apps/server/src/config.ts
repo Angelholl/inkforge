@@ -83,6 +83,7 @@ export interface AppConfig {
   };
   quality: { targetChars: number; scoreThreshold: number; minGain: number; maxRounds: number };
   timeouts: Record<Exclude<StepName, 'finalize'>, number>;
+  refactor: { l1Contract: boolean; l1ContractShadow: boolean };
 }
 
 const envSchema = z.object({
@@ -104,6 +105,8 @@ const envSchema = z.object({
   INKFORGE_LLM_THINKING: z.enum(['on', 'off']).optional(), // Card-07：缺省（unset）=零行为变化
   INKFORGE_TEST_HEARTBEAT_MS: z.string().optional(),
   INKFORGE_SUPERVISOR_BACKOFF_MS: z.string().optional(),
+  INKFORGE_REFACTOR_L1_CONTRACT: z.enum(['on', 'off']).default('off'), // 重构①契约层钉版开关（缺省 off=零编译零行为变化）
+  INKFORGE_REFACTOR_L1_CONTRACT_SHADOW: z.enum(['on', 'off']).default('off'), // 重构①影子快照开关（独立于钉版；影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -215,5 +218,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     quality: { targetChars: 3000, scoreThreshold: 8.0, minGain: 0.05, maxRounds: 2 },
     timeouts: { draft: 3600000, qc: 900000, rewrite: 3600000, summarize: 1200000, refine: 180000 },
+    refactor: {
+      l1Contract: e.INKFORGE_REFACTOR_L1_CONTRACT === 'on',
+      l1ContractShadow: e.INKFORGE_REFACTOR_L1_CONTRACT_SHADOW === 'on',
+    },
   };
 }

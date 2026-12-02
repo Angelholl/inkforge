@@ -149,6 +149,16 @@ describe('loadConfig', () => {
   it('Card-07：INKFORGE_LLM_THINKING 非法值 → ZodError', () => {
     expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_LLM_THINKING: 'maybe' })).toThrow(/INKFORGE_LLM_THINKING/);
   });
+
+  it('重构 L1 flag 缺省双 off（零行为变化）', () => {
+    expect(loadConfig(LEGAL_ENV).refactor).toEqual({ l1Contract: false, l1ContractShadow: false });
+  });
+
+  it('INKFORGE_REFACTOR_L1_CONTRACT=on/SHADOW=on 解析 true/true', () => {
+    expect(
+      loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_CONTRACT: 'on', INKFORGE_REFACTOR_L1_CONTRACT_SHADOW: 'on' }).refactor,
+    ).toEqual({ l1Contract: true, l1ContractShadow: true });
+  });
 });
 
 describe('设置文件通道封闭（回归 DEC-2026-1117-02 P2：mock 仅认环境变量）', () => {
