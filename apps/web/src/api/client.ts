@@ -82,8 +82,19 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'content-type': 'application/json' },
     ...init,
   });
-  if (!r.ok) throw new Error(`${init?.method ?? 'GET'} ${url} → ${r.status}: ${await r.text()}`);
+  if (!r.ok) throw new ApiError(init?.method ?? 'GET', url, r.status, await r.text());
   return r.json() as Promise<T>;
+}
+
+/** 结构化 HTTP 错误（HY-WEB 项③）：message 保持 "METHOD url → STATUS: body" 格式（apiErrorText/apiErrorBody 仍解析该格式），新增 status/body 字段供消费点做结构化判定（如 RunPage 404、fusionGate 409 stale），取代消息嗅探。 */
+export class ApiError extends Error {
+  status: number;
+  body: string;
+  constructor(method: string, url: string, status: number, body: string) {
+    super(`${method} ${url} → ${status}: ${body}`);
+    this.status = status;
+    this.body = body;
+  }
 }
 
 /** 把 req 抛出的 "METHOD url → STATUS: 响应体" 还原成服务端 error 文案；响应体非 JSON 或无 error 字段则原样返回。 */

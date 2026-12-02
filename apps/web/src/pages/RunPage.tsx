@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
-import { api } from '../api/client';
+import { api, ApiError, API_BASE } from '../api/client';
 import { Badge, Button, isInflightStatus, runStatusTone } from '../components/ui';
 import { DataTable, dataTableCell, dataTableCellMono, dataTableCellNum, dataTableRow, dataTableHead, dataTableHeadCell } from '../components/DataTable';
 import type { RunDto } from '@inkforge/shared';
@@ -37,13 +37,13 @@ export default function RunPage() {
     }
   };
   // 404 优雅降级（卡②）：详情 GET 404 或 SSE 探测 404 → 停止一切重连/轮询，渲染「运行不存在」
-  const notFound = live.notFound || (!!fetchError && String((fetchError as Error).message).includes('→ 404'));
+  const notFound = live.notFound || fetchError instanceof ApiError && fetchError.status === 404; // HY-WEB 项③：结构化判定取代消息嗅探
 
   // 步状态在 SSE 下与 DB 行不同步时回退轮询
   useEffect(() => {
     if (live.connected || notFound) return;
     const t = setInterval(() => {
-      if (runId) void fetch(`/api/runs/${runId}`).then(() => undefined).catch(() => undefined);
+      if (runId) void fetch(`${API_BASE}/api/runs/${runId}`).then(() => undefined).catch(() => undefined); // HY-WEB 项②：补 API_BASE 前缀（非代理环境原打到页面自身域名）
     }, 3000);
     return () => clearInterval(t);
   }, [live.connected, notFound, runId]);

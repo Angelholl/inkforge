@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from './SettingsPage';
+import { jsonResponse } from '../test/httpStubs';
 
 const settingsResponse = {
   strataBaseUrl: 'https://api.example.com/v1',
@@ -10,14 +11,6 @@ const settingsResponse = {
   hasApiKey: true,
 };
 
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 
 /** 桩按「URL + method」双条件分路：质量分区走 /api/settings/quality，词表分区走 /api/landing-words，provider 表单仍按原形状回。 */
 function stubFetch() {

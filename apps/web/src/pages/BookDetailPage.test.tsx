@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BookDetailPage from './BookDetailPage';
 import type { SummaryCommitBody, SummaryGenerateResultDto } from '@inkforge/shared';
+import { jsonResponse } from '../test/httpStubs';
 
 // 回归：original 章须有「补摘要」按钮（手动触发，零自动模型调用——DEC-2026-1113-05 第 3 条）
 const book = {
@@ -63,14 +64,6 @@ const GATE_SHOW_REPORT = {
   },
 };
 
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 
 const CHARACTER_FIXTURE = [{ id: 'k1', name: '张三', baseSetting: '{"身份":"主角"}', offlineFromChapter: null }];
 

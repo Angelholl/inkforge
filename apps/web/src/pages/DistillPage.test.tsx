@@ -3,15 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import DistillPage from './DistillPage';
+import { jsonResponse } from '../test/httpStubs';
 
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 
 function stubFetch() {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

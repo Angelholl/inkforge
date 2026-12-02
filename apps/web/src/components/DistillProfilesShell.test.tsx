@@ -3,14 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PlotProfilesSection from '../pages/PlotProfilesSection';
 import SpectrumProfilesSection from '../pages/SpectrumProfilesSection';
+import { jsonResponse } from '../test/httpStubs';
 
 // DS-1：两个蒸馏壳同页挂载时，隐藏 file input 的静态 id 会碰撞；label 激活解析到 DOM 第一个（剧情区）。
 const SAMPLE_TEXT =
   '少年阿磊在雨夜拾到一枚旧徽章，他沿着河岸追查失踪的伙伴，并在旧书店里发现一张被水浸过的地图。'.repeat(8);
 
-function jsonResponse(data: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
-}
 
 afterEach(() => {
   cleanup();

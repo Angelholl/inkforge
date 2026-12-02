@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PlotProfilesSection from './PlotProfilesSection';
+import { jsonResponse } from '../test/httpStubs';
 
 // DEC-2026-1120-03：剧情蒸馏分区（analyze→预览可编辑→入库→列表→绑定/删除）
 const PROFILE = {
@@ -12,9 +13,6 @@ const PROFILE = {
   createdAt: '2026-11-20T08:00:00.000Z',
 };
 
-function jsonResponse(data: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
-}
 
 let rows: unknown[] = [PROFILE];
 const calls: Array<{ url: string; init?: RequestInit }> = [];

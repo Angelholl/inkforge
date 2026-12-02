@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ImitationProfilesSection from './ImitationProfilesSection';
+import { jsonResponse } from '../test/httpStubs';
 
 const PROFILE = {
   id: 'ip1',
@@ -12,9 +13,6 @@ const PROFILE = {
   boundBooks: [{ id: 'b1', title: '测试书' }],
 };
 
-function jsonResponse(data: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
-}
 
 let rows: unknown[] = [PROFILE];
 const calls: Array<{ url: string; init?: RequestInit }> = [];

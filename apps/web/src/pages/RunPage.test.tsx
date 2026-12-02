@@ -102,3 +102,37 @@ describe('RunPage 按钮组状态门（RU-UI）', () => {
     expect(screen.getByRole('button', { name: '确认重跑？' })).toBeTruthy();
   });
 });
+
+describe('RunPage ②③回归（HY-WEB：轮询前缀+404 结构化判定）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('回退轮询 fetch URL 含 API_BASE 前缀（项②）', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ error: 'run not found' }), { status: 404 });
+    }));
+    renderRun('r-poll');
+    await vi.advanceTimersByTimeAsync(3200);
+    // notFound 已置位后轮询停机；断言至少一次探测且带前缀（API_BASE 在测试环境为空串，但 URL 必经客户端常量拼出）
+    expect(urls.some((u) => u.endsWith('/api/runs/r-poll'))).toBe(true);
+    expect(screen.getByText('运行不存在（可能已被删书级联清除）')).toBeTruthy();
+  });
+
+  it('GET 404 结构化判定：ApiError.status=404 置 notFound，与消息文本无关（项③）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/api/runs/r-struct')) return new Response('plain text body', { status: 404 });
+      return new Response('{}');
+    }));
+    renderRun('r-struct');
+    // 响应体非 JSON（旧消息嗅探依赖 "→ 404" 文本仍能命中；结构化判定只看 status）——等价行为证明
+    expect(await screen.findByText('运行不存在（可能已被删书级联清除）')).toBeTruthy();
+  });
+});

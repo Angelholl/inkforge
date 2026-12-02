@@ -3,20 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import NewBookIdeaPage from './NewBookIdeaPage';
 import type { OutlineItemDto } from '@inkforge/shared';
+import { jsonResponse } from '../test/httpStubs';
 
 const OUTLINE_TWO: OutlineItemDto[] = [
   { chapterNo: 1, blueprint: { goal: '少年踏上旅途', beats: ['告别村落', '初遇同伴'], mustHaveBeats: [], bannedTopics: [] } },
   { chapterNo: 2, blueprint: { goal: '入城遇阻', beats: ['守卫盘查', '贵人相助'], mustHaveBeats: [], bannedTopics: [] } },
 ];
 
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 
 type Call = { url: string; init?: RequestInit };
 

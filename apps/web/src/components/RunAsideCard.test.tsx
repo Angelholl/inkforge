@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import RunAsideCard from './RunAsideCard';
 import type { RunDto } from '@inkforge/shared';
+import { jsonResponse } from '../test/httpStubs';
 
 class FakeEventSource {
   addEventListener(): void {}
@@ -24,14 +25,6 @@ const runs: RunDto[] = [
 type Call = { url: string; init?: RequestInit };
 const calls: Call[] = [];
 let pauseStatus = 200;
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 function installFetchStub() {
   vi.stubGlobal('EventSource', FakeEventSource);
   vi.stubGlobal(

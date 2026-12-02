@@ -3,16 +3,9 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import DashboardPage from './DashboardPage';
+import { jsonResponse } from '../test/httpStubs';
 
 const calls: { url: string; init?: RequestInit }[] = [];
-function jsonResponse(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-    text: async () => JSON.stringify(data),
-  };
-}
 function installFetchStub() {
   vi.stubGlobal(
     'fetch',

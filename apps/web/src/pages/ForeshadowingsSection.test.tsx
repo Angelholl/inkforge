@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ForeshadowingsSection from './ForeshadowingsSection';
+import { jsonResponse } from '../test/httpStubs';
 
 const ROW = {
   id: 'f1',
@@ -12,9 +13,6 @@ const ROW = {
   status: 'open' as const,
 };
 
-function jsonResponse(data: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data) };
-}
 
 let rows: unknown[] = [ROW];
 const calls: Array<{ url: string; init?: RequestInit }> = [];

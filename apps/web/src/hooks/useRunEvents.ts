@@ -34,13 +34,11 @@ export function useRunEvents(runId: string | null): RunLiveState {
             return prev.run ? { ...prev, run: { ...prev.run, status: ev.status } } : prev;
           }
           if (ev.type === 'step.status') {
-            const steps = prev.steps.filter((s) => !(s.step === ev.step && s.attempt === ev.attempt && s.chapterId === prev.steps.find((x) => x.step === ev.step)?.chapterId));
-            // 以 (step, attempt) 唯一化：同键更新
+            // 以 (step, attempt) 唯一化：同键更新，新键追加
             const idx = prev.steps.findIndex((s) => s.step === ev.step && s.attempt === ev.attempt);
             const updated = [...prev.steps];
             if (idx >= 0) updated[idx] = { ...updated[idx], status: ev.status };
-            else steps.push({ id: `${ev.step}-${ev.attempt}-${ev.ts}`, runId: ev.runId, chapterId: '', step: ev.step, attempt: ev.attempt, status: ev.status });
-            void steps;
+            else updated.push({ id: `${ev.step}-${ev.attempt}-${ev.ts}`, runId: ev.runId, chapterId: '', step: ev.step, attempt: ev.attempt, status: ev.status });
             return { ...prev, steps: updated };
           }
           return prev;
