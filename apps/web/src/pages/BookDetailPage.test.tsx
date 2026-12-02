@@ -1797,3 +1797,58 @@ describe('AI 归纳世界观按钮 + dirty 覆盖确认门（DEC-2026-1130-01 C 
     expect(calls.some((c) => c.url.endsWith('/description-suggest'))).toBe(false);
   });
 });
+
+describe('章节摘要展示面（T3-UI）', () => {
+  const SUMMARY_FIXTURE = [{ chapterNo: 1, summary: '第一章摘要正文', beats: ['进镇', '遇阻'], openThreads: ['夜行人的面具'] }];
+
+  function installSummariesStub(items: typeof SUMMARY_FIXTURE) {
+    installFetchStub();
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).endsWith('/api/books/b1/summaries')) return jsonResponse(items);
+        return baseFetch(url, init);
+      }),
+    );
+  }
+
+  function renderPage() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('有摘要章节行显示「有摘要」徽标', async () => {
+    installSummariesStub(SUMMARY_FIXTURE);
+    renderPage();
+    expect(await screen.findByText('有摘要')).toBeTruthy();
+  });
+
+  it('点「查看」展开只读面板：摘要全文 + beats + openThreads', async () => {
+    installSummariesStub(SUMMARY_FIXTURE);
+    renderPage();
+    const views = await screen.findAllByRole('button', { name: '查看' });
+    fireEvent.click(views[0]);
+    expect(await screen.findByText('第一章摘要正文')).toBeTruthy();
+    expect(screen.getByText('进镇')).toBeTruthy();
+    expect(screen.getByText('遇阻')).toBeTruthy();
+    expect(screen.getByText('夜行人的面具')).toBeTruthy();
+  });
+
+  it('无摘要不显徽标；点「查看」显示无摘要空态', async () => {
+    installSummariesStub([]);
+    renderPage();
+    await screen.findAllByRole('button', { name: '查看' }); // 等行渲染（行标题被多元素拆分，文本锚不可用）
+    expect(screen.queryByText('有摘要')).toBeNull();
+    const views = await screen.findAllByRole('button', { name: '查看' });
+    fireEvent.click(views[0]);
+    expect(await screen.findByText('无摘要')).toBeTruthy();
+  });
+});

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
@@ -31,6 +31,10 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
     queryFn: () => api.getRunVersions(latest!.id),
     enabled: showOutput && latest?.status === 'done',
   });
+  // T3-UI：展示面写侧失效点②——pipeline 落章摘要后 run done 即刷（confirm 弹窗路径由 BookDetailPage confirmSummary 承接）
+  useEffect(() => {
+    if (latest?.status === 'done') void queryClient.invalidateQueries({ queryKey: ['summaries', bookId] });
+  }, [latest?.status, queryClient, bookId]);
 
   return (
     <Card className="space-y-3">

@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RunDto } from '@inkforge/shared';
 import { loadConfig } from '../../src/config';
 import { buildApp } from '../../src/app';
+import { openDb } from '../../src/db/open';
+import { upsertChapterSummary } from '../../src/db/repositories/continuity';
 import { createDefaultMockProvider } from '../../src/llm/mock';
 
 const BP = { goal: '推进主线', beats: ['进镇'], mustHaveBeats: [], bannedTopics: [] };
@@ -124,5 +126,42 @@ describe('REST API', () => {
     const apiMiss = await app.inject({ method: 'GET', url: '/api/definitely-not-a-route' });
     expect(apiMiss.statusCode).toBe(404);
     expect(apiMiss.headers['content-type']).toContain('application/json');
+  });
+});
+
+describe('GET /api/books/:bookId/summaries（T3-UI 只读展示面）', () => {
+  let summaryDb: ReturnType<typeof openDb>;
+  let summaryApp: Awaited<ReturnType<typeof buildApp>>;
+  let summaryBookId: string;
+
+  beforeAll(async () => {
+    summaryDb = openDb(path.join(dir, 'summaries-ui.db'));
+    const config = loadConfig({ STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs', INKFORGE_DATA_DIR: dir });
+    summaryApp = await buildApp({ config, provider: createDefaultMockProvider(), db: summaryDb });
+    const created = await summaryApp.inject({ method: 'POST', url: '/api/books', payload: { title: '摘要展示面测试书' } });
+    expect(created.statusCode).toBe(201);
+    summaryBookId = (created.json() as { id: string }).id;
+    // 乱序插入钉升序返回；openThreads 空数组钉展示层空态
+    upsertChapterSummary(summaryDb, { bookId: summaryBookId, chapterNo: 2, summary: '第二章摘要全文', beats: ['入城', '受阻'], openThreads: ['密信来源'] });
+    upsertChapterSummary(summaryDb, { bookId: summaryBookId, chapterNo: 1, summary: '第一章摘要全文', beats: ['出发'], openThreads: [] });
+  });
+
+  afterAll(async () => {
+    await summaryApp.close();
+    summaryDb.close();
+  });
+
+  it('200 全字段：chapterNo/summary/beats/openThreads 按章升序', async () => {
+    const r = await summaryApp.inject({ method: 'GET', url: `/api/books/${summaryBookId}/summaries` });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual([
+      { chapterNo: 1, summary: '第一章摘要全文', beats: ['出发'], openThreads: [] },
+      { chapterNo: 2, summary: '第二章摘要全文', beats: ['入城', '受阻'], openThreads: ['密信来源'] },
+    ]);
+  });
+
+  it('book 不存在 404', async () => {
+    const r = await summaryApp.inject({ method: 'GET', url: '/api/books/no-such-book/summaries' });
+    expect(r.statusCode).toBe(404);
   });
 });

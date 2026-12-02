@@ -228,6 +228,13 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     reply.send(continuityRepo.listForeshadowings(db, bookId));
   });
 
+  // 章节摘要只读展示面（T3-UI 补卡，DEC-2026-1127-02 遗留驳回项）：升序全量三字段纯呈现，无编辑/重确认入口
+  app.get('/api/books/:bookId/summaries', async (req, reply) => {
+    const { bookId } = req.params as { bookId: string };
+    if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
+    reply.send(continuityRepo.listSummaries(db, bookId));
+  });
+
   app.post('/api/books/:bookId/foreshadowings', async (req, reply) => {
     const { bookId } = req.params as { bookId: string };
     if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });

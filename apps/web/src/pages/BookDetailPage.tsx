@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { RefreshCw } from 'lucide-react';
 import { api, apiErrorText } from '../api/client';
@@ -10,6 +10,7 @@ import OutlineTreeSection from './OutlineTreeSection';
 import ForeshadowingsSection from './ForeshadowingsSection';
 import RunAsideCard from '../components/RunAsideCard';
 import ProfileBindBar from '../components/ProfileBindBar';
+import { EmptyState } from '../components/EmptyState';
 import { Badge, Button, Chip } from '../components/ui';
 import { CardHeader } from '../components/Section';
 import { checkboxBase, inputNarrow, selectBase, textareaBase } from '../components/Field';
@@ -330,6 +331,7 @@ function settingRawText(baseSetting: string): string {
 
 export default function BookDetailPage() {
   const { bookId = '' } = useParams();
+  const queryClient = useQueryClient();
   const { data: book, refetch } = useQuery({ queryKey: ['book', bookId], queryFn: () => api.getBook(bookId), refetchInterval: 4000 });
   const { data: profiles } = useQuery({ queryKey: ['style-profiles'], queryFn: api.listStyleProfiles, refetchInterval: 5000 });
   const { data: plotProfiles } = useQuery({ queryKey: ['plot-profiles'], queryFn: api.listPlotProfiles, refetchInterval: 5000 });
@@ -345,6 +347,10 @@ export default function BookDetailPage() {
     queryFn: () => api.listForeshadowings(bookId),
     refetchInterval: 5000,
   });
+  // 章节摘要只读展示面（T3-UI）：无轮询——写侧两处失效点（confirmSummary 成功回调+RunAsideCard run done）
+  const { data: summaries } = useQuery({ queryKey: ['summaries', bookId], queryFn: () => api.listSummaries(bookId) });
+  const summariesByCh = useMemo(() => new Map((Array.isArray(summaries) ? summaries : []).map((s) => [s.chapterNo, s])), [summaries]);
+  const [summaryOpenCh, setSummaryOpenCh] = useState<number | null>(null);
   const [bpFields, setBpFields] = useState<BlueprintTextFields>({ goal: '', beats: '', mustHaveBeats: '', bannedTopics: '' });
   // DEC-2026-1130-03：用户原始草稿快照——扩展永远从快照出发，不被上一轮 AI 输出回喂覆盖
   const userSeedRef = useRef<BlueprintTextFields | null>(null);
@@ -750,6 +756,7 @@ export default function BookDetailPage() {
       setMsg(`第${current.chapterNo}章摘要已生成`);
       void refetch();
       void refetchCharacters();
+      void queryClient.invalidateQueries({ queryKey: ['summaries', bookId] }); // T3-UI：展示面写侧失效点①
     } catch (e) {
       setMsg(`摘要失败：${apiErrorText(e)}`);
     } finally {
@@ -1143,12 +1150,16 @@ export default function BookDetailPage() {
       <section id="sec-chapters" className="scroll-mt-16 rounded-card border border-line bg-surface">
         <CardHeader title="章节" />
         <ul className="space-y-1 p-4">
-          {(book?.chapters ?? []).map((c) => (
+          {(book?.chapters ?? []).map((c) => {
+            const chapterSummary = summariesByCh.get(c.chapterNo);
+            const summaryOpen = summaryOpenCh === c.chapterNo;
+            return (
             <li key={c.id} className="flex flex-wrap items-center gap-3 rounded-ctl border border-line px-3 py-2">
               <span>
                 第{c.chapterNo}章 {c.title}
               </span>
               <Badge tone={c.status === 'done' ? 'ok' : c.status === 'needs_human' ? 'warn' : 'muted'}>{c.status}</Badge>
+              {chapterSummary && <Badge tone="info">有摘要</Badge>}
               {c.isOriginal && (
                 <Button
                   variant="quiet"
@@ -1160,6 +1171,45 @@ export default function BookDetailPage() {
                 >
                   补摘要
                 </Button>
+              )}
+              <Button
+                variant="quiet"
+                tone="primary"
+                size="sm"
+                onClick={() => setSummaryOpenCh(summaryOpen ? null : c.chapterNo)}
+              >
+                {summaryOpen ? '收起' : '查看'}
+              </Button>
+              {summaryOpen && (
+                <div className="w-full space-y-2 border-t border-line pt-2">
+                  {chapterSummary ? (
+                    <>
+                      <div className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{chapterSummary.summary}</div>
+                      <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
+                        <span>节拍：</span>
+                        {chapterSummary.beats.length === 0 ? (
+                          <span className="text-faint">无</span>
+                        ) : (
+                          chapterSummary.beats.map((b) => (
+                            <Chip key={b}>{b}</Chip>
+                          ))
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
+                        <span>伏笔线：</span>
+                        {chapterSummary.openThreads.length === 0 ? (
+                          <span className="text-faint">无</span>
+                        ) : (
+                          chapterSummary.openThreads.map((t) => (
+                            <Chip key={t}>{t}</Chip>
+                          ))
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <EmptyState title="无摘要" hint="点「补摘要」为该章生成摘要" className="py-4" />
+                  )}
+                </div>
               )}
               <Button
                 variant="quiet"
@@ -1196,7 +1246,8 @@ export default function BookDetailPage() {
                 </Button>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       </section>
 

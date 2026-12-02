@@ -62,6 +62,14 @@ import type {
   SettingsImportRefineResult,
 } from '@inkforge/shared';
 
+/** 章节摘要展示面行（T3-UI）：GET /api/books/:bookId/summaries 三字段，行形状沿 server continuity.listSummaries */
+export interface ChapterSummaryDto {
+  chapterNo: number;
+  summary: string;
+  beats: string[];
+  openThreads: string[];
+}
+
 export function resolveApiBase(isDev: boolean): string {
   // 生产=桌面壳 sidecar 服务独占 8788（与 dev 8787 隔离，防误连开发版数据）
   return isDev ? '' : 'http://127.0.0.1:8788';
@@ -253,6 +261,8 @@ export const api = {
   exportBook: (bookId: string, format?: ExportFormat) =>
     req<{ files: string[]; outDir: string }>(`/api/books/${bookId}/export${format ? `?format=${format}` : ''}`, { method: 'POST', body: '{}' }),
   listForeshadowings: (bookId: string) => req<ForeshadowingDto[]>(`/api/books/${bookId}/foreshadowings`),
+  // 章节摘要只读展示面（T3-UI）：升序全量三字段
+  listSummaries: (bookId: string) => req<ChapterSummaryDto[]>(`/api/books/${bookId}/summaries`),
   createForeshadowing: (bookId: string, body: ForeshadowingCreateBody) =>
     req<ForeshadowingDto>(`/api/books/${bookId}/foreshadowings`, { method: 'POST', body: JSON.stringify(body) }),
   updateForeshadowing: (bookId: string, foreshadowingId: string, body: ForeshadowingUpdateBody) =>
