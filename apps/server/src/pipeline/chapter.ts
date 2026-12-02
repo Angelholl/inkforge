@@ -11,6 +11,7 @@ import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
 import type { AssembledPrompt } from '../context/assembler';
 import { appendPromptSnapshot } from '../db/repositories/contracts';
+import { runTailReconcile } from '../contract/reconcile';
 import type { AppConfig } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
@@ -549,7 +550,7 @@ export async function runChapterPipeline(
       runsRepo.markStep(db, inflightRef.current!.id, { status: 'failed', endedAt: now(), error: (e as Error).message });
       inflightRef.current = null;
     }
-    return finalize(db, chapter.id, best, args, emit, degraded);
+    return finalize(db, chapter.id, best, args, emit, degraded, config);
   } catch (e) {
     const err = e as Error;
     if (inflightRef.current) {
@@ -575,7 +576,8 @@ function finalize(
   best: { id: string; overall: number },
   args: { runId: string; bookId: string; chapterNo: number },
   emit: (e: RunEvent) => void,
-  degraded?: RunOutcome['degraded'],
+  degraded: RunOutcome['degraded'] | undefined,
+  config: AppConfig,
 ): RunOutcome {
   // 幂等：同章已有 finalize 行则复用（不重 appendStep，消除重入 UNIQUE 冲突）
   const existingFin = runsRepo.listSteps(db, args.runId).find((s) => s.chapterId === chapterId && s.step === 'finalize');
@@ -597,6 +599,8 @@ function finalize(
   emit({ type: 'step.status', runId: args.runId, chapterNo: args.chapterNo, step: 'finalize', attempt: finAttempt, status: 'done', ts: now() });
   // run 层语义：本章处理完毕即 done（降档信息由版本 params.degraded 承载）
   emit({ type: 'run.status', runId: args.runId, status: 'done', ts: now() });
+  // G1 对账钩子（章程 §4 每 run 尾；影子侧零侵入）：runTailReconcile 内部吞错，失败不炸主路径
+  runTailReconcile(db, config, args.runId);
   const rounds = runsRepo.listSteps(db, args.runId).filter((s) => s.chapterId === chapterId && s.step === 'rewrite' && s.status === 'done').length;
   return { status: 'done', finalVersionId: best.id, rounds, ...(degraded ? { degraded } : {}) };
 }

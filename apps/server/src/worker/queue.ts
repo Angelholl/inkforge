@@ -5,6 +5,7 @@ import { backupBook } from '../db/backup';
 import { getRun, resumePoint, updateRunStatus, takeoverStaleSteps } from '../db/repositories/runs';
 import { getChapter, setChapterStatus } from '../db/repositories/chapters';
 import { runChapterPipeline } from '../pipeline/chapter';
+import { maybeRunDailyReconcile } from '../contract/reconcile';
 import { ensureMandateBeat } from '../pipeline/mandate';
 import { runPolishChapter } from '../pipeline/polish';
 import { keepSystemAwake } from '../power';
@@ -30,6 +31,7 @@ export async function runQueueLoop(deps: QueueDeps, signal?: AbortSignal): Promi
   for (;;) {
     if (signal?.aborted) return;
     takeoverStaleSteps(db, staleMs); // 周期性接管死亡 worker 的 inflight 步
+    maybeRunDailyReconcile(db, deps.config); // G1 每日对账（D4：DB day 锚+60s 节流；内部吞错）
     const row = db
       .prepare("SELECT id FROM runs WHERE status IN ('queued','running') ORDER BY created_at, rowid LIMIT 1")
       .get() as { id: string } | undefined;
