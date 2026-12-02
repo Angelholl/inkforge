@@ -13,14 +13,14 @@ export function ensureContractVersion(db: Database, input: { bookId: string; has
   return { id: row!.id, created: false };
 }
 
-/** 影子快照落库（只读旁路的写点；不进交付，对账用章程 §4）。 */
+/** 影子快照落库（只读旁路的写点；不进交付，对账用章程 §4）。幂等锚 0019 UNIQUE(version_id)：同版本重复写保旧（先例 ensureContractVersion）。 */
 export function appendPromptSnapshot(
   db: Database,
   input: { runId: string; bookId: string; chapterId: string; versionId: string; step: 'draft' | 'rewrite'; systemText: string; userText: string; slotReport: AssembledPrompt['slotReport'] },
 ): void {
   const id = randomUUID();
   db.prepare(
-    'INSERT INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    'INSERT OR IGNORE INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
   ).run(
     id,
     input.versionId,

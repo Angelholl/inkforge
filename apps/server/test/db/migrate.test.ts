@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../../src/db/open';
 import { migrate } from '../../src/db/migrate';
+import { appendPromptSnapshot } from '../../src/db/repositories/contracts';
 
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-mig-'));
@@ -30,7 +31,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     const indexes = (
       db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?)").all(
         'idx_chapter_versions_chapter',
@@ -89,7 +90,7 @@ describe('migrate', () => {
     db.exec('ALTER TABLE runs DROP COLUMN contract_hash');
     db.pragma('user_version = 2');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     expect(snapshot()).toEqual(before);
     expect(db.prepare("SELECT name FROM pragma_table_info('books') WHERE name = 'outline'").all()).toHaveLength(1);
 
@@ -101,7 +102,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     const newTables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('outline_nodes','imitation_profiles')").all() as Array<{ name: string }>)
       .map((r) => r.name)
       .sort();
@@ -140,7 +141,7 @@ describe('migrate', () => {
     const before = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     db.pragma('user_version = 4');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     const after = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     expect(after).toEqual(before);
     expect((db.prepare("SELECT kind FROM runs WHERE id = 'r5'").get() as { kind: string }).kind).toBe('pipeline');
@@ -167,7 +168,7 @@ describe('migrate', () => {
     db.prepare("INSERT INTO books(id, title, style_profile_id, created_at, updated_at) VALUES('b10','书十', 'p-legacy', ?, ?)").run(now, now);
     db.pragma('user_version = 9');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     // 0017 列已删：回填行仅三键可读（DEC-2026-1129-01④）
     const bound = db.prepare("SELECT profile_id, is_primary, dims_json FROM book_style_profiles WHERE book_id = 'b10'").get() as {
       profile_id: string;
@@ -209,7 +210,7 @@ describe('migrate', () => {
     db.prepare("INSERT INTO book_style_profiles(book_id, profile_id, is_primary, dims_json, created_at) VALUES('b11','p-old',1,'{\"语言与描写\":\"p-old\"}',?)").run(now);
     db.pragma('user_version = 10');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     // 0011 加列 → 0017 删列：终态无 weights_json
     expect(db.prepare("SELECT name FROM pragma_table_info('book_style_profiles') WHERE name = 'weights_json'").all()).toHaveLength(0);
     // 存量绑定行升级后完整可读（dims_json 原文保留）
@@ -228,7 +229,7 @@ describe('migrate', () => {
     const dir = tmpDir();
     const db = openDb(path.join(dir, 'inkforge.db'));
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     const newTables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contract_versions','prompt_snapshots')").all() as Array<{ name: string }>)
       .map((r) => r.name)
       .sort();
@@ -259,7 +260,7 @@ describe('migrate', () => {
     const before = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     db.pragma('user_version = 17');
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(18);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
     const after = db.prepare('SELECT id, book_id, mode, chapter_scope_json, created_at FROM runs ORDER BY id').all();
     expect(after).toEqual(before);
     expect((db.prepare("SELECT contract_hash FROM runs WHERE id = 'r18'").get() as { contract_hash: string | null }).contract_hash).toBeNull();
@@ -269,6 +270,89 @@ describe('migrate', () => {
     ).toEqual(['idx_contract_versions_book', 'idx_prompt_snapshots_run']);
 
     db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('0019 reconcile_log + prompt_snapshots 幂等锚：user_version=19 且迁移物在场；v18 旧库升级快照去重防御 intact', () => {
+    const dir = tmpDir();
+    const db = openDb(path.join(dir, 'inkforge.db'));
+    migrate(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    // 表 + 三索引在场
+    expect(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='reconcile_log'").all(),
+    ).toHaveLength(1);
+    const indexes = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?, ?)").all(
+        'idx_reconcile_log_daily',
+        'idx_reconcile_log_created',
+        'idx_prompt_snapshots_version',
+      ) as Array<{ name: string }>
+    )
+      .map((r) => r.name)
+      .sort();
+    expect(indexes).toEqual(['idx_prompt_snapshots_version', 'idx_reconcile_log_created', 'idx_reconcile_log_daily']);
+    // 锚行为预演（迁移后新库）：同 version_id 重复写，INSERT OR IGNORE 保旧
+    appendPromptSnapshot(db, {
+      runId: 'r-pre', bookId: 'b-pre', chapterId: 'c-pre', versionId: 'v1', step: 'draft',
+      systemText: '旧文', userText: 'u', slotReport: [],
+    });
+    appendPromptSnapshot(db, {
+      runId: 'r-pre', bookId: 'b-pre', chapterId: 'c-pre', versionId: 'v1', step: 'draft',
+      systemText: '新文本', userText: 'u', slotReport: [],
+    });
+    expect((db.prepare("SELECT COUNT(*) AS n FROM prompt_snapshots WHERE version_id = 'v1'").get() as { n: number }).n).toBe(1);
+    expect((db.prepare("SELECT system_text FROM prompt_snapshots WHERE version_id = 'v1'").get() as { system_text: string }).system_text).toBe('旧文');
+
+    // 模拟 v18 旧库（用第二只干净库，避开上方锚预演行混入去重窗口）：注入含异常重复行的快照数据，移除 0019 增量物，回拨后重迁验证去重防御
+    const now = new Date().toISOString();
+    const db2 = openDb(path.join(dir, 'inkforge-v18.db'));
+    migrate(db2);
+    db2.prepare("INSERT INTO books(id, title, created_at, updated_at) VALUES('b19','书十九',?,?)").run(now, now);
+    db2.prepare(
+      "INSERT INTO runs(id, book_id, mode, chapter_scope_json, created_at) VALUES('r19','b19','generate','{\"from\":1,\"to\":1}',?)",
+    ).run(now);
+    db2.prepare("INSERT INTO chapters(id, book_id, chapter_no, created_at) VALUES('c19','b19',1,?)").run(now);
+    db2.prepare(
+      "INSERT INTO chapter_versions(id, chapter_id, kind, content, word_count, run_id, created_at) VALUES('v1','c19','draft','正文',2,'r19',?)",
+    ).run(now);
+    db2.prepare(
+      "INSERT INTO chapter_versions(id, chapter_id, kind, content, word_count, run_id, created_at) VALUES('v2','c19','draft','正文二',3,'r19',?)",
+    ).run(now);
+    // 先移除 0019 增量物（v18 态无 UNIQUE 锚），再注入含异常重复行的快照
+    db2.exec('DROP TABLE reconcile_log');
+    db2.exec('DROP INDEX IF EXISTS idx_reconcile_log_daily');
+    db2.exec('DROP INDEX IF EXISTS idx_reconcile_log_created');
+    db2.exec('DROP INDEX IF EXISTS idx_prompt_snapshots_version');
+    db2.prepare(
+      "INSERT INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES('s1','v1','r19','b19','c19','draft','原文','u','[]',?)",
+    ).run(now);
+    db2.prepare(
+      "INSERT INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES('s3','v2','r19','b19','c19','draft','原文三','u','[]',?)",
+    ).run(now);
+    db2.prepare(
+      "INSERT INTO prompt_snapshots(id, version_id, run_id, book_id, chapter_id, step, system_text, user_text, slot_report_json, created_at) VALUES('s2','v1','r19','b19','c19','draft','重复','u','[]',?)",
+    ).run(now);
+    const snapshotsBefore = db2.prepare('SELECT id, version_id, system_text FROM prompt_snapshots ORDER BY rowid').all();
+    db2.pragma('user_version = 18');
+    migrate(db2);
+    expect(db2.pragma('user_version', { simple: true })).toBe(19);
+    expect(
+      (db2.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='reconcile_log'").all() as Array<{ name: string }>).map((r) => r.name),
+    ).toEqual(['reconcile_log']);
+    expect(
+      (db2.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN (?, ?, ?)").all('idx_reconcile_log_daily', 'idx_reconcile_log_created', 'idx_prompt_snapshots_version') as Array<{ name: string }>).map((r) => r.name).sort(),
+    ).toEqual(['idx_prompt_snapshots_version', 'idx_reconcile_log_created', 'idx_reconcile_log_daily']);
+    // runs/chapter_versions 数据 intact
+    expect(db2.prepare("SELECT id FROM runs WHERE id = 'r19'").all()).toHaveLength(1);
+    expect(db2.prepare("SELECT id FROM chapter_versions WHERE run_id = 'r19' ORDER BY id").all()).toHaveLength(2);
+    // 快照去重保首弃 s2，恰为快照集 ['s1','s3']，s1 原文 intact
+    expect((db2.prepare('SELECT id FROM prompt_snapshots ORDER BY id').all() as Array<{ id: string }>).map((r) => r.id)).toEqual(['s1', 's3']);
+    expect((db2.prepare("SELECT system_text FROM prompt_snapshots WHERE id = 's1'").get() as { system_text: string }).system_text).toBe('原文');
+    expect(snapshotsBefore).toHaveLength(3); // 迁移前确为三行（含异常重复行）
+
+    db.close();
+    db2.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
