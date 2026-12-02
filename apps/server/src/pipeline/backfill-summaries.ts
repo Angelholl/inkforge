@@ -26,7 +26,7 @@ export async function runBackfillSummaries(
   deps: { db: Database; provider: LlmProvider; config: AppConfig; log: (s: string) => void },
   input: { bookId: string; from: number; to: number; force: boolean },
 ): Promise<{ exitCode: number }> {
-  const { db, provider, config, log } = deps;
+  const { db, log } = deps;
   let exitCode = 0;
   const existing = new Set(listSummaries(db, input.bookId).map((s) => s.chapterNo));
   for (let no = input.from; no <= input.to; no++) {

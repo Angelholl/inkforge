@@ -156,7 +156,7 @@ export function renderContinuationStyleBlock(input: { styleRulesText?: string; f
   }
   if ((input.freqTerms?.length ?? 0) > 0) {
     const lines = input.freqTerms!.slice(0, 5).map((t) => `· ${t.term}：${t.note}`);
-    let accLines: string[] = [];
+    const accLines: string[] = [];
     for (const cand of lines) {
       if (['【高频词提醒】', ...accLines, cand].join('\n').length > LANDING_POOL_BUDGET_CHARS && accLines.length > 0) break;
       accLines.push(cand);
@@ -208,7 +208,7 @@ export function renderTaskSummaryBlock(input: { mustHaveBeats: BeatRequirement[]
   if ((input.freqTerms?.length ?? 0) > 0) {
     // Task-07【高频词提醒】恒末位：取前 5 条逐行，贪心预算复用 LANDING_POOL_BUDGET_CHARS（已收 ≥1 行后超预算即停，同显性词池手法）
     const lines = input.freqTerms!.slice(0, 5).map((t) => `· ${t.term}：${t.note}`);
-    let accLines: string[] = [];
+    const accLines: string[] = [];
     for (const cand of lines) {
       if (['【高频词提醒】', ...accLines, cand].join('\n').length > LANDING_POOL_BUDGET_CHARS && accLines.length > 0) break;
       accLines.push(cand);
