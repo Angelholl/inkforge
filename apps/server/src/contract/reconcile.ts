@@ -58,9 +58,10 @@ export function runDailyReconcile(db: Database, config: AppConfig): 'inserted' |
         acc.snapshotCount += c.snapshotCount;
         acc.versionCount += c.versionCount;
         acc.legalMissingCount += c.legalMissingCount;
+        acc.missingCount += c.missingCount;
         return acc;
       },
-      { snapshotCount: 0, versionCount: 0, legalMissingCount: 0 } as { snapshotCount: number; versionCount: number; legalMissingCount: number },
+      { snapshotCount: 0, versionCount: 0, legalMissingCount: 0, missingCount: 0 } as { snapshotCount: number; versionCount: number; legalMissingCount: number; missingCount: number },
     );
     const driftMissing = sum.versionCount - sum.snapshotCount - sum.legalMissingCount;
     const samples = listRecentContractVersions(db, DAILY_SAMPLE_LIMIT);
