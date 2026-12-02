@@ -7,7 +7,3 @@ export const METHOD_SLOT_TEXT = `【本章写法要点】
 - 钩子：章尾留改变下一章前提的钩子（新威胁/新信息/关系变化/未决抉择任一），禁空悬。
 - 对话与动作推动剧情：关键信息走现场，少长独白与静态心理铺陈。
 - 灌水警报：不重复已交代信息，不写无关场景；拿不准的展开宁可保守后移。`;
-
-export function renderMethodSlot(): string {
-  return METHOD_SLOT_TEXT;
-}

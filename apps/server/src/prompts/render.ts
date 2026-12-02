@@ -113,7 +113,15 @@ export function renderQcTask(): string {
   ].join('\n');
 }
 
-/** 正向修法句映射（DEC-2026-1202-01 卡 DG1）：kind→改写方向；未知 kind → 空串。kind 枚举与 rewrite 侧五禁令对齐。 */
+/** 正向修法问题域枚举（DEC-2026-1202-01 卡 DG1；code-review 收口单源化）：五禁令源自 L0 机械命中（套话/复文/脚本/缩水/防抄），kind 真值源在此单一维护。 */
+export type PositiveFixKind = 'cliche' | 'echo' | 'script' | 'shrink' | 'fewshot';
+
+export const POSITIVE_FIX_KINDS: readonly PositiveFixKind[] = ['cliche', 'echo', 'script', 'shrink', 'fewshot'];
+
+/** rewrite taskInstruction 输出锚串（code-review 收口）：渲染模板与追加定位共用，防文案改动静默失锚。 */
+export const OUTPUT_ANCHOR = '直接输出';
+
+/** 正向修法句映射（DEC-2026-1202-01 卡 DG1）：kind→改写方向；未知 kind → 空串。 */
 export function renderPositiveFixHint(kind: string): string {
   switch (kind) {
     case 'cliche':
@@ -123,10 +131,8 @@ export function renderPositiveFixHint(kind: string): string {
     case 'script':
       return '展开成现场：动作+对话+感官，让读者看到而非被告知';
     case 'shrink':
-    case 'shrinkGuard':
       return '砍静态描写与重复心理，保留推进剧情的句';
     case 'fewshot':
-    case 'fewShotGuard':
       return '范例只取腔调与尺度，内容走本章自己的事';
     default:
       return '';

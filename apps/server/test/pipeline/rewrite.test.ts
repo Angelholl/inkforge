@@ -165,9 +165,7 @@ describe('renderPositiveFixHint 正向修法映射（DEC-2026-1202-01 卡 DG1）
     expect(renderPositiveFixHint('echo')).toBe('改为推进新信息或新变化，删与前文重复处');
     expect(renderPositiveFixHint('script')).toBe('展开成现场：动作+对话+感官，让读者看到而非被告知');
     expect(renderPositiveFixHint('shrink')).toBe('砍静态描写与重复心理，保留推进剧情的句');
-    expect(renderPositiveFixHint('shrinkGuard')).toBe(renderPositiveFixHint('shrink'));
     expect(renderPositiveFixHint('fewshot')).toBe('范例只取腔调与尺度，内容走本章自己的事');
-    expect(renderPositiveFixHint('fewShotGuard')).toBe(renderPositiveFixHint('fewshot'));
   });
 
   it('未知 kind → 空串', () => {
@@ -176,7 +174,7 @@ describe('renderPositiveFixHint 正向修法映射（DEC-2026-1202-01 卡 DG1）
 });
 
 describe('appendPositiveFixHint：major finding 的 taskInstruction 追加改写方向（DEC-2026-1202-01 卡 DG1）', () => {
-  const guards = { clicheFix: '套话禁令。', echoFix: '', scriptFix: '', shrinkGuardFix: '缩水禁令。', fewShotGuard: '' };
+  const guards = { cliche: '套话禁令。', echo: '', script: '', shrink: '缩水禁令。', fewshot: '' };
 
   it('① 存在 major + 禁令句在场 → 追加一句「改写方向：」+ 对应正向修法', () => {
     const out = appendPositiveFixHint('前段指令；套话禁令。直接输出修订正文。', [f('minor'), f('major')], guards);
@@ -190,9 +188,14 @@ describe('appendPositiveFixHint：major finding 的 taskInstruction 追加改写
     expect(appendPositiveFixHint(ins, [f('minor')], guards)).toBe(ins);
   });
 
-  it('③ major 在场但无任何禁令句 → 原文原样返回（每 finding 至多一条、无锚不追加）', () => {
+  it('③ major 在场但无任何禁令句 → 原文原样返回（每轮至多一条）', () => {
     const ins = '前段指令。直接输出修订正文。';
-    const empty = { clicheFix: '', echoFix: '', scriptFix: '', shrinkGuardFix: '', fewShotGuard: '' };
+    const empty = { cliche: '', echo: '', script: '', shrink: '', fewshot: '' };
     expect(appendPositiveFixHint(ins, [f('major')], empty)).toBe(ins);
+  });
+
+  it('④ major+禁令在场但无「直接输出」锚 → 尾部追加（方向句仍保证在场）', () => {
+    const out = appendPositiveFixHint('前段指令；套话禁令。', [f('major')], guards);
+    expect(out.endsWith(`改写方向：${renderPositiveFixHint('cliche')}`)).toBe(true);
   });
 });

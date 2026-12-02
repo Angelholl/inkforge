@@ -12,7 +12,7 @@ import { assembleContext, draftSlots } from '../context/assembler';
 import type { AppConfig } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
-import { renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderPositiveFixHint, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock } from '../prompts/render';
+import { OUTPUT_ANCHOR, POSITIVE_FIX_KINDS, renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderPositiveFixHint, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock, type PositiveFixKind } from '../prompts/render';
 import { loadCliches, loadLandingWords, runL0Checks } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
@@ -31,32 +31,26 @@ import { runSummarizeStep } from './summarize';
 
 const CLIQUES_PATH = process.env.INKFORGE_CLIQUES_PATH ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '../../config/quality/cliches.default.txt');
 
-/** 正向修法 kind 探测次序（DEC-2026-1202-01 卡 DG1）：与 rewrite 侧五禁令一一对应，取首个在场的禁令句。 */
-const POSITIVE_FIX_KIND_ORDER = ['cliche', 'echo', 'script', 'shrink', 'fewshot'] as const;
-
 /**
- * rewrite taskInstruction 正向修法追加（DEC-2026-1202-01 卡 DG1）：
- * 仅当 findings 存在 major（top major finding）且至少一条既有禁令句在场时，在该禁令区之后追加一句「改写方向：」+renderPositiveFixHint(kind)；每 finding 至多一条。
- * 无 major、无禁令句可锚或映射为空串 → 原文原样返回（零污染回归）。
+ * rewrite taskInstruction 正向修法追加（DEC-2026-1202-01 卡 DG1；code-review 收口裁决）：
+ * 语义=「实质问题在场 + L0 机械命中问题域」时给改写方向——五禁令源自 L0 机械命中（套话/复文/脚本/缩水/防抄），
+ * 毛颖调研 #6 在墨炉侧的正当落地形态：Finding 无 kind 字段、QC 七维与写法级方向句不同构，
+ * 硬按 finding/dimension 映射会稀疏退化，故按 POSITIVE_FIX_KINDS 取首个在场禁令的域，方向句与禁令成对出现。
+ * 条件：存在 major finding（rewrite 本身 findings 驱动，major=实质问题）+ 首个在场禁令。
+ * 追加位置=「直接输出」锚前（禁令区之后）；无锚时尾部追加（方向句仍保证在场）；
+ * 无 major、无在场禁令或映射空串 → 原文原样返回（零污染回归）。
  */
 export function appendPositiveFixHint(
   taskInstruction: string,
   findings: readonly Finding[],
-  guards: { clicheFix: string; echoFix: string; scriptFix: string; shrinkGuardFix: string; fewShotGuard: string },
+  guards: Record<PositiveFixKind, string>,
 ): string {
   if (!findings.some((f) => f.severity === 'major')) return taskInstruction;
-  const fired: Record<(typeof POSITIVE_FIX_KIND_ORDER)[number], string> = {
-    cliche: guards.clicheFix,
-    echo: guards.echoFix,
-    script: guards.scriptFix,
-    shrink: guards.shrinkGuardFix,
-    fewshot: guards.fewShotGuard,
-  };
-  const kind = POSITIVE_FIX_KIND_ORDER.find((k) => fired[k] !== '');
+  const kind = POSITIVE_FIX_KINDS.find((k) => guards[k] !== '');
   if (!kind) return taskInstruction;
   const hint = renderPositiveFixHint(kind);
   if (!hint) return taskInstruction;
-  const anchor = taskInstruction.indexOf('直接输出');
+  const anchor = taskInstruction.indexOf(OUTPUT_ANCHOR);
   if (anchor < 0) return `${taskInstruction}改写方向：${hint}`;
   return `${taskInstruction.slice(0, anchor)}改写方向：${hint}${taskInstruction.slice(anchor)}`;
 }
@@ -434,7 +428,7 @@ export async function runChapterPipeline(
           ? `仅修复所列问题，其余内容保持原样；输出前清点正文字数，必须落在 ${Math.round(targetChars * 0.9)}-${Math.round(targetChars * 1.1)} 字之间（绝对上限 ${Math.round(targetChars * 1.2)} 字）；${shrinkGuardFix}章尾不得与前文章尾段落复现；${fewShotGuard}${echoFix}${scriptFix}${clicheFix}${landingPreserve}直接输出修订后的完整章节正文。`
           : `按硬规则与蓝图整章重写，消除全部所列问题；输出前清点正文字数，必须落在 ${Math.round(targetChars * 0.9)}-${Math.round(targetChars * 1.1)} 字之间（绝对上限 ${Math.round(targetChars * 1.2)} 字）；${shrinkGuardFix}章尾不得与前文章尾段落复现；${fewShotGuard}${echoFix}${scriptFix}${clicheFix}${landingPreserve}直接输出完整章节正文。`,
         l1.findings,
-        { clicheFix, echoFix, scriptFix, shrinkGuardFix, fewShotGuard },
+        { cliche: clicheFix, echo: echoFix, script: scriptFix, shrink: shrinkGuardFix, fewshot: fewShotGuard },
       );
       const taskText = renderRewrite({ findings: l1.findings, taskInstruction }) + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
       const rwSlots =
