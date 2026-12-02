@@ -1198,3 +1198,18 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **后续纪律（本批起）：** ①每卡验收前 `git log --oneline -5` 重验基线（并行车道新提交=基线漂移须重跑全量）；②W-B 派卡前对 fb-f1 合入态重锚 assembler/config（BUDGETS_DRAFT 十三键/slotReport 形状）；③执行卡派发提示词加「写集外红测=车道噪声先 git log 核对，停报勿越界」条款。
 
 **G1-A 卡面勘误注记：** 卡面写 toBe(19)=8 处实为 10 处——2 处系新用例自身断言（卡面内部口径不一致非漏盘，执行者如实申报）。
+
+## DEC-2026-1203-05 无人值守批次执行留痕：全串行队列十卡落地（2026-12-03）
+
+**范围：** unattended-authorization-1203 队列全清（W-A→W-B→T3-UI→RU-UI→HY-WEB→HY-SRV→L2-A→L2-B→L2-C 九提交十卡，ce551ad..8c1bcbb 共 10 commits，积存未推未发版）。
+
+**通道事实：** opencode hy4-free（owner 令免费范围内派发）完成 W-A（断链一次）/W-B/T3-UI 红测试段；T3 中途+RU-UI 前后 free 链四模型全限（hy4/deepseek/mimo Free usage limit、glm 下架）→ 按 dispatch-discipline CHAIN_EXHAUSTED 条款主审兜底亲执 T3 实现、RU-UI 全卡、HY-WEB/HY-SRV/L2-A/L2-B/L2-C 全卡。
+
+**关键裁决（验收期修正分工内）：**
+1. 97e16f8 直修残留编译断点（daily sum 缺 missingCount）→ 一行级直修 7e75ddc，前后红绿留痕；上批「typecheck 绿」声称与实态不符（cca9434 同型第二次）——**后续直修提交 verify 行必须亲跑 typecheck 全仓**。
+2. L2-C 调试教训：draft 方法论块（stable 槽）落 systemText 非 userText——GUI 断言锚错位消耗一轮，先查 assembler stable/volatile 分流再写断言。
+3. IAB 标签页事件管线中途整体失活（对照既有按钮亦无响应）→ 关标签重开即恢复；环境故障勿先入应用缺陷归因。
+
+**终账：** server 967 / web 272 / shared 域类型扩展；lint/typecheck/deadcode 全绿零新增；GUI 黑盒已验（T3 三点+RU 四点，截图 gui-test-screenshots/）；迁移 0021 冒烟 200。
+
+**开放（挂账 owner）：** 全部提交积存待 owner 回来统一 push+发版（DEC-1203-03#3）；L2 flag-on 实验参数汇总表 G2 前追认；G1③ 计时=owner 实跑起；资产类三项仍不动。
