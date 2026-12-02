@@ -1162,3 +1162,11 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **挂账清单：** 【G1 门硬前置】对账生产化卡（定时对账任务+快照幂等锚/崩溃窗口容忍——G1③「零漂移连续 3 天」无此卡即空读数）；【owner 待裁】章程 §2 边界句（源级回落≠编译器兜底）；【backlog】deleteBook 补两新表清理、routes 钉版样板收拢（⑤层编排时）、测试夹具共享化、ContractSourceError source union、draft 侧 pickBudgetProfile 接线（③层）、open.test.ts 首用例标题陈旧（写 13 实 18）、#1 worldview 摘要化=L1 第二阶段（另起小计划，plot/spectrum 行协议范式可复用）。
 
 **下一步：** ① L1 第二阶段（#1 worldview 摘要化）；② G1 前置对账卡；③ owner 实测点位（flag on 起服 POST run 看 contract_hash 钉版+GET contracts 查询面——两 flag 缺省 off 对 owner 现行使用零影响，实测随时可做）。
+
+## DEC-2026-1203-02 章程 §2 边界句裁决：修正文版落地+回落白名单设立（2026-12-03）
+
+**拍板：** owner 选修正文版（AskUserQuestion 三选：修正文版/原草案版/不修订章程，首轮呈报未答本轮重新呈报后拍板）。§2 契约编译错行后增边界句「源级回落≠编译器兜底」（三条件：(a) 章程末回落白名单登记含管线同式锚点 path:line，白名单外即违宪；(b) 回落末端以 ContractSourceError 收口禁 undefined/内置默认向量；(c) 回落方向收窄而非放宽，管线末端 undefined 容错不得镜像入编译器）+ 章程新设 §8 源级回落白名单，首条=voice 两步回落链（collect.ts:32-44 ↔ chapter.ts:169-187）。白名单增删=规则变更，须 owner 拍板。code-review 检查项=核 (a)(b)(c) 三条。
+
+**critic 评议留痕：** decision-critic 立场=修正后赞同，对原草案出 [HIGH_RISK_OBJECTION]（「复刻管线语义」无白名单封口=为未来任意兜底开制度性缺口；「计划文档列明」约束力不足——计划文档随卡归档后不可检索比对，code-review 无固定真值源），主审采纳。采纳修正文后异议消。替代方案「改代码消灭回落」critic+主审双否：与生产链分叉致契约 hash 失真，违反 DEC-2026-1203-01「复刻 chapter.ts:136-185」拍板前提。事实抽查复核：collect.ts 两步回落末端 throw 在场、chapter.ts 生产链 undefined 容错与编译器方向差异属实。
+
+**同批环境留痕：** hy4 限时通道节已自 dispatch-discipline skill 删除（2026-12-02 到期次日义务，含两处悬空交叉引用清理）；回切演练=dispatch_guard --check 实测 exit 2 正确报「已超窗回 ZCode Agent 通道」（TICKS C-20261203-0117 + 一体命令 BACKUP-BASELINE-REFRESHED，HARD=0）。
