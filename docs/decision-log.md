@@ -1186,3 +1186,15 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 8. **G1③ 计时起点注记（主审操作细节）**：对账零漂移 3 天实读数须真实影子流量，无人值守期以隔离库合成 run 验证定时器与读数形态（不碰主库、不烧 owner 端点配额长跑），正式计时自 owner 回来实跑起。
 
 **验收纪律不变项：** 派卡/验收全流程守 dispatch-discipline；GUI 卡提交信息注明验证状态；切流类操作（真灰度/发版）零授权；owner 在场条件齐时门过留痕格式=「DEC-2026-1203-03 条件式预拍板第 N 门，清单逐项证据见 <路径>」。
+
+## DEC-2026-1203-04 并行车道撞基线事故与 G1-A 停报裁决（2026-12-03）
+
+**事件：** G1-A 执行卡全量环红 2 例（settings-import.test.ts 两例 expected 502 to be 200）合规停报。主审按 systematic-debugging 四阶段根因定位：**非环境非本卡缺陷，系并行车道碰撞**——C7 精炼引擎卡（DEC-2026-1126-10 批，另一会话车道）于 01:38:54 提交 eaa54bd 至 master（在 L1 批 454635d 收口后 36 分钟），按 T7 钉死口径把 refine 失败语义改为「不重试不降级不跨段合并」，同步改 refine.test.ts 101 行，但卡面边界外两枚 http 断言明知沿用旧重试语义而未触碰（其 commit message 留痕「按卡面边界未触碰」）。时间线自洽实证：454635d 时点 refine.ts:98 存在 attempt<2 重试（L1 收口 898/898 为真）。
+
+**裁决（验收期修正分工：测试小改主审直修）：** 两枚测试对齐 T7 现行口径（502+reason 精确钉值 refine-map-failed: segment 3/4 / refine-map-empty: segment 2/4，标题同步改写防「标题陈述旧行为」陈旧复发），d8f941c；G1-A 四文件验收过（exec 契约判读+偏差申报复核+主审亲跑验证链：lint/typecheck 零错+定向 9/9+全量 899/899）commit 0e57c82。
+
+**多车道拓扑（现场取证 01:47）：** master=eaa54bd（C7 车道，01:38）；**fb-f1 分支活跃**（bf8231d 01:41 FB-F1-1 FREQTERMS 30 字下限+缺口重试、3e17086 01:46 FB-F1-2 高频词独立常注槽 renderFreqTermsBlock 与 draftSlots 装配）——与 W-B 卡写集（config.ts/assembler.ts）语义相关；reflog 证实 G1-A executor stash/pop 无越权。
+
+**后续纪律（本批起）：** ①每卡验收前 `git log --oneline -5` 重验基线（并行车道新提交=基线漂移须重跑全量）；②W-B 派卡前对 fb-f1 合入态重锚 assembler/config（BUDGETS_DRAFT 十三键/slotReport 形状）；③执行卡派发提示词加「写集外红测=车道噪声先 git log 核对，停报勿越界」条款。
+
+**G1-A 卡面勘误注记：** 卡面写 toBe(19)=8 处实为 10 处——2 处系新用例自身断言（卡面内部口径不一致非漏盘，执行者如实申报）。
