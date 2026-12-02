@@ -1087,3 +1087,27 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 4. **素材台账 vs 墨炉伏笔系统对位调研**挂 backlog（毛颖锚句登记/指定回收处/状态机 vs 墨炉 foreshadow b6f1ec3）。
 
 **敏感纪律：** 分析件与成品正文含露骨内容，主会话不整读；内容级取证走 sensitive-handler/骨架通道；装配侧基线（SH 取证卡）与产出侧基线（本件）互补。
+
+## DEC-2026-1202-06 确定收益批验收收口：DG1/DG2 验收+双轴评审+四裁决（2026-12-02）
+
+**收口：** 四提交推清至 33ec7ca（16e19a5 DG2 methodSlot → cfc4242 DG1 正向核对表/修法 → 149bc21 评审收口修正 → 33ec7ca docs 归档）。验证链：typecheck 零错+870/870 全绿+冒烟 8787 正常+安全面零新增（零依赖变更）。code-review 双轴（Standards/Spec）并行已跑，发现全处置。
+
+**裁决四条：**
+1. **Spec 疑点 1 驳回改法、保留现行取法**：评审建议按 top major finding 取 hint——核实 Finding 无 kind 字段（{dimension,severity,quote,comment}），QC 七维（设定一致/人物一致/情节推进/文风贴合/节奏/结尾钩子/重复度）与五禁令（L0 机械命中：套话/复文/脚本/缩水/防抄）不同构，硬映射稀疏退化。毛颖 #6 在墨炉侧正当落地=按 L0 命中域取方向（禁令+方向成对）；条件=存在 major（findings 驱动 rewrite，major=实质问题）+首个在场禁令。语义已写实进 appendPositiveFixHint docblock。
+2. Spec 疑点 2 采纳：注释矛盾修准确+补 anchor<0 尾部追加用例（+1=870）。
+3. Standards #1/#2/#4 采纳：renderMethodSlot 死转发删除（assembler 直用 METHOD_SLOT_TEXT，与卡面字面偏差留痕：卡面要求函数导出，意图=槽产出文本已由常量达成）；kind 枚举单源化（render.ts 导出 type+KINDS，删别名分支）；「直接输出」锚提 OUTPUT_ANCHOR 共享常量防静默失锚。
+4. Standards #3（RewriteSlotsInput 九字段 Data Clumps）不修挂 backlog——既有结构非本次引入，重构收益低。
+
+**观测计划（卡外，待跑）：** 隔离库（VACUUM INTO 副本+独立端口，A/B 脚本口径）跑阿美书章生成 → 导出正文 → _cal2.ps1 同尺读数 vs 毛颖第七章定稿账（8356 字/32.9%/6.91‰/22.0‰）；装配配比改前改后对照（methodSlot+正向核对段进入后正/负字符配比）。生成走 Strata API（owner 已切端点）。
+
+## DEC-2026-1202-07 SH 取证验收+Strata 切档结论+基线锚点（2026-12-02）
+
+**SH 取证卡验收 PASS**（sensitive-handler 本地 iq3_s，77 工具调用全程只读）：报告 docs/design/sh-ameli-baseline.md 四节齐备、零正文零引文（词表抽查 0）、重装配 vs promptTokens 三步同率 ≈1.97 字符/token 交叉核对支撑口径。
+
+**基线锚点（目标 run=78813d52，第 7 章，重装配改后口径）：** 正向（P）13068 vs 负向（N）1518 字符（逐步求和含重复注入）；中性素材/协议（M）45350。正向缺位=qc×3+summarize 共 4 步（仅硬规则护栏在场）。
+
+**口径注记两条：** ① 读数为改后口径——重装配用当前工作树代码（methodSlot 227/fixHint 39 已计入），作观测对照「改后」侧；「改前」侧从 RD 预算表手算（差 methodSlot 一项）。② QC 正向核对段（DG1 新增）随 qcTaskProtocol 归 M 类非 P——分类粒度 judgment call，不改判。
+
+**数据态发现：** 阿美书供给槽实际填充远低于预算（worldview 542/20000、characters 182/8000、blueprint 322/1000）——毛颖调研「配比倒挂」（设定 28000 挤占）在阿美实际态不成立，实态=轻供给+中指导（P 13068/M 45350≈1:3.5）。③供给层按需查询（ContextService）对阿美态的增益重点在「供给不足」而非「供给挤占」，重构②指导层（正向加权）优先级高于③供给侧重排。
+
+**Strata 切档结论（owner 12-02 告知端点切回）：** sensitive-handler 本地承载（new-provider-3/iq3_s）与墨炉 app 执行端点相互独立，切档未伤 ZCode 本地 agent 通道——SH 全程正常工作实证。[Strata切档杀sensitive-handler] 记忆的触发条件收窄：墨炉 app 内「切档类操作」（设置页切模型档位）曾致通道死，本次「切回 Strata API」（端点切换）不触发；后续仍按记忆纪律警戒切档类操作。DEC-2026-1202-02「执行模型维持 iq3_s」的墨炉侧状态由 owner 亲变更为 Strata API，重构 A/B 组一对比=同 Strata 模型下毛颖 vs 墨炉管线形态，维度更纯。
