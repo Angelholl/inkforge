@@ -96,3 +96,62 @@ export function listActiveOperators(db: Database): OperatorRow[] {
 export function listMinimalSafeOperators(db: Database): OperatorRow[] {
   return (db.prepare('SELECT * FROM operator_lib WHERE enabled = 1 AND minimal_safe = 1 ORDER BY id ASC').all() as unknown as OperatorLibRow[]).map(toRow);
 }
+
+// ── L2-C：章节指导解析入口（管线唯一消费点）──
+import type { AppConfig } from '../config';
+import type { CompiledGuidance, GuidanceOutcome } from './compiler';
+import type { ContractBody } from '../contract/types';
+import { compileGuidance } from './compiler';
+import * as contractsRepo from '../db/repositories/contracts';
+
+export type ChapterGuidanceOutcome =
+  | { kind: 'off' }
+  | { kind: 'shadow'; outcome: GuidanceOutcome }
+  | { kind: 'skipped'; reason: 'no_contract_hash' | 'contract_row_missing' | 'contract_body_corrupt' }
+  | { kind: 'compiled'; outcome: CompiledGuidance };
+
+/** 双 flag 消费入口：off=零行为；shadow 主 off=只算不注入；主 on=契约钉版取数编译，缺席三态显式 skip（禁静默默认）。shadow 与主同开=主优先（章程 §5 影子开≠切流）。 */
+export function resolveChapterGuidance(db: Database, config: AppConfig, input: { runRow: { contractHash?: string } | undefined; chapterNo: number }): ChapterGuidanceOutcome {
+  if (config.l2Operator) {
+    if (!input.runRow?.contractHash) return { kind: 'skipped', reason: 'no_contract_hash' };
+    const row = contractsRepo.getContractVersionByHash(db, input.runRow.contractHash);
+    if (!row) return { kind: 'skipped', reason: 'contract_row_missing' };
+    let body: unknown;
+    try {
+      body = JSON.parse(row.bodyJson);
+    } catch {
+      return { kind: 'skipped', reason: 'contract_body_corrupt' }; // parse 抛错转显式 skip，非兜底
+    }
+    const contractBody = body as ContractBody;
+    if (!contractBody || typeof contractBody !== 'object' || !('styleProfile' in contractBody) || !('voice' in contractBody)) {
+      return { kind: 'skipped', reason: 'contract_body_corrupt' };
+    }
+    ensureOperatorSeeds(db);
+    const outcome = compileGuidance({
+        contractBody,
+        chapterNo: input.chapterNo,
+        step: 'draft',
+        rows: listActiveOperators(db),
+        fallbackRows: listMinimalSafeOperators(db),
+      });
+    if (outcome.kind === 'empty') throw new Error('[guidance] 选配与兜底均空：最小安全集种子缺失（ensureOperatorSeeds 守卫应不可达）'); // 显式暴露，非兜底
+    return { kind: 'compiled', outcome };
+  }
+  if (config.l2OperatorShadow) {
+    ensureOperatorSeeds(db);
+    // shadow=只算不注入：body 同主路径（契约钉版），缺席=空 axes 占位（观测选配面；影子读数非条件真值消费）
+    const row = input.runRow?.contractHash ? contractsRepo.getContractVersionByHash(db, input.runRow.contractHash) : undefined;
+    let contractBody: ContractBody | undefined;
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.bodyJson) as ContractBody;
+        if (parsed && typeof parsed === 'object' && 'styleProfile' in parsed && 'voice' in parsed) contractBody = parsed;
+      } catch {
+        /* 坏形=占位 */
+      }
+    }
+    const shadowBody = contractBody ?? ({ schemaVersion: 1, styleProfile: { axes: {} }, voice: {} } as unknown as ContractBody);
+    return { kind: 'shadow', outcome: compileGuidance({ contractBody: shadowBody, chapterNo: input.chapterNo, step: 'draft', rows: listActiveOperators(db), fallbackRows: listMinimalSafeOperators(db) }) };
+  }
+  return { kind: 'off' };
+}

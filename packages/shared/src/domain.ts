@@ -54,4 +54,5 @@ export type RunEvent =
       status: StepStatus;
       ts: string;
     }
-  | { type: 'step.delta'; runId: string; chapterNo: number; step: StepName; text: string; ts: string };
+  | { type: 'step.delta'; runId: string; chapterNo: number; step: StepName; text: string; ts: string }
+  | { type: 'run.notice'; runId: string; code: 'guidance_minimal_safe' | 'guidance_skipped' | 'guidance_shadow'; message: string; ts: string };

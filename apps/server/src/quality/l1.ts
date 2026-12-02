@@ -23,7 +23,7 @@ function qcSlots(input: { draft: string; blueprintText: string; continuityText: 
 /** L1 引用证据质检：送审整章 → 解析 → quote 校验 → 解析失败修复重试一次。 */
 export async function runL1Qc(
   deps: { provider: LlmProvider; config: AppConfig; hardRules?: string },
-  input: { draft: string; blueprintText: string; continuityText: string; round: number; chapterNo?: number; signal?: AbortSignal },
+  input: { draft: string; blueprintText: string; continuityText: string; round: number; chapterNo?: number; signal?: AbortSignal; positiveItems?: Array<{ key: string; text: string }> },
 ): Promise<L1Report> {
   const { config, provider } = deps;
   const profile = pickBudgetProfile(config.providers.local.contextWindow);
@@ -50,7 +50,7 @@ export async function runL1Qc(
     signal: input.signal,
   });
 
-  const firstUser = `${assembled.user}\n\n${renderQcTask()}`;
+  const firstUser = `${assembled.user}\n\n${renderQcTask(input.positiveItems)}`;
   const first = parseFindings((await provider.complete(baseReq(firstUser))).text);
 
   let report = first;

@@ -424,3 +424,20 @@ describe('renderQcTask 正向核对表（DEC-2026-1202-01 卡 DG1）', () => {
     expect(out).toContain('evidence');
   });
 });
+
+describe('renderQcTask 派生项（L2-C Task-C4）', () => {
+  it('renderQcTask() 无参 → 输出与钉版逐字节一致（四判据行各恰一次+additive 行钉版全文）', () => {
+    const out = renderQcTask();
+    for (const key of ['openingHook', 'midTurn', 'endCliffhanger', 'payoff']) {
+      expect(out.split(`- ${key}：`).length - 1).toBe(1);
+    }
+    expect(out).toContain('positiveChecklist: { openingHook|midTurn|endCliffhanger|payoff: {pass, evidence} }（四键齐备，pass 取 true/false，evidence 引原文不超过 20 字）');
+  });
+
+  it("renderQcTask([{key:'op_x',text:'判据'}]) → 四判据后追加 - op_x 行、additive 行五键、（5 键齐备）", () => {
+    const out = renderQcTask([{ key: 'op_x', text: '判据' }]);
+    expect(out).toContain('- payoff：本章是否有至少一次小爽点（反击/进展/揭示/情感回报）');
+    expect(out).toContain('- op_x：判据');
+    expect(out).toContain('positiveChecklist: { openingHook|midTurn|endCliffhanger|payoff|op_x: {pass, evidence} }（5 键齐备，pass 取 true/false，evidence 引原文不超过 20 字）');
+  });
+});

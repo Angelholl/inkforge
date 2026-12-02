@@ -85,7 +85,10 @@ export function renderDescriptionSuggestTask(args: { bookTitle: string }): strin
 }
 
 /** qc 步输出协议块：评审任务 + 七维度清单 + 输出格式与示例 + 负约束。不嵌入正文（正文由槽承载）。 */
-export function renderQcTask(): string {
+export function renderQcTask(derived?: Array<{ key: string; text: string }>): string {
+  const derivedKeysPart = (derived ?? []).map((item) => `|${item.key}`).join('');
+  // 无参=钉版逐字节锚（中文数字「四」）；有派生项=阿拉伯数字键数（C4 it1/it2 双锚）
+  const countLabel = (derived?.length ?? 0) === 0 ? '四键' : `${4 + derived!.length} 键`;
   return [
     `【评审任务】请逐项检查以下七个维度，找出正文中存在的问题：`,
     ...DIMENSIONS.map((d) => `- ${d}`),
@@ -94,13 +97,14 @@ export function renderQcTask(): string {
     `- midTurn：章内是否有至少一次起伏（冲突升级或反转）`,
     `- endCliffhanger：章尾钩子是否改变下一章前提（新威胁/新信息/关系变化/未决抉择）`,
     `- payoff：本章是否有至少一次小爽点（反击/进展/揭示/情感回报）`,
+    ...(derived ?? []).map((item) => `- ${item.key}：${item.text}`),
     `【文风贴合评准】该维以本书文风档案的规则与范例方向为基准：档案要求高直白度或高露骨度时，露骨直白的表达即为贴合；不得以「过于直白」「应改含蓄」为由出 finding 或压低 OVERALL。`,
     `【输出格式】第一行输出 OVERALL: <1-10 整数>（整体评分）；若存在问题，随后每个问题输出一块，块间以单独一行 --- 分隔，每块恰好四行：`,
     `SEVERITY: blocker|major|minor`,
     `DIMENSION: <维度名，取自上述七维度之一>`,
     `QUOTE: <从正文中原样摘录的引文>`,
     `COMMENT: <一句评审意见>`,
-    `【正向核对输出】无论是否有问题，均须在 OVERALL 行之后另起一行输出 additive 字段：positiveChecklist: { openingHook|midTurn|endCliffhanger|payoff: {pass, evidence} }（四键齐备，pass 取 true/false，evidence 引原文不超过 20 字）。`,
+    `【正向核对输出】无论是否有问题，均须在 OVERALL 行之后另起一行输出 additive 字段：positiveChecklist: { openingHook|midTurn|endCliffhanger|payoff${derivedKeysPart}: {pass, evidence} }（${countLabel}齐备，pass 取 true/false，evidence 引原文不超过 20 字）。`,
     `【OVERALL 锚点】1=废稿：复文、套话或剧情硬伤密集，无法修复；5=不合格：存在多项 major，人物或逻辑明显失真，须整章大改；8=可入库：至多个别 minor 瑕疵，节奏、人物与对话符合蓝图；10=范文级：无可指摘，可作展示样章。`,
     `示例：`,
     `OVERALL: 6`,

@@ -9,6 +9,8 @@ import * as continuityRepo from '../db/repositories/continuity';
 import * as ftsRepo from '../db/repositories/fts';
 import * as runsRepo from '../db/repositories/runs';
 import * as worldviewRepo from '../db/repositories/worldview';
+import { resolveChapterGuidance } from '../guidance/library';
+import { OPERATOR_SLOT_BUDGET } from '../guidance/seeds';
 import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
 import type { AssembledPrompt } from '../context/assembler';
@@ -294,6 +296,18 @@ export async function runChapterPipeline(
     // 续写质量批 D：续写回路浓缩风格块（只带规则/词表行，禁带样本防 plagiarism 误触）；generate 模式同样无条件注入
     const contStyleBlock = renderContinuationStyleBlock({ styleRulesText, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
 
+    // ②层指导编译器（flag INKFORGE_REFACTOR_L2_OPERATOR，缺省 off=零行为变化；docs/plans/2026-12-03-l2-operators.md）。
+    // 消费已落库契约钉版（依赖序 ①→②）：run.contract_hash → contract_versions.body_json；缺席三态显式 skip + notice（禁静默默认）。
+    const guidanceOutcome = resolveChapterGuidance(db, config, { runRow, chapterNo: args.chapterNo });
+    const guidanceActive = guidanceOutcome.kind === 'compiled' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+    if (guidanceOutcome.kind === 'skipped') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'guidance_skipped', message: `指导编译器跳过：${guidanceOutcome.reason}`, ts: now() });
+    } else if (guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'fallback') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'guidance_minimal_safe', message: '本档未命中风格算子，已回退通用最小安全集——是否补充风格档案后重编译契约？', ts: now() });
+    } else if (guidanceOutcome.kind === 'shadow' && guidanceOutcome.outcome.kind !== 'empty') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'guidance_shadow', message: `指导影子选配：[${guidanceOutcome.outcome.operatorIds.join(',')}]`, ts: now() });
+    }
+
     // ── draft（复用或新建）──
     if (resumeFrom && resumeFrom !== 'draft' && doneCount('draft') > 0) {
       const draftRow = priorSteps.find((s) => s.step === 'draft' && s.status === 'done')!;
@@ -319,12 +333,16 @@ export async function runChapterPipeline(
         pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
       const worldviewText = useDigest ? digestProfile!.digest : book.description;
       const draftBudgets = useDigest ? config.budgets.draftDigest : config.budgets.draft; // 摘要档重排：worldview 3000 / task 3000 / blueprint 3000（首轮灰度候选值）
+      // R2 修正（critic MATERIAL_CONFLICT 级）：预算覆写基座=现行 draftBudgets（W-B/WDIGEST 产出，可能为 digest 档），禁 config.budgets.draft——
+      // 收编=methodSlot 预算抑制（assembler 守卫复用）；off/shadow/skipped/8k 四态 methodSlot 照旧；guidanceActive 与 useDigest 正交。
+      const guidanceBudgets = guidanceActive ? { ...draftBudgets, methodSlot: 0, operator: OPERATOR_SLOT_BUDGET } : draftBudgets;
       const draftAssembled = assembleContext(
         draftSlots(
           {
             hardRules,
             worldview: worldviewText,
             worldviewSource: config.wdigest ? (useDigest ? 'digest' as const : 'description' as const) : undefined, // flag off 时 undefined=键不透传，槽形状零变化
+            operator: guidanceActive && guidanceOutcome.kind === 'compiled' ? guidanceOutcome.outcome.block : undefined,
             characters: charactersText || undefined,
             styleDims: styleDimsText || undefined,
             styleRules: styleRulesText || undefined,
@@ -336,7 +354,7 @@ export async function runChapterPipeline(
             fewShot: fewShotBlock,
             task: renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] }),
           },
-          draftBudgets,
+          guidanceBudgets,
         ),
         totalBudget,
       );
@@ -346,7 +364,7 @@ export async function runChapterPipeline(
           user,
           temperature: 0.9,
           topP: 0.9,
-          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...draftBudgets }), config.providers.local),
+          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), config.providers.local),
           timeoutMs: config.timeouts.draft,
           meta: { step: 'draft', chapterNo: args.chapterNo },
           signal,
@@ -427,6 +445,7 @@ export async function runChapterPipeline(
           round: rounds,
           chapterNo: args.chapterNo,
           signal,
+          positiveItems: guidanceActive && guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'selected' ? guidanceOutcome.outcome.qcItems : undefined,
         },
       );
       const gate = decideGate({ l0, l1, roundsUsed: rounds, prevOverall }, { scoreThreshold, minGain: config.quality.minGain, maxRounds });
