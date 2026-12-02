@@ -1,0 +1,98 @@
+import type { Database } from '../db/open';
+import { OPERATOR_SEEDS, type OperatorCondition } from './seeds';
+
+export interface OperatorRow {
+  id: string;
+  name: string;
+  category: string;
+  condition: OperatorCondition;
+  positions: string[];
+  phases: string[];
+  template: string;
+  params: Record<string, string>;
+  qcItems: Array<{ key: string; text: string }>;
+  source: string;
+  lifecycle: string;
+  reusable: boolean;
+  minimalSafe: boolean;
+}
+
+interface OperatorLibRow {
+  id: string;
+  name: string;
+  category: string;
+  condition_json: string;
+  positions_json: string;
+  phases_json: string;
+  template: string;
+  params_json: string;
+  qc_items_json: string;
+  source: string;
+  lifecycle: string;
+  reusable: number;
+  minimal_safe: number;
+}
+
+/** 种子幂等补种（INSERT OR IGNORE 保旧，ensureContractVersion 同式）+ 计数对账：补种后 COUNT < seeds.length 时
+ *  console.warn（对账漂移显式化，禁静默；漂移仅可能来自历史行被手工删除，种子行 PK 恒在）。 */
+export function ensureOperatorSeeds(db: Database): void {
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO operator_lib(id,name,category,condition_json,positions_json,phases_json,template,params_json,qc_items_json,source,lifecycle,reusable,minimal_safe,enabled,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  );
+  const created = new Date().toISOString();
+  const run = db.transaction(() => {
+    for (const s of OPERATOR_SEEDS) {
+      insert.run(
+        s.id,
+        s.name,
+        s.category,
+        JSON.stringify(s.condition),
+        JSON.stringify(s.positions),
+        JSON.stringify(s.phases),
+        s.template,
+        JSON.stringify(s.params),
+        JSON.stringify(s.qcItems),
+        s.source,
+        s.lifecycle,
+        s.reusable ? 1 : 0,
+        s.minimalSafe ? 1 : 0,
+        1,
+        created,
+      );
+    }
+  });
+  run();
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM operator_lib').get() as { n: number }).n;
+  if (count < OPERATOR_SEEDS.length) {
+    console.warn(`[guidance] operator_lib 补种后 COUNT=${count} < seeds.length=${OPERATOR_SEEDS.length}（对账漂移，历史行可能被手工删除）`);
+  }
+}
+
+function toRow(r: OperatorLibRow): OperatorRow {
+  // JSON 列解析失败 throw 显式暴露脏行，禁 catch 兜底（行由 ensureOperatorSeeds 写入，形状受 seeds.test 守卫）
+  return {
+    id: r.id,
+    name: r.name,
+    category: r.category,
+    condition: JSON.parse(r.condition_json) as OperatorCondition,
+    positions: JSON.parse(r.positions_json) as string[],
+    phases: JSON.parse(r.phases_json) as string[],
+    template: r.template,
+    params: JSON.parse(r.params_json) as Record<string, string>,
+    qcItems: JSON.parse(r.qc_items_json) as Array<{ key: string; text: string }>,
+    source: r.source,
+    lifecycle: r.lifecycle,
+    reusable: r.reusable === 1,
+    minimalSafe: r.minimal_safe === 1,
+  };
+}
+
+/** 常规选配取数：enabled=1 且 minimal_safe=0，ORDER BY id ASC（选配确定序）。 */
+export function listActiveOperators(db: Database): OperatorRow[] {
+  return (db.prepare('SELECT * FROM operator_lib WHERE enabled = 1 AND minimal_safe = 0 ORDER BY id ASC').all() as unknown as OperatorLibRow[]).map(toRow);
+}
+
+/** 最小安全集取数：enabled=1 且 minimal_safe=1，ORDER BY id ASC。 */
+export function listMinimalSafeOperators(db: Database): OperatorRow[] {
+  return (db.prepare('SELECT * FROM operator_lib WHERE enabled = 1 AND minimal_safe = 1 ORDER BY id ASC').all() as unknown as OperatorLibRow[]).map(toRow);
+}
