@@ -64,7 +64,7 @@ export function assembleContext(slots: ContextSlot[], totalBudgetChars: number):
   };
 }
 
-/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)/(methodSlot)；volatile=blueprint/continuity/prevTail(tail)/(prev2Tail(tail))/fewShot/task。 */
+/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)/(methodSlot)；volatile=blueprint/continuity/prevTail(tail)/(prev2Tail(tail))/fewShot/(operator)/task。 */
 export function draftSlots(
   input: {
     hardRules: string;
@@ -79,6 +79,7 @@ export function draftSlots(
     prevTail: string;
     prev2Tail?: string;
     fewShot?: string;
+    operator?: string; // ②层指导槽（L2-OPERATOR）：volatile 区 task 前一位；预算 0/缺省不产槽
     task: string;
   },
   budgets: AppConfig['budgets']['draft'],
@@ -117,6 +118,10 @@ export function draftSlots(
   }
   if (input.fewShot && input.fewShot.length > 0) {
     slots.push({ name: 'fewShot', content: input.fewShot, budgetChars: budgets.fewShot, stable: false, keep: 'head' });
+  }
+  // ②层指导槽（L2-OPERATOR）：volatile 区 task 前一位；预算 0/缺省（draft8k 档/未接线）不产槽——methodSlot 守卫同款
+  if (input.operator && input.operator.length > 0 && (budgets.operator ?? 0) > 0) {
+    slots.push({ name: 'operator', content: input.operator, budgetChars: budgets.operator!, stable: false, keep: 'head' });
   }
   slots.push({ name: 'task', content: input.task, budgetChars: budgets.task, stable: false, keep: 'head' });
   return slots;

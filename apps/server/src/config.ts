@@ -24,6 +24,7 @@ interface DraftBudgets {
   styleDims: number;
   freqTerms: number; // DEC-2026-1125-03①：高频词常注槽（draft/rewrite 600、8k 档 0）
   methodSlot?: number; // DEC-2026-1202-01：常驻方法论槽（默认档 800、8k 档 0；可选，缺省 0=不产槽，同 prev2Tail 口径）
+  operator?: number; // ②层指导槽（L2-OPERATOR）：draft 档 400、8k 档 0；可选，缺省 0=不产槽（同 methodSlot/prev2Tail 口径）
   blueprint: number;
   continuity: number;
   prevTail: number;
@@ -86,6 +87,8 @@ export interface AppConfig {
   timeouts: Record<Exclude<StepName, 'finalize'>, number>;
   refactor: { l1Contract: boolean; l1ContractShadow: boolean };
   wdigest: boolean; // L1 二阶段 #1（WDIGEST）：顶层字段非 refactor 组——保 config.test refactor toEqual 全字面断言零改动（D6）
+  l2Operator: boolean; // 重构②算子注入开关（顶层字段先例同 wdigest/D6）
+  l2OperatorShadow: boolean; // 重构②影子开关（只计算选配+事件留痕，不注入不收编）
 }
 
 const envSchema = z.object({
@@ -109,6 +112,8 @@ const envSchema = z.object({
   INKFORGE_SUPERVISOR_BACKOFF_MS: z.string().optional(),
   INKFORGE_REFACTOR_L1_CONTRACT: z.enum(['on', 'off']).default('off'), // 重构①契约层钉版开关（缺省 off=零编译零行为变化）
   INKFORGE_REFACTOR_L1_CONTRACT_SHADOW: z.enum(['on', 'off']).default('off'), // 重构①影子快照开关（独立于钉版；影子开≠切流）
+  INKFORGE_REFACTOR_L2_OPERATOR: z.enum(['on', 'off']).default('off'), // 重构②指导层算子注入开关（缺省 off=零行为变化；docs/plans/2026-12-03-l2-operators.md）
+  INKFORGE_REFACTOR_L2_OPERATOR_SHADOW: z.enum(['on', 'off']).default('off'), // 重构②影子开关（只计算选配+事件留痕，不注入不收编；影子开≠切流）
   INKFORGE_REFACTOR_L1_WDIGEST: z.enum(['on', 'off']).default('off'), // L1 二阶段 #1：worldview 槽摘要化开关（缺省 off=零行为变化；docs/plans/2026-12-03-l1-wdigest.md）
 });
 
@@ -122,7 +127,8 @@ const BUDGETS_DRAFT: DraftBudgets = {
   styleRules: 1000,
   styleDims: 1600,
   freqTerms: 600, // DEC-2026-1125-03①
-  methodSlot: 800, // DEC-2026-1202-01：常驻方法论槽，注入 beat-pacing 要点（毛颖调研 #3）
+  methodSlot: 800,
+  operator: 400, // ②层 volatile 短句槽（契约×位置选配，OPERATOR_SLOT_BUDGET 同值） // DEC-2026-1202-01：常驻方法论槽，注入 beat-pacing 要点（毛颖调研 #3）
   blueprint: 1000,
   continuity: 2500,
   prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner :150 prevTail 4000 tail——取证 T2：ch6 全文 5947 字仅 ~1/4 入窗，声线/承接供给过薄
@@ -156,7 +162,8 @@ const BUDGETS_DRAFT_8K: DraftBudgets = {
   styleRules: 0,
   styleDims: 0,
   freqTerms: 0, // DEC-2026-1125-03①：低配档与 fewShot 同族关闭（预算 0=槽内容被截空）
-  methodSlot: 0, // DEC-2026-1202-01：低配档关闭（预算 0=不产槽）
+  methodSlot: 0,
+  operator: 0, // ②层低配档关闭（预算 0=不产槽） // DEC-2026-1202-01：低配档关闭（预算 0=不产槽）
   blueprint: 500,
   continuity: 1000,
   prevTail: 800,
@@ -245,5 +252,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       l1ContractShadow: e.INKFORGE_REFACTOR_L1_CONTRACT_SHADOW === 'on',
     },
     wdigest: e.INKFORGE_REFACTOR_L1_WDIGEST === 'on',
+    l2Operator: e.INKFORGE_REFACTOR_L2_OPERATOR === 'on',
+    l2OperatorShadow: e.INKFORGE_REFACTOR_L2_OPERATOR_SHADOW === 'on',
   };
 }

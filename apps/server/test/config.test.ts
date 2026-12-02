@@ -43,6 +43,7 @@ describe('loadConfig', () => {
       prev2Tail: 500, // DEC-2026-1202-03（owner 2026-12-02 拍板）：维持 4000+追加次前章尾 500
       fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算扩容
       task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200
+      operator: 400, // L2-B（DEC-2026-1203 ②层）：operator 槽随迁
     });
     expect(c.budgets.draft8k).toEqual({
       hardRules: 300,
@@ -52,6 +53,7 @@ describe('loadConfig', () => {
       styleDims: 0,
       freqTerms: 0, // DEC-2026-1125-03①：低配档关闭
       methodSlot: 0, // DEC-2026-1202-01：低配档关闭（预算 0=不产槽）
+      operator: 0, // L2-B：低配档关闭（预算 0=不产槽）
       blueprint: 500,
       continuity: 1000,
       prevTail: 800,
@@ -159,6 +161,31 @@ describe('loadConfig', () => {
       loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_CONTRACT: 'on', INKFORGE_REFACTOR_L1_CONTRACT_SHADOW: 'on' }).refactor,
     ).toEqual({ l1Contract: true, l1ContractShadow: true });
   });
+
+  it('L2 双 flag 缺省 off（零行为变化）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.l2Operator).toBe(false);
+    expect(c.l2OperatorShadow).toBe(false);
+    expect(c.refactor).toEqual({ l1Contract: false, l1ContractShadow: false }); // 锚定 refactor 字面未被本卡改动
+  });
+
+  it('INKFORGE_REFACTOR_L2_OPERATOR=on/SHADOW=on → true/true', () => {
+    const c = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'on', INKFORGE_REFACTOR_L2_OPERATOR_SHADOW: 'on' });
+    expect(c.l2Operator).toBe(true);
+    expect(c.l2OperatorShadow).toBe(true);
+  });
+
+  it('INKFORGE_REFACTOR_L2_OPERATOR 非法值 → ZodError(/INKFORGE_REFACTOR_L2_OPERATOR/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L2_OPERATOR/);
+  });
+
+  it('draft 预算钉值：operator=400、methodSlot=800、draft8k 两键=0', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.budgets.draft.operator).toBe(400);
+    expect(c.budgets.draft.methodSlot).toBe(800);
+    expect(c.budgets.draft8k.operator).toBe(0);
+    expect(c.budgets.draft8k.methodSlot).toBe(0);
+  });
 });
 
 describe('设置文件通道封闭（回归 DEC-2026-1117-02 P2：mock 仅认环境变量）', () => {
@@ -237,12 +264,16 @@ describe('WDIGEST flag（L1 二阶段 #1，缺省 off=零行为变化）', () =>
       fewShot: 5000,
       task: 3000,
     });
-    // 单变量灰度归因机械锁：仅 worldview/blueprint/task 三键重排为 3000，其余九键逐值相等
+    // 单变量灰度归因机械锁：仅 worldview/blueprint/task 三键重排为 3000，其余键逐值相等
+    // （L2-B 随迁：operator 为 draft 档可选键，digest 档缺省不产槽——键集差恰为 operator）
     const changed = new Set(['worldview', 'blueprint', 'task']);
     const draft = c.budgets.draft;
     const digest = c.budgets.draftDigest;
-    expect(Object.keys(digest).sort()).toEqual(Object.keys(draft).sort());
+    const draftKeys = Object.keys(draft).sort();
+    const digestKeys = Object.keys(digest).sort();
+    expect(digestKeys).toEqual(draftKeys.filter((k) => k !== 'operator'));
     for (const key of Object.keys(draft) as Array<keyof typeof draft>) {
+      if (key === 'operator') continue; // 仅 draft 档可选键
       if (changed.has(key)) {
         expect(digest[key]).toBe(3000);
         expect(digest[key]).not.toBe(draft[key]);

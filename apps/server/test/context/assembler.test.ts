@@ -214,3 +214,26 @@ describe('worldviewSource 观测标记（L1-WDIGEST；flag off 不设置=既有�
     expect(Object.keys(row)).toEqual(['name', 'requestedChars', 'usedChars', 'truncated']);
   });
 });
+
+describe('operator 槽（L2-B Task-B6）', () => {
+  it('operator 槽：传入 operator + budgets.operator=400 → volatile 区 task 前一位、stable=false、进 user', () => {
+    const slots = draftSlots({ ...INPUT, operator: '【写法要点·本章】\n- 保持起伏。' }, { ...BUDGETS, operator: 400 });
+    const names = slots.map((s) => s.name);
+    expect(names).toContain('operator');
+    expect(names.indexOf('operator')).toBe(names.indexOf('task') - 1); // task 前一位
+    const op = slots.find((s) => s.name === 'operator')!;
+    expect(op.stable).toBe(false);
+    const a = assembleContext(slots, 100000);
+    expect(a.user).toContain('【写法要点·本章】');
+  });
+
+  it('预算 0 不产槽：budgets.operator=0 或未传 operator → 槽列不含 operator', () => {
+    expect(draftSlots({ ...INPUT, operator: 'x' }, { ...BUDGETS, operator: 0 }).some((s) => s.name === 'operator')).toBe(false);
+    expect(draftSlots(INPUT, BUDGETS).some((s) => s.name === 'operator')).toBe(false);
+  });
+
+  it('off 形状零变化：不传 operator 时 slotReport 行键集不变（逐行四键）', () => {
+    const a = assembleContext(draftSlots(INPUT, BUDGETS), 100000);
+    for (const row of a.slotReport) expect(Object.keys(row).sort()).toEqual(['name', 'requestedChars', 'truncated', 'usedChars']);
+  });
+});
