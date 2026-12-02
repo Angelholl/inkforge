@@ -164,3 +164,101 @@ describe('RunAsideCard 产物展开', () => {
     await screen.findByText('该 run 没有产物版本');
   });
 });
+
+describe('rerun/adoptPartial 按钮组（RU-UI）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    calls.length = 0;
+  });
+
+  const terminalRuns: RunDto[] = [
+    { ...base, id: 'r-run-f1', status: 'failed', chapterScope: { from: 2, to: 2 } },
+  ];
+  const doneRunsRu: RunDto[] = [
+    { ...base, id: 'r-run-d1', status: 'done', chapterScope: { from: 1, to: 1 } },
+  ];
+
+  function renderRu(runsList: RunDto[]) {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b9']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<RunAsideCard runs={runsList} bookId="b9" />} />
+            <Route path="/runs/:runId" element={<div>RUN_PAGE</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('TERMINAL 三态显示「重跑本章」；首击变「确认重跑？」再击执行并跳转新 run', async () => {
+    installFetchStub();
+    renderRu([...terminalRuns, ...doneRunsRu, { ...base, id: 'r-run-c2', status: 'cancelled', chapterScope: { from: 3, to: 3 } }]);
+    expect(await screen.findAllByRole('button', { name: '重跑本章' })).toHaveLength(3);
+    const btn = screen.getAllByRole('button', { name: '重跑本章' })[0];
+    fireEvent.click(btn);
+    expect(screen.getByRole('button', { name: '确认重跑？' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '确认重跑？' }));
+    await waitFor(() => expect(screen.getByText('RUN_PAGE')).toBeTruthy());
+    const rerunCalls = calls.filter((c) => c.url.includes('/rerun'));
+    expect(rerunCalls).toHaveLength(1);
+    expect(rerunCalls[0].url).toBe('/api/runs/r-run-f1/chapters/2/rerun');
+  });
+
+  it('failed 显示「采纳残稿」；done 不显示', async () => {
+    installFetchStub();
+    renderRu([...terminalRuns, ...doneRunsRu]);
+    expect(await screen.findByRole('button', { name: '采纳残稿' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '采纳残稿' })).toHaveLength(1);
+  });
+
+  it('采纳残稿成功 → inline 提示「已存为草稿版本」且 invalidate book', async () => {
+    installFetchStub();
+    renderRu(terminalRuns);
+    fireEvent.click(await screen.findByRole('button', { name: '采纳残稿' }));
+    await screen.findByText('已存为草稿版本，去阅读页切换');
+    expect(calls.some((c) => c.url.includes('/partial/adopt'))).toBe(true);
+  });
+
+  it('采纳残稿 404 → 提示「该章无残稿」', async () => {
+    installFetchStub();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init });
+        if (u.includes('/partial/adopt')) return jsonResponse({ error: 'no partial output' }, 404);
+        return jsonResponse({});
+      }),
+    );
+    renderRu(terminalRuns);
+    fireEvent.click(await screen.findByRole('button', { name: '采纳残稿' }));
+    await screen.findByText('该章无残稿');
+  });
+
+  it('pending 期间双按钮 disabled（防重复触发）', async () => {
+    installFetchStub();
+    let resolveAdopt: (v: unknown) => void = () => undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init });
+        if (u.includes('/partial/adopt'))
+          return new Promise((res) => {
+            resolveAdopt = res;
+          }) as unknown as Response;
+        return jsonResponse({});
+      }),
+    );
+    renderRu(terminalRuns);
+    fireEvent.click(await screen.findByRole('button', { name: '采纳残稿' }));
+    const adoptBtn = await screen.findByRole('button', { name: '采纳残稿' });
+    const rerunBtn = screen.getByRole('button', { name: '重跑本章' });
+    expect((adoptBtn as HTMLButtonElement).disabled).toBe(true);
+    expect((rerunBtn as HTMLButtonElement).disabled).toBe(true);
+    resolveAdopt(jsonResponse({ id: 'v1' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: '重跑本章' }) as HTMLButtonElement).disabled).toBe(false));
+  });
+});

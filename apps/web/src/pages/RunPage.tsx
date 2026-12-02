@@ -19,6 +19,23 @@ export default function RunPage() {
   const run: RunDto | null = live.run ?? fetched ?? null;
   const steps = live.run ? live.steps : (fetched?.steps ?? []);
   const [msg, setMsg] = useState('');
+  // RU-UI：按钮组状态门（研究 :53 实证原无条件渲染系待修点）——暂停仅 running/继续仅 paused/取消仅 ACTIVE；TERMINAL 加两击确认重跑
+  const [confirmRerun, setConfirmRerun] = useState(false);
+  const doRerun = async () => {
+    if (!run) return;
+    if (!confirmRerun) {
+      setConfirmRerun(true); // 首击=武装确认
+      window.setTimeout(() => setConfirmRerun(false), 3000); // 3s 复原
+      return;
+    }
+    setConfirmRerun(false);
+    try {
+      const res = await api.rerunChapter(run.id, run.chapterScope.from);
+      setMsg(`已创建重跑 run ${res.runId.slice(0, 8)}`);
+    } catch (e) {
+      setMsg(`重跑失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   // 404 优雅降级（卡②）：详情 GET 404 或 SSE 探测 404 → 停止一切重连/轮询，渲染「运行不存在」
   const notFound = live.notFound || (!!fetchError && String((fetchError as Error).message).includes('→ 404'));
 
@@ -72,15 +89,26 @@ export default function RunPage() {
         </Link>
       </p>
       <div className="mt-4 flex gap-2">
-        <Button onClick={() => api.pauseRun(run.id).then(() => setMsg('已请求暂停'))}>
-          暂停
-        </Button>
-        <Button onClick={() => api.resumeRun(run.id).then(() => setMsg('已请求继续'))}>
-          继续
-        </Button>
-        <Button variant="danger" onClick={() => api.cancelRun(run.id).then(() => setMsg('已请求取消'))}>
-          取消
-        </Button>
+        {run.status === 'running' && (
+          <Button onClick={() => api.pauseRun(run.id).then(() => setMsg('已请求暂停'))}>
+            暂停
+          </Button>
+        )}
+        {run.status === 'paused' && (
+          <Button onClick={() => api.resumeRun(run.id).then(() => setMsg('已请求继续'))}>
+            继续
+          </Button>
+        )}
+        {['queued', 'running', 'paused'].includes(run.status) && (
+          <Button variant="danger" onClick={() => api.cancelRun(run.id).then(() => setMsg('已请求取消'))}>
+            取消
+          </Button>
+        )}
+        {terminal && (
+          <Button variant={confirmRerun ? 'danger' : 'secondary'} onClick={() => void doRerun()}>
+            {confirmRerun ? '确认重跑？' : '重跑本章'}
+          </Button>
+        )}
       </div>
       {msg && <p className="mt-2 text-sm text-muted">{msg}</p>}
       <DataTable className="mt-6">

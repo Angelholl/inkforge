@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
 import { api, apiErrorText } from '../api/client';
@@ -12,7 +12,25 @@ const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 /** 详情页 aside 运行控制卡（D2）：runs 列表（状态徽标+内联操作/章节链接+报表）+ 最新 run 的深色控制台（useRunEvents 五分色日志）。 */
 export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId: string }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [actionMsg, setActionMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
+  // RU-UI：rerun 无后端幂等锁——UI 层两击确认+pending-disabled 缓解防误触/防重复
+  const [busy, setBusy] = useState(false);
+  const [confirmRerunId, setConfirmRerunId] = useState<string | null>(null);
+  const confirmTimer = useRef<number | null>(null);
+  const resetConfirm = () => {
+    setConfirmRerunId(null);
+    if (confirmTimer.current !== null) {
+      clearTimeout(confirmTimer.current);
+      confirmTimer.current = null;
+    }
+  };
+  const armConfirm = (runId: string) => {
+    if (confirmTimer.current !== null) clearTimeout(confirmTimer.current);
+    setConfirmRerunId(runId);
+    confirmTimer.current = window.setTimeout(resetConfirm, 3000); // 3s 复原
+  };
   const runAction = async (runId: string, kind: 'pauseRun' | 'resumeRun' | 'cancelRun', label: string) => {
     try {
       await api[kind](runId);
@@ -20,6 +38,39 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
       await queryClient.invalidateQueries({ queryKey: ['book', bookId] });
     } catch (e) {
       setActionMsg(`${label}失败：${apiErrorText(e)}`);
+    }
+  };
+  const rerunChapter = async (r: RunDto) => {
+    if (confirmRerunId !== r.id) {
+      armConfirm(r.id); // 首击=武装确认
+      return;
+    }
+    resetConfirm();
+    setBusy(true);
+    setActionMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await api.rerunChapter(r.id, r.chapterScope.from);
+      await queryClient.invalidateQueries({ queryKey: ['book', bookId] });
+      navigate(`/runs/${res.runId}`);
+    } catch (e) {
+      setActionMsg(`重跑失败：${apiErrorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const adoptPartial = async (r: RunDto) => {
+    setBusy(true);
+    setActionMsg('');
+    setNoticeMsg('');
+    try {
+      await api.adoptPartial(r.id, r.chapterScope.from);
+      setNoticeMsg('已存为草稿版本，去阅读页切换');
+      await queryClient.invalidateQueries({ queryKey: ['book', bookId] });
+    } catch (e) {
+      setActionMsg(String((e as Error).message).includes('→ 404') ? '该章无残稿' : `采纳失败：${apiErrorText(e)}`);
+    } finally {
+      setBusy(false);
     }
   };
   const latest = runs.find((r) => ACTIVE.has(r.status)) ?? runs[0];
@@ -65,9 +116,25 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
               </>
             )}
             {TERMINAL.has(r.status) && (
-              <Link to={`/books/${bookId}/chapters/${r.chapterScope.from}`} className="text-primary-strong hover:underline">
-                {r.chapterScope.from === r.chapterScope.to ? `查看第${r.chapterScope.from}章→` : `查看第${r.chapterScope.from}-${r.chapterScope.to}章→`}
-              </Link>
+              <>
+                <Link to={`/books/${bookId}/chapters/${r.chapterScope.from}`} className="text-primary-strong hover:underline">
+                  {r.chapterScope.from === r.chapterScope.to ? `查看第${r.chapterScope.from}章→` : `查看第${r.chapterScope.from}-${r.chapterScope.to}章→`}
+                </Link>
+                <Button
+                  size="sm"
+                  variant={confirmRerunId === r.id ? 'danger' : 'secondary'}
+                  disabled={busy}
+                  onClick={() => void rerunChapter(r)}
+                  onBlur={confirmRerunId === r.id ? resetConfirm : undefined}
+                >
+                  {confirmRerunId === r.id ? '确认重跑？' : '重跑本章'}
+                </Button>
+                {(r.status === 'failed' || r.status === 'cancelled') && (
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void adoptPartial(r)}>
+                    采纳残稿
+                  </Button>
+                )}
+              </>
             )}
             <Link to={`/runs/${r.id}/dashboard`} className="ml-auto text-primary-strong hover:underline">
               报表
@@ -77,6 +144,7 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
         {runs.length === 0 && <li className="text-faint">尚无运行记录</li>}
       </ul>
       {actionMsg && <p className="text-xs text-danger">{actionMsg}</p>}
+      {noticeMsg && <p className="text-xs text-muted">{noticeMsg}</p>}
       <div>
         <div className="mb-1 flex items-center gap-2 text-xs text-muted">
           控制台

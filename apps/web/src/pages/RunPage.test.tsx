@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import RunPage from './RunPage';
+import type { RunDto } from '@inkforge/shared';
 
 // jsdom 无 EventSource：RunAsideCard.test 同款最小假件（本卡不触发 onerror，走 GET 404 路径）
 class FakeEventSource {
@@ -58,5 +59,46 @@ describe('RunPage 404 优雅降级（删书级联清除）', () => {
       vi.advanceTimersByTime(10000);
     });
     expect(fetchMock.mock.calls.length).toBe(callsAfterResolve);
+  });
+});
+
+describe('RunPage 按钮组状态门（RU-UI）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function stubRun(run: Partial<RunDto> & Pick<RunDto, 'id' | 'status'>) {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL) => {
+        const u = String(url);
+        if (u.endsWith(`/api/runs/${run.id}`)) {
+          const dto = { bookId: 'b1', mode: 'generate', skipFailures: false, salvagePartial: true, maxRounds: 2, createdAt: '2026-12-03T00:00:00Z', chapterScope: { from: 1, to: 1 }, steps: [], ...run };
+          return { ok: true, status: 200, json: async () => dto, text: async () => JSON.stringify(dto) };
+        }
+        return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+      }),
+    );
+  }
+
+  it('ACTIVE 态取消可见；done 态取消不可见', async () => {
+    stubRun({ id: 'r-act', status: 'running' });
+    renderRun('r-act');
+    expect(await screen.findByRole('button', { name: '取消' })).toBeTruthy();
+    cleanup();
+    stubRun({ id: 'r-done', status: 'done' });
+    renderRun('r-done');
+    expect(await screen.findByRole('button', { name: '重跑本章' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+  });
+
+  it('TERMINAL 态「重跑本章」在场；首击变「确认重跑？」', async () => {
+    stubRun({ id: 'r-fail', status: 'failed' });
+    renderRun('r-fail');
+    const btn = await screen.findByRole('button', { name: '重跑本章' });
+    fireEvent.click(btn);
+    expect(screen.getByRole('button', { name: '确认重跑？' })).toBeTruthy();
   });
 });
