@@ -1146,3 +1146,19 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **收口：** sensitive-handler 本地通道改造 J:\创作\_derived\_cal2.ps1——文件头 param 块（$Target/$Baseline，默认值=原硬编码路径逐字节捕获回写非手敲），四行引用替换+param 插入外零改动；改前备份 _cal2.ps1.bak-20261202（SHA256 对齐+mtime 保留）。主审抽查头部：BOM 保留（卡面「无 BOM」描述系笔误，实况带 BOM，按字节保全未动）、param 落位与词表原样 ✓。
 
 **行为零变化证明（两组金样对拍 diff 空）：** rerun 件五项 3962/33.2%(56/254)/1.0‰/25.2‰/102 逐字一致；原著基线 38399/34.6%/9.4‰/25.3‰ 与素材台账 §D 一致。尺子断链风险解除：今后任意稿件可 `-Target`/`-Baseline` 显式喂参，不带参数=现行行为。
+
+## DEC-2026-1203-01 重构①契约层（L1 最小闭环）批次收口：四卡+两直修+双轴评审处置（2026-12-03）
+
+**收口：** 七提交推清（8e20f58 C0 迁移 0018 → b667231 C1 编译器 → f06d86b C2 双 flag 接线 → c656664 直修 boundAt → fc34388 C3 查询面 → b82f353 直修 verify taxonomy → 467926c 评审收口）。验证链终态：lint/typecheck 零错+全量 vitest **898/898**（基线 871，+27：迁移 1+编译器 10+接线 9+查询面 6+直修回归 1）+knip 零新增+冒烟临时数据目录（不连主库）+安全面零新增（零依赖变更）。行为零变更宪法成立：两 flag（INKFORGE_REFACTOR_L1_CONTRACT/_SHADOW）缺省 off，既有用例零改动零删除=机械证明。
+
+**四卡留痕：** C0=0018_contract_snapshots.sql（contract_versions hash UNIQUE 幂等锚+prompt_snapshots 影子+runs.contract_hash，TEXT 主键沿库事实）；C1=src/contract/**（compileContract 纯函数 canonical 键序 sha256、collect 六源聚合复刻 chapter.ts:136-185、缺源即抛 ContractSourceError 禁兜底）；C2=tryCompileContract 三调用点钉版+writePromptSnapshot 影子旁路（R2 对账口径：快照≤版本且缺失行=复用路径，resume 用例钉死）；C3=列表/直出/verify 三只读端点（drift 恒 200 显式化）。
+
+**执行纪律记录：** C0 两轮合规停报（①4 回拨段漏删新列 duplicate column；②open.test.ts 钉值漏盘 3 处——R5 调研只盘了 migrate.test.ts）→ 主审实证后卡面修订授权续跑；C1/C3 一次过；C2 一次过+偏差申报①抓出 C1 真缺陷（boundAt）。派卡通道=ZCode Agent 串行（hy4 窗口已过期停派）。
+
+**两处主审直修：** ①c656664 bundleBoundAt 退出契约面（live 回落时间戳致 hash 非确定性，幂等锚失效——Plan-待过 G1 必修项已闭环）；②b82f353 verify body 坏形 500 与源漂移 200 drift taxonomy 分开。
+
+**双轴评审处置（Spec+Standards 并行，发现全处置）：** Spec：零越界（排除项五条逐核）；(c)1 defaults-pin 裸子串钉失效→采纳收紧（467926c/R9）；(c)2 voice 回落语义宽一档→维持（chapter.ts 同式，R8 勘误留痕）；(a) 文档滞后→计划 R7-R9 回填。Standards：#1 红线参数副本自相矛盾→notation 方案（defaults.ts 逐值标注派生/独立红线，echo/replay/plagiarism 四项④层禁消费，独立红线恒赢）；#2 voice 回落字面踩章程 §2→维持现行，**章程边界句修订呈 owner 裁**（源级回落≠编译器兜底，规则变更不代决）；#3 对账无生产接线+prompt_snapshots 无幂等锚（崩溃窗口孤儿行）→**G1 硬前置卡挂账**（与定时对账合并）；#4 钉版样板三处重复/#5 测试夹具四文件复制/#7 source union→backlog；#6 即 #6 收紧项已修。合规确认：flag 三位置齐、命名合 §5、0018 回滚注释合 0017 先例、裸 SQL 未上路由。
+
+**挂账清单：** 【G1 门硬前置】对账生产化卡（定时对账任务+快照幂等锚/崩溃窗口容忍——G1③「零漂移连续 3 天」无此卡即空读数）；【owner 待裁】章程 §2 边界句（源级回落≠编译器兜底）；【backlog】deleteBook 补两新表清理、routes 钉版样板收拢（⑤层编排时）、测试夹具共享化、ContractSourceError source union、draft 侧 pickBudgetProfile 接线（③层）、open.test.ts 首用例标题陈旧（写 13 实 18）、#1 worldview 摘要化=L1 第二阶段（另起小计划，plot/spectrum 行协议范式可复用）。
+
+**下一步：** ① L1 第二阶段（#1 worldview 摘要化）；② G1 前置对账卡；③ owner 实测点位（flag on 起服 POST run 看 contract_hash 钉版+GET contracts 查询面——两 flag 缺省 off 对 owner 现行使用零影响，实测随时可做）。
