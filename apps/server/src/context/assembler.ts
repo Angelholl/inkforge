@@ -1,4 +1,5 @@
 import type { AppConfig } from '../config';
+import { METHOD_SLOT_TEXT } from '../pipeline/methodology';
 
 export interface ContextSlot {
   name: string;
@@ -61,7 +62,7 @@ export function assembleContext(slots: ContextSlot[], totalBudgetChars: number):
   };
 }
 
-/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)；volatile=blueprint/continuity/prevTail(tail)/(prev2Tail(tail))/fewShot/task。 */
+/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)/(methodSlot)；volatile=blueprint/continuity/prevTail(tail)/(prev2Tail(tail))/fewShot/task。 */
 export function draftSlots(
   input: {
     hardRules: string;
@@ -95,6 +96,10 @@ export function draftSlots(
   // freqTerms 常注槽（DEC-2026-1125-03①）：不受 fewShot 开关门控，有值即插 stable
   if (input.freqTerms && input.freqTerms.length > 0) {
     slots.push({ name: 'freqTerms', content: input.freqTerms, budgetChars: budgets.freqTerms, stable: true, keep: 'head' });
+  }
+  // 常驻方法论槽（DEC-2026-1202-01）：预算 0/缺省（draft8k 档）不产槽——prev2Tail 守卫同款
+  if ((budgets.methodSlot ?? 0) > 0) {
+    slots.push({ name: 'methodSlot', content: METHOD_SLOT_TEXT, budgetChars: budgets.methodSlot!, stable: true, keep: 'head' });
   }
   slots.push(
     { name: 'blueprint', content: input.blueprint, budgetChars: budgets.blueprint, stable: false, keep: 'head' },

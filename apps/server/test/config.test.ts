@@ -36,6 +36,7 @@ describe('loadConfig', () => {
       styleRules: 1000,
       styleDims: 1600,
       freqTerms: 600, // DEC-2026-1125-03①
+      methodSlot: 800, // DEC-2026-1202-01：常驻方法论槽（默认档 800）
       blueprint: 1000,
       continuity: 2500,
       prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner prevTail 4000
@@ -50,6 +51,7 @@ describe('loadConfig', () => {
       styleRules: 0,
       styleDims: 0,
       freqTerms: 0, // DEC-2026-1125-03①：低配档关闭
+      methodSlot: 0, // DEC-2026-1202-01：低配档关闭（预算 0=不产槽）
       blueprint: 500,
       continuity: 1000,
       prevTail: 800,

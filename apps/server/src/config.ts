@@ -23,6 +23,7 @@ interface DraftBudgets {
   styleRules: number;
   styleDims: number;
   freqTerms: number; // DEC-2026-1125-03①：高频词常注槽（draft/rewrite 600、8k 档 0）
+  methodSlot?: number; // DEC-2026-1202-01：常驻方法论槽（默认档 800、8k 档 0；可选，缺省 0=不产槽，同 prev2Tail 口径）
   blueprint: number;
   continuity: number;
   prevTail: number;
@@ -115,6 +116,7 @@ const BUDGETS_DRAFT: DraftBudgets = {
   styleRules: 1000,
   styleDims: 1600,
   freqTerms: 600, // DEC-2026-1125-03①
+  methodSlot: 800, // DEC-2026-1202-01：常驻方法论槽，注入 beat-pacing 要点（毛颖调研 #3）
   blueprint: 1000,
   continuity: 2500,
   prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner :150 prevTail 4000 tail——取证 T2：ch6 全文 5947 字仅 ~1/4 入窗，声线/承接供给过薄
@@ -130,6 +132,7 @@ const BUDGETS_DRAFT_8K: DraftBudgets = {
   styleRules: 0,
   styleDims: 0,
   freqTerms: 0, // DEC-2026-1125-03①：低配档与 fewShot 同族关闭（预算 0=槽内容被截空）
+  methodSlot: 0, // DEC-2026-1202-01：低配档关闭（预算 0=不产槽）
   blueprint: 500,
   continuity: 1000,
   prevTail: 800,

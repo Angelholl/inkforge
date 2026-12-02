@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pickBudgetProfile } from '../../src/config';
 import { assembleContext, draftSlots } from '../../src/context/assembler';
+import { METHOD_SLOT_TEXT } from '../../src/pipeline/methodology';
 
 const BUDGETS = {
   hardRules: 500,
@@ -9,6 +10,7 @@ const BUDGETS = {
   styleRules: 1000,
   styleDims: 600,
   freqTerms: 600,
+  methodSlot: 800, // DEC-2026-1202-01：常驻方法论槽（默认档 800、8k 档 0）
   blueprint: 1000,
   continuity: 2500,
   prevTail: 1500,
@@ -74,20 +76,21 @@ describe('槽序与 profile', () => {
 
   it('draftSlots 槽名顺序等于钉死序列；prevTail 空则跳过；styleRules/fewShot 可选', () => {
     const names = draftSlots(INPUT, BUDGETS).map((s) => s.name);
-    expect(names).toEqual(['hardRules', 'worldview', 'blueprint', 'continuity', 'prevTail', 'task']);
+    expect(names).toEqual(['hardRules', 'worldview', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'task']);
     const full = draftSlots({ ...INPUT, styleRules: '风格规则', fewShot: '范例段落', prevTail: '' }, BUDGETS).map((s) => s.name);
-    expect(full).toEqual(['hardRules', 'worldview', 'styleRules', 'blueprint', 'continuity', 'fewShot', 'task']);
+    expect(full).toEqual(['hardRules', 'worldview', 'styleRules', 'methodSlot', 'blueprint', 'continuity', 'fewShot', 'task']);
   });
 
   it('draftSlots：characters 槽紧随 worldview（stable）且空串跳过', () => {
     const withChars = draftSlots({ ...INPUT, characters: '【人物卡】张三' }, BUDGETS).map((s) => s.name);
-    expect(withChars).toEqual(['hardRules', 'worldview', 'characters', 'blueprint', 'continuity', 'prevTail', 'task']);
+    expect(withChars).toEqual(['hardRules', 'worldview', 'characters', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'task']);
     const charSlot = draftSlots({ ...INPUT, characters: '【人物卡】张三' }, BUDGETS).find((s) => s.name === 'characters')!;
     expect(charSlot.stable).toBe(true);
     expect(charSlot.budgetChars).toBe(800);
     expect(draftSlots({ ...INPUT, characters: '' }, BUDGETS).map((s) => s.name)).toEqual([
       'hardRules',
       'worldview',
+      'methodSlot',
       'blueprint',
       'continuity',
       'prevTail',
@@ -107,6 +110,7 @@ describe('槽序与 profile', () => {
       'characters',
       'styleDims',
       'styleRules',
+      'methodSlot',
       'blueprint',
       'continuity',
       'prevTail',
@@ -130,6 +134,7 @@ describe('槽序与 profile', () => {
       'worldview',
       'styleRules',
       'freqTerms',
+      'methodSlot',
       'blueprint',
       'continuity',
       'prevTail',
@@ -140,6 +145,26 @@ describe('槽序与 profile', () => {
     expect(ft.keep).toBe('head');
     expect(ft.budgetChars).toBe(600);
   });
+
+  it('methodSlot 常驻方法论槽（DEC-2026-1202-01）：位于正向风格族之后 blueprint 之前，内容=METHOD_SLOT_TEXT，stable 进 system', () => {
+    const slots = draftSlots(INPUT, BUDGETS);
+    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'task']);
+    const ms = slots.find((s) => s.name === 'methodSlot')!;
+    expect(ms.content).toBe(METHOD_SLOT_TEXT);
+    expect(ms.stable).toBe(true);
+    expect(ms.keep).toBe('head');
+    expect(ms.budgetChars).toBe(800);
+    const a = assembleContext(slots, 100000);
+    expect(a.system).toContain(METHOD_SLOT_TEXT);
+    expect(a.user).not.toContain(METHOD_SLOT_TEXT);
+    const rep = a.slotReport.find((s) => s.name === 'methodSlot')!;
+    expect(rep.usedChars).toBe(METHOD_SLOT_TEXT.length);
+    expect(rep.truncated).toBe(false);
+  });
+
+  it('methodSlot 预算 0（draft8k 档守卫）不产槽', () => {
+    expect(draftSlots(INPUT, { ...BUDGETS, methodSlot: 0 }).map((s) => s.name)).not.toContain('methodSlot');
+  });
 });
 
 describe('prev2Tail 次前章锚（DEC-2026-1202-03：维持前章 4000+追加次前章 500）', () => {
@@ -147,7 +172,7 @@ describe('prev2Tail 次前章锚（DEC-2026-1202-03：维持前章 4000+追加�
 
   it('非空且预算>0：槽位插在 prevTail 之后 task 之前，volatile+tail+预算 500', () => {
     const slots = draftSlots({ ...INPUT, prev2Tail: '次前章结尾文本'.repeat(40) }, BUDGETS_P2);
-    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'blueprint', 'continuity', 'prevTail', 'prev2Tail', 'task']);
+    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'prev2Tail', 'task']);
     const p2 = slots.find((s) => s.name === 'prev2Tail')!;
     expect(p2.stable).toBe(false);
     expect(p2.keep).toBe('tail');
