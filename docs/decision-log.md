@@ -993,3 +993,58 @@ verify: docs-only 归档；诊断证据链=code-reader 报告两轮+diag2/diag3 
 
 verify: 主审亲跑硬序全绿——lint exit0；typecheck shared/server/web 三包零错；定向 vitest（C2 四测试文件）22/22；全量 **shared 37 / server 788 / web 254** 全绿（基线只增不减：shared +2 用例含 12 断言、web 新增钳制与取消用例、server 四文件各追加边界与钉值用例）；`pnpm audit --prod` = no known vulnerabilities（与 v0.2.6 零基线持平）。**GUI 黑盒三入口已验**（隔离实例：独立端口+独立 data dir+独立 config file+mock，四件套齐备 L-20261114-01；载荷经页内 fetch 记录器取证）——①大纲树输 201 → 实发 `{"chapterCount":200}`＋TREE 甜区 span 在场；②新书页输 201 → 实发 200＋BIG span 在场；③仿写输 300 → 实发 200（反向封顶解除）＋BIG span 在场；三处后端均无 400，502 系 mock 文样非目标协议属预期（L-20261115-01）。取消钮渲染由 OutlineTreeSection.test.tsx pending-fetch 用例断言覆盖。code-review 双轴见下条留痕。
 Refs: DEC-2026-1126-06（estimateOutputBudget 来源）、DEC-2026-1130-01（当日前行号基线）、计划真值 docs/plans/2026-11-30-chaptercount-cap-200.md
+
+## DEC-2026-1130-03 [OWNER] 蓝图扩展防重复批：围栏收窄式修订＋merge 近重复丢弃＋前端不回喂 AI 稿（2026-11-30）
+
+**背景：** owner 实测「基于已有草稿扩展」多轮内容重复——手写 5 拍蓝图，AI 输出逐拍复述仅措辞压缩。根因三层（code-reader 调研+主审亲核行号）：①renderSeedBrief 围栏指令「新增节拍仅限衔接」（routes.ts:460）制度性禁止剧情增量；②mergeSeedIntoBlueprint 仅 trim 全等去重（blueprint-merge.ts:11），改写型复述成对追加；③前端每轮把上轮输出回喂 seedText（BookDetailPage.tsx:465/:470），累积逐轮放大。
+
+**拍板（owner AskUserQuestion 逐项，2026-11-30）：**
+1. **组合口径 A+B′+D-lite，C（动态 BEATS 上限）暂缓**——critic 判 C 在去重落地前是「给冗余腾地方」方向反了，且可能重开 DEC-2026-1128-01 截断→repair→502 链路；复议触发条件=A+B′ 实测后仍频繁撞 6 上限。
+2. **伪扩展率探针进 UI**：seed 在场且产出与 seed 近重复占比 >70% → 非阻断 warning，走既有降级通道显示（前端零改动）。
+
+**设计指令（critic 修正已采纳）：** B′ 方向对调——相似度判定只删 model 侧、seed 用户条目永不删（保真红线），seed 内部不去重；A 保留「逐条覆盖用户要点」正向硬条款，仅 seedBrief 分支生效无 seed 路径零扰动；D-lite=前端 userSeedRef 快照只随用户编辑更新、AI 回填不触碰。共享判定式 normalize+nearDup（lcs≥8 或 minLen≥8 且占比≥0.6）两卡各自模块内私有副本，防并行文件集交叉。**本决策为对 DEC-2026-1128-01 的收窄式修订（仅围栏措辞），反幻觉保真初衷整体保留，勿读作该决策失效。**
+
+**执行留痕：** 计划真值 docs/plans/2026-11-30-blueprint-expansion-dedup.md；卡面 docs/design/card-{blueprint-dedup-merge,blueprint-expand-prompt-probe,web-seed-snapshot}.md；三卡均 hy4 限时窗（guard exit0），并行度 2（B′+D-lite 先派，文件集互斥已核），A+探针卡候补位。verify: 待验收回填。
+
+**验收回填（11-30 晚）：** 三卡终态 B′ c853f04 / D-lite 1309fd8 / probe-v2 542d8b6（v1 于 :325 逐字断言合法停报，主审裁定 token 更新纳入卡面后重派）。主审亲跑硬序：typecheck+lint exit0；定向 merge 7/7、suggest 27/27（先红后绿留痕在 artifacts）；全量 **server 794 / web 255 / shared 37** 基线只增；audit --prod 零新增。GUI 黑盒 4/4 PASS（隔离栈 vite:5173→mock:8799+拦截桩——T1 第二轮不回喂 AI 稿、T2 编辑即最新意志、T3 探针文案 UI 渲染；终验截图 gui-dlite-final.png）。D-lite commit 注「GUI 未验证」系执行期如实记录，主审验收期已验。三卡本地 commit **未推**，等 owner 实测点头（点位=同一手写蓝图连扩三轮看净新增拍+探针 warning 低增量时可见）；push 前触发 code-review（批内 >100 行），与既有积压各笔一并待裁。
+
+**code-review 留痕（11-30 深夜，owner 令「先跑审查留痕、远程不动」）：** 固定点 03ca521...HEAD=三枚批卡提交。Standards 轴零硬违规——Duplicated Code×2 均 judgement call：判定式双副本系计划明文裁定（其语义漂移已直修 bbe677d 注释标注），BookDetailPage 四 onChange 抽 updateField=可选重构未做；阈值魔法数被刻意复制裁定压制。Spec 轴与计划+卡面（含 v2 增补）逐字对齐，无缺项无越界——test harness 默认参微改记 accepted deviation，探针「合并后统计由 seed 拍占比驱动」符合 v2 第3条联动语义。**双轴绿，批 ready to push**（等 owner 实测点头；bbe677d 单文件注释直修按 ≤60 行豁免复审）。
+
+## DEC-2026-1201-01 [PROXY-DECISION] 风格落地强化批：整批放行＋七项 OD 按默认钉死（2026-12-01）
+
+**背景：** owner 实测四反馈（续写与原文风格差距大/字数与蓝图不符/剧情重复/文风不一致），方向已由 owner 亲拍（不换执行模型 iq3_s，「数据面补尺度维+显著性加强代码批」双轨）。计划真值 docs/plans/2026-12-01-style-landing-batch.md；取证=docs/design/research-run-f8989d94.md + research-length-dedup-chain.md。AskUserQuestion 呈报后 owner 未回音，decision-proxy 四门核验全过后代决（owner 驳回优先）。
+
+**裁决：**
+1. 整批批准 Task-01..10；顺序=Task-01 数据面先行拿纯归因读数 → 代码批 → Task-10 三点对拍；卡级只跑验证链，真实 run 批次级两次。
+2. OD-1 finalize 带内偏向=硬过滤且带内池加「该轮 L0 hardFail===false」（防照抄稿入库）；备选软降权未选。
+3. OD-2 draft 低带处置=扩写回路 ≤2 段（拒收无自愈不采）。
+4. OD-3/OD-4 intra_echo_20gram 入 hardFail、n=20 零容忍；仅「其他指标全好、仅 intra 挂 1–2 簇」可凭 Task-10 实证放宽 selfHits≤K（K≤2）并记日志。
+5. OD-5 word_density ≥6.0/千字 + softMajor，不升硬门（防词面堆砌）；动态阈留长期。
+6. OD-6 few-shot=6 席 × ≤800 字窗口、draft/rewrite 预算各 5000（draft8k 1000 不动）。
+7. OD-7 :454 为 generate/continue 共用单点，Task-08 改动天然覆盖 continue；refine 无选版概念；验收时核「continue 章节走蓝图 targetChars」一句。
+
+**一致推荐名单：** code-planner（十字任务全列）、decision-critic（修订后计划可批——两枚 HIGH_RISK 已采纳：pseudoDraft 取 LCG 高位+tag 参数化、带内池加 L0-clean）、主模型（批准）。三门核验+权限边界见代决策书；[LIMITED_INPUT]=否。
+
+**实施前置修正五项（不触及 OD 选项，均已落计划）：** distill.test.ts:162-175 夹具重设并入 Task-02 迁移面；Task-10 断言④改复算对拍（改善成功时原断言必红）；Task-09 拼段两槽异 tag；Task-08 用例扩写调用钉空串+与 Task-09 互归回归；Task-03 PASS_DRAFT 逐单元异 tag+测试环境词表路径显式隔离（本机表 gitignore，断言不得依赖本机状态）。
+
+**执行通道：** owner 11-29/12-01 分工令——主模型亲执（本批无需派卡）；hy4 窗 2026-12-02 00:00 后停派新卡；只 commit 不 push。Task-01/10 run 在飞期间禁改 apps/server/src（DEC-2026-1129-01）。
+
+**驳回回滚：** 代码批本地未推提交可 revert；数据面=重绑定回 v1+版本指针/run 前 VACUUM 快照整库回退（分钟级）；算力时间不可回收。owner 任何后续表态即覆盖本裁决并触发复议。
+
+## DEC-2026-1202-01 重构总蓝图定稿：第 0 层工程防线+三处收紧+不做清单扩至九条（2026-12-02）
+
+**背景：** 毛颖对比调研（同 Strata 模型实测产出差距）引发重构讨论轮（分工/简单度/research=蒸馏 三悬置收敛）。主模型总蓝图 owner 评议：方向成立（「复杂度搬进管线、判断力留给拍板」「契约唯一权威源」「算子未选中显式缺席」「归因到人不自动调参」四条点名认可），补第 0 层横切工程防线+三处表述收紧+落地细节六项+不做清单六条。
+
+**裁决（owner 评议=真值，全采纳）：**
+1. 新增第 0 层：全量设计/全量影子/分片切流（按章书粒度）/双轨回退+回滚演练前置+数据双写对账+失败分支矩阵七类+阶段门 G0-G4+变更控制时间盒。
+2. 三问量化：质量问须占可测指标至少一（漂移误报率/收敛次数/盲评分/复现率/指令预算）；复杂度问设上限、新增旋钮默认拒绝（替代≥2 旧旋钮才准入）；目标问写预期变化值+止损线。
+3. 契约权威源边界：生成与参数绑定派生自契约；echo/replay/plagiarism 绝对红线+L1 外部量规+人工盲评独立不派生（冲突时红线恒赢）；正向槽与 QC 正向项同源共源风险由独立采样盲评覆盖。
+4. 显式缺席+最小安全算子集+拍板提示（不静默回退也不硬空）；A/B 拆两组防交互混杂归因；确定收益先落地不等实验；分诊低置信度回退规则门；供给层 G1 前压测+三级降级；门参数分档表随契约版本走；简报分层+证据链+一键导出；角色边界显式定义；模型迁移与架构重构不同批。
+
+**真值文档：** docs/design/refactor-blueprint-2026-12-02.md（v1.0）。讨论源头 docs/design/research-maoying-vs-inkforge.md 设计附录。
+
+**执行约束：** 蓝图属讨论轮产物，六层任何卡开工前须过 G0 准入清单；在飞批次（续写质量批等）与积压 34 提交不受本蓝图追溯；prevTail 双锚对 DEC 12-01 拍板 4000 单锚的修订仍单独待 owner 裁决。verify: 文档落盘待 owner 复核。
+
+## DEC-2026-1202-02 [OWNER] 续写批收尾取消，执行模型维持 iq3_s 单模型（2026-12-02）
+
+owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）不再需要；DEC-2026-1201-01「双模型对比测评」条款废止。执行模型维持 iq3_s，后续重构 A/B 组一仅存「毛颖 vs 墨炉管线形态」对比维度，不含双模型维度。批内已落代码卡（Card-01/02/03/04/07+修复五枚）随 34 提交积压保留，push 与否随积压拍板一并裁；计划文档 checkbox 不再维护，进度真值=git log。交接文档 temp\handoff-inkforge-2026-12-02.md 已同步。verify: 无代码改动，文档留痕。
