@@ -1,0 +1,111 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig, type AppConfig } from '../../src/config';
+import { collectContractSources } from '../../src/contract/collect';
+import { L1_GATE_PARAM_DEFAULTS } from '../../src/contract/defaults';
+import { ContractSourceError } from '../../src/contract/types';
+import { migrate } from '../../src/db/migrate';
+import { openDb, type Database } from '../../src/db/open';
+import * as booksRepo from '../../src/db/repositories/books';
+
+const LEGAL_ENV = {
+  STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
+  STRATA_API_KEY: 'strata',
+  STRATA_MODEL: 'iq3_xxs',
+};
+const VOICE = { medianSentenceLen: 10, p90SentenceLen: 20, dialogueRatio: 0.3, uniqueCharRatio: 0.5 };
+
+let db: Database;
+let bookId: string;
+
+function insertProfileRow(id: string, opts: { rulesText?: string; metricsJson?: string; samples?: Array<{ id: string; text: string }> } = {}): void {
+  const dims = { 结构与节奏: '从容', 语言与描写: '白描', 情感基调: '克制', 叙述方式: '短句', 特色词汇: '冷僻字少', 尺度: '' };
+  const axes = { 叙述温度: 50, 语言密度: 50, 叙述者姿态: 50, 节奏: 50, 幽默: 50, 情绪表达: 50 };
+  db.prepare(
+    'INSERT INTO style_profiles(id, name, source_path, source_hash, version, rules_json, samples_json, metrics_json, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+  ).run(
+    id,
+    '档案',
+    'src/x.txt',
+    'hash',
+    1,
+    JSON.stringify({ rulesText: opts.rulesText ?? '短句为主。', dims, axes }),
+    JSON.stringify(opts.samples ?? [{ id: 's1', text: '样本一。' }, { id: 's2', text: '样本二。' }]),
+    opts.metricsJson ?? JSON.stringify(VOICE),
+    new Date().toISOString(),
+  );
+}
+
+beforeEach(() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-contract-'));
+  db = openDb(path.join(dir, 't.db'));
+  migrate(db);
+  const book = booksRepo.createBook(db, { title: '契约书', description: '一段非空描述。' });
+  bookId = book.id;
+});
+
+describe('collectContractSources 六源聚合器', () => {
+  it('六源齐备：返回全字段且 gateParams.budgetProfile 钉值', () => {
+    insertProfileRow('p1');
+    booksRepo.setBookStyleProfile(db, bookId, 'p1');
+    const config = loadConfig(LEGAL_ENV);
+    const sources = collectContractSources(db, bookId, config, 3);
+    expect(sources.bookId).toBe(bookId);
+    expect(sources.compileChapterNo).toBe(3);
+    expect(sources.description).toBe('一段非空描述。');
+    expect(sources.style.primaryProfileId).toBe('p1');
+    expect(sources.style.rulesText).toBe('短句为主。');
+    expect(sources.style.sampleIds).toEqual(['p1:s1', 'p1:s2']); // mergeStyleProfiles 对样本 id 加 `profileId:` 前缀
+    expect(sources.style.metricsJson).toBe(JSON.stringify(VOICE));
+    expect(sources.landingWords.h.length + sources.landingWords.l.length).toBeGreaterThan(0);
+    expect(sources.gateParams).toEqual({ ...L1_GATE_PARAM_DEFAULTS, budgetProfile: 'draft' });
+    expect(config.providers.local.contextWindow).toBe(524288);
+  });
+
+  it('contextWindow ≤8192 → budgetProfile=draft8k', () => {
+    insertProfileRow('p1');
+    booksRepo.setBookStyleProfile(db, bookId, 'p1');
+    const config = { providers: { local: { contextWindow: 8192 } } } as AppConfig;
+    const sources = collectContractSources(db, bookId, config, 1);
+    expect(sources.gateParams.budgetProfile).toBe('draft8k');
+  });
+
+  it('description 空 → 抛 source=description', () => {
+    db.prepare('UPDATE books SET description = ? WHERE id = ?').run('', bookId);
+    booksRepo.setBookStyleProfile(db, bookId, 'p1');
+    const config = { providers: { local: { contextWindow: 524288 } } } as AppConfig;
+    expect(() => collectContractSources(db, bookId, config, 1)).toThrowError(ContractSourceError);
+    try {
+      collectContractSources(db, bookId, config, 1);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ContractSourceError).source).toBe('description');
+    }
+  });
+
+  it('无风格绑定 → 抛 source=style', () => {
+    const config = { providers: { local: { contextWindow: 524288 } } } as AppConfig;
+    expect(() => collectContractSources(db, bookId, config, 1)).toThrowError(ContractSourceError);
+    try {
+      collectContractSources(db, bookId, config, 1);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ContractSourceError).source).toBe('style');
+    }
+  });
+
+  it('metrics_json 坏 JSON 且档案行也坏 → 抛 source=voice（两步回落链后必须 throw，禁 undefined 兜底）', () => {
+    insertProfileRow('p1', { metricsJson: '{bad json' });
+    booksRepo.setBookStyleProfile(db, bookId, 'p1');
+    const config = { providers: { local: { contextWindow: 524288 } } } as AppConfig;
+    expect(() => collectContractSources(db, bookId, config, 1)).toThrowError(ContractSourceError);
+    try {
+      collectContractSources(db, bookId, config, 1);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ContractSourceError).source).toBe('voice');
+    }
+  });
+});
