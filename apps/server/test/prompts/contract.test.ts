@@ -407,3 +407,20 @@ describe('renderDescriptionSuggestTask 三行（DEC-2026-1130-01 C 卡）', () =
     expect(out).not.toContain('GOAL:');
   });
 });
+
+describe('renderQcTask 正向核对表（DEC-2026-1202-01 卡 DG1）', () => {
+  it('① 含正向核对段且四判据各一行', () => {
+    const out = renderQcTask();
+    expect(out).toContain('【正向核对（逐项判 pass/fail，evidence 引原文不超过 20 字）】');
+    for (const key of ['openingHook', 'midTurn', 'endCliffhanger', 'payoff']) {
+      expect(out.split('\n').filter((l) => l.startsWith(`- ${key}：`))).toHaveLength(1);
+    }
+  });
+
+  it('② 输出格式说明含 additive 字段 positiveChecklist（pass/evidence 键）', () => {
+    const out = renderQcTask();
+    expect(out).toContain('positiveChecklist');
+    expect(out).toContain('pass');
+    expect(out).toContain('evidence');
+  });
+});

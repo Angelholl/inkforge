@@ -93,3 +93,12 @@ describe('shrink_guard 硬挂的 gate 口径（DEC-2026-1129-01③；gate.ts 零
     expect(decideGate({ l0: shrinkFail, l1: l1(), roundsUsed: 2 }, CFG).action).toBe('needs_human');
   });
 });
+
+describe('positiveChecklist additive 兼容钉（DEC-2026-1202-01 卡 DG1；gate.ts 零改动）', () => {
+  it('含/不含 positiveChecklist 字段的 QC 输入 → decideGate 输出逐字一致', () => {
+    const input = { l0: l0({ softMajors: 1 }), l1: l1({ findings: [{ severity: 'major', dimension: '节奏', quote: 'q', comment: 'c' }], overall: 8.5 }), roundsUsed: 0 };
+    const without = decideGate(input, CFG);
+    const withField = decideGate({ ...input, l1: { ...input.l1, positiveChecklist: { openingHook: { pass: true, evidence: '示例' }, midTurn: { pass: false, evidence: '示' } } } } as unknown as Parameters<typeof decideGate>[0], CFG);
+    expect(JSON.stringify(withField)).toBe(JSON.stringify(without));
+  });
+});

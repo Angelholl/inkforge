@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
 import { chooseRewriteMode, buildRewriteSlots } from '../../src/pipeline/rewrite';
+import { appendPositiveFixHint } from '../../src/pipeline/chapter';
+import { renderPositiveFixHint } from '../../src/prompts/render';
 import type { L0Report } from '../../src/quality/l0';
 import type { L1Report } from '../../src/quality/gate';
 import type { Finding } from '@inkforge/shared';
@@ -85,7 +87,7 @@ describe('buildRewriteSlots', () => {
       },
       config.budgets.rewrite,
     );
-    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'blueprint', 'continuity', 'prevTail', 'task']);
+    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'task']);
     expect(slots.find((s) => s.name === 'task')!.content).toBe('按硬规则整章重写');
   });
 
@@ -152,7 +154,45 @@ describe('buildRewriteSlots', () => {
       },
       config.budgets.rewrite,
     );
-    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'styleDims', 'blueprint', 'continuity', 'prevTail', 'task']);
+    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'styleDims', 'methodSlot', 'blueprint', 'continuity', 'prevTail', 'task']);
     expect(slots.find((s) => s.name === 'styleDims')!.stable).toBe(true);
+  });
+});
+
+describe('renderPositiveFixHint 正向修法映射（DEC-2026-1202-01 卡 DG1）', () => {
+  it('五 kind 逐字映射', () => {
+    expect(renderPositiveFixHint('cliche')).toBe('改为只属于本人物的具体反应（感官细节/习惯动作/语气癖），删通用描写');
+    expect(renderPositiveFixHint('echo')).toBe('改为推进新信息或新变化，删与前文重复处');
+    expect(renderPositiveFixHint('script')).toBe('展开成现场：动作+对话+感官，让读者看到而非被告知');
+    expect(renderPositiveFixHint('shrink')).toBe('砍静态描写与重复心理，保留推进剧情的句');
+    expect(renderPositiveFixHint('shrinkGuard')).toBe(renderPositiveFixHint('shrink'));
+    expect(renderPositiveFixHint('fewshot')).toBe('范例只取腔调与尺度，内容走本章自己的事');
+    expect(renderPositiveFixHint('fewShotGuard')).toBe(renderPositiveFixHint('fewshot'));
+  });
+
+  it('未知 kind → 空串', () => {
+    expect(renderPositiveFixHint('unknown_kind')).toBe('');
+  });
+});
+
+describe('appendPositiveFixHint：major finding 的 taskInstruction 追加改写方向（DEC-2026-1202-01 卡 DG1）', () => {
+  const guards = { clicheFix: '套话禁令。', echoFix: '', scriptFix: '', shrinkGuardFix: '缩水禁令。', fewShotGuard: '' };
+
+  it('① 存在 major + 禁令句在场 → 追加一句「改写方向：」+ 对应正向修法', () => {
+    const out = appendPositiveFixHint('前段指令；套话禁令。直接输出修订正文。', [f('minor'), f('major')], guards);
+    expect(out).toContain('改写方向：');
+    expect(out).toContain(`改写方向：${renderPositiveFixHint('cliche')}`);
+    expect(out).toContain('直接输出修订正文。');
+  });
+
+  it('② 仅 minor findings → 原文原样返回（仅 major 级）', () => {
+    const ins = '前段指令。直接输出修订正文。';
+    expect(appendPositiveFixHint(ins, [f('minor')], guards)).toBe(ins);
+  });
+
+  it('③ major 在场但无任何禁令句 → 原文原样返回（每 finding 至多一条、无锚不追加）', () => {
+    const ins = '前段指令。直接输出修订正文。';
+    const empty = { clicheFix: '', echoFix: '', scriptFix: '', shrinkGuardFix: '', fewShotGuard: '' };
+    expect(appendPositiveFixHint(ins, [f('major')], empty)).toBe(ins);
   });
 });

@@ -89,12 +89,18 @@ export function renderQcTask(): string {
   return [
     `【评审任务】请逐项检查以下七个维度，找出正文中存在的问题：`,
     ...DIMENSIONS.map((d) => `- ${d}`),
+    `【正向核对（逐项判 pass/fail，evidence 引原文不超过 20 字）】`,
+    `- openingHook：开头 300 字内是否入戏（事件或张力直接开场）`,
+    `- midTurn：章内是否有至少一次起伏（冲突升级或反转）`,
+    `- endCliffhanger：章尾钩子是否改变下一章前提（新威胁/新信息/关系变化/未决抉择）`,
+    `- payoff：本章是否有至少一次小爽点（反击/进展/揭示/情感回报）`,
     `【文风贴合评准】该维以本书文风档案的规则与范例方向为基准：档案要求高直白度或高露骨度时，露骨直白的表达即为贴合；不得以「过于直白」「应改含蓄」为由出 finding 或压低 OVERALL。`,
     `【输出格式】第一行输出 OVERALL: <1-10 整数>（整体评分）；若存在问题，随后每个问题输出一块，块间以单独一行 --- 分隔，每块恰好四行：`,
     `SEVERITY: blocker|major|minor`,
     `DIMENSION: <维度名，取自上述七维度之一>`,
     `QUOTE: <从正文中原样摘录的引文>`,
     `COMMENT: <一句评审意见>`,
+    `【正向核对输出】无论是否有问题，均须在 OVERALL 行之后另起一行输出 additive 字段：positiveChecklist: { openingHook|midTurn|endCliffhanger|payoff: {pass, evidence} }（四键齐备，pass 取 true/false，evidence 引原文不超过 20 字）。`,
     `【OVERALL 锚点】1=废稿：复文、套话或剧情硬伤密集，无法修复；5=不合格：存在多项 major，人物或逻辑明显失真，须整章大改；8=可入库：至多个别 minor 瑕疵，节奏、人物与对话符合蓝图；10=范文级：无可指摘，可作展示样章。`,
     `示例：`,
     `OVERALL: 6`,
@@ -105,6 +111,26 @@ export function renderQcTask(): string {
     `COMMENT: 示例评审意见`,
     `不要输出 JSON、markdown 代码块或任何解释；QUOTE 必须从正文原样摘录，不超过 30 字；无问题则只输出 OVERALL 行。`,
   ].join('\n');
+}
+
+/** 正向修法句映射（DEC-2026-1202-01 卡 DG1）：kind→改写方向；未知 kind → 空串。kind 枚举与 rewrite 侧五禁令对齐。 */
+export function renderPositiveFixHint(kind: string): string {
+  switch (kind) {
+    case 'cliche':
+      return '改为只属于本人物的具体反应（感官细节/习惯动作/语气癖），删通用描写';
+    case 'echo':
+      return '改为推进新信息或新变化，删与前文重复处';
+    case 'script':
+      return '展开成现场：动作+对话+感官，让读者看到而非被告知';
+    case 'shrink':
+    case 'shrinkGuard':
+      return '砍静态描写与重复心理，保留推进剧情的句';
+    case 'fewshot':
+    case 'fewShotGuard':
+      return '范例只取腔调与尺度，内容走本章自己的事';
+    default:
+      return '';
+  }
 }
 
 /** rewrite 步修订指令：findings 清单嵌入。 */
