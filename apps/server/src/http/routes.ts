@@ -926,8 +926,12 @@ ${repairPrompt(first.errors)}`))).text,
     } catch {
       return reply.code(500).send({ error: 'corrupt contract body' });
     }
+    if (typeof body.sources?.compileChapterNo !== 'number') {
+      // body 坏形（compileContract 必写该键）与源漂移是两种修复动作（修数据 vs 重绑源），taxonomy 分开：坏形 500，漂移 200 drift
+      return reply.code(500).send({ error: 'corrupt contract body' });
+    }
     try {
-      const sources = collectContractSources(db, row.bookId, config, body.sources?.compileChapterNo ?? 1);
+      const sources = collectContractSources(db, row.bookId, config, body.sources.compileChapterNo);
       const recomputed = compileContract(sources);
       if (recomputed.hash === hash) return reply.send({ hash, status: 'ok' });
       return reply.send({ hash, status: 'drift', recomputedHash: recomputed.hash });
