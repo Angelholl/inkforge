@@ -61,7 +61,7 @@ export function assembleContext(slots: ContextSlot[], totalBudgetChars: number):
   };
 }
 
-/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)；volatile=blueprint/continuity/prevTail(tail)/fewShot/task。 */
+/** draft 槽序（钉死）：stable=hardRules/worldview/(characters)/(styleDims)/styleRules/(freqTerms)；volatile=blueprint/continuity/prevTail(tail)/(prev2Tail(tail))/fewShot/task。 */
 export function draftSlots(
   input: {
     hardRules: string;
@@ -73,6 +73,7 @@ export function draftSlots(
     blueprint: string;
     continuity: string;
     prevTail: string;
+    prev2Tail?: string;
     fewShot?: string;
     task: string;
   },
@@ -101,6 +102,10 @@ export function draftSlots(
   );
   if (input.prevTail && input.prevTail.length > 0) {
     slots.push({ name: 'prevTail', content: input.prevTail, budgetChars: budgets.prevTail, stable: false, keep: 'tail' });
+  }
+  // 次前章锚（DEC-2026-1202-03）：预算 0/缺省（draft8k 档）不产槽；tail 截断保留结尾
+  if (input.prev2Tail && input.prev2Tail.length > 0 && (budgets.prev2Tail ?? 0) > 0) {
+    slots.push({ name: 'prev2Tail', content: input.prev2Tail, budgetChars: budgets.prev2Tail!, stable: false, keep: 'tail' });
   }
   if (input.fewShot && input.fewShot.length > 0) {
     slots.push({ name: 'fewShot', content: input.fewShot, budgetChars: budgets.fewShot, stable: false, keep: 'head' });

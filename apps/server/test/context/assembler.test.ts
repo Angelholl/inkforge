@@ -141,3 +141,33 @@ describe('槽序与 profile', () => {
     expect(ft.budgetChars).toBe(600);
   });
 });
+
+describe('prev2Tail 次前章锚（DEC-2026-1202-03：维持前章 4000+追加次前章 500）', () => {
+  const BUDGETS_P2 = { ...BUDGETS, prev2Tail: 500 };
+
+  it('非空且预算>0：槽位插在 prevTail 之后 task 之前，volatile+tail+预算 500', () => {
+    const slots = draftSlots({ ...INPUT, prev2Tail: '次前章结尾文本'.repeat(40) }, BUDGETS_P2);
+    expect(slots.map((s) => s.name)).toEqual(['hardRules', 'worldview', 'blueprint', 'continuity', 'prevTail', 'prev2Tail', 'task']);
+    const p2 = slots.find((s) => s.name === 'prev2Tail')!;
+    expect(p2.stable).toBe(false);
+    expect(p2.keep).toBe('tail');
+    expect(p2.budgetChars).toBe(500);
+  });
+
+  it('空串/缺省输入不产槽；预算 0（draft8k 档守卫）不产槽', () => {
+    expect(draftSlots({ ...INPUT, prev2Tail: '' }, BUDGETS_P2).map((s) => s.name)).not.toContain('prev2Tail');
+    expect(draftSlots(INPUT, BUDGETS_P2).map((s) => s.name)).not.toContain('prev2Tail');
+    expect(draftSlots({ ...INPUT, prev2Tail: '次前章文本' }, { ...BUDGETS_P2, prev2Tail: 0 }).map((s) => s.name)).not.toContain('prev2Tail');
+  });
+
+  it('超预算 tail 截断：保留结尾 500 字符，头部不入场', () => {
+    const head = Array.from({ length: 600 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+    const tail = '乙'.repeat(500);
+    const a = assembleContext(draftSlots({ ...INPUT, prev2Tail: head + tail }, BUDGETS_P2), 100000);
+    const rep = a.slotReport.find((s) => s.name === 'prev2Tail')!;
+    expect(rep.truncated).toBe(true);
+    expect(rep.usedChars).toBe(500);
+    expect(a.user).toContain(tail);
+    expect(a.user).not.toContain(head.slice(0, 20));
+  });
+});

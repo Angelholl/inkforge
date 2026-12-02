@@ -26,6 +26,7 @@ interface DraftBudgets {
   blueprint: number;
   continuity: number;
   prevTail: number;
+  prev2Tail?: number; // DEC-2026-1202-03：次前章锚（可选，缺省 0=不产槽；draft8k 显式 0 守卫）
   fewShot: number;
   task: number;
 }
@@ -117,6 +118,7 @@ const BUDGETS_DRAFT: DraftBudgets = {
   blueprint: 1000,
   continuity: 2500,
   prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner :150 prevTail 4000 tail——取证 T2：ch6 全文 5947 字仅 ~1/4 入窗，声线/承接供给过薄
+  prev2Tail: 500, // DEC-2026-1202-03（owner 2026-12-02 拍板）：维持前章 4000 不回退，追加次前章尾 500 补跨章衔接锚
   fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算 2500→5000（算术自检 6×(5+800)+术语表≤66≈4896<5000 无截断）
   task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200 无截断
 };
@@ -131,6 +133,7 @@ const BUDGETS_DRAFT_8K: DraftBudgets = {
   blueprint: 500,
   continuity: 1000,
   prevTail: 800,
+  prev2Tail: 0, // 8K 窗约束不动（同 Card-03 口径：低配档不吃锚增量）
   fewShot: 1000,
   task: 200,
 };

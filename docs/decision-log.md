@@ -1048,3 +1048,11 @@ Refs: DEC-2026-1126-06（estimateOutputBudget 来源）、DEC-2026-1130-01（当
 ## DEC-2026-1202-02 [OWNER] 续写批收尾取消，执行模型维持 iq3_s 单模型（2026-12-02）
 
 owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）不再需要；DEC-2026-1201-01「双模型对比测评」条款废止。执行模型维持 iq3_s，后续重构 A/B 组一仅存「毛颖 vs 墨炉管线形态」对比维度，不含双模型维度。批内已落代码卡（Card-01/02/03/04/07+修复五枚）随 34 提交积压保留，push 与否随积压拍板一并裁；计划文档 checkbox 不再维护，进度真值=git log。交接文档 temp\handoff-inkforge-2026-12-02.md 已同步。verify: 无代码改动，文档留痕。
+
+## DEC-2026-1202-03 [OWNER] prevTail 维持 4000+追加次前章锚 500；灰度载体=阿美主档一轮+新书二轮对比（2026-12-02）
+
+**裁决（AskUserQuestion 两题，owner 亲拍）：**
+1. **prevTail**：维持 12-01 拍板的 4000 单锚不回退，追加次前章尾 500 字符锚（毛颖调研 #2 双锚方案的收窄落地；draft8k 档 0=守卫不产槽，8K 窗约束不动）。槽名 prev2Tail，volatile/tail，插 prevTail 之后。
+2. **灰度载体**：重构影子/灰度第一轮=阿美主档（库中唯一真实书，7 章）；后续 owner 添加一本新书做第二轮，两轮读数对比后定全量切流（G3 门输入）。
+
+**执行留痕：** 主模型亲执（11-29 分工令）。先红后绿：assembler.test.ts 新 describe 三用例（槽位序/tail 截断/空缺与预算 0 守卫）；实现=config.ts DraftBudgets.prev2Tail?（draft 500/8k 0）+assembler draftSlots 守卫槽+chapter.ts 两装配点传 prevTexts[1]+rewrite.ts RewriteSlotsInput 透传（full 模式复用 draft 装配自然覆盖修订链）。verify: typecheck/lint exit0；全量 server859(+3)/web258/shared37 只增；config 钉值表随迁移注明裁决号。

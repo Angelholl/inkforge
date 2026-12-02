@@ -29,6 +29,7 @@ export interface RewriteSlotsInput {
   blueprint?: string;
   continuity?: string;
   prevTail?: string;
+  prev2Tail?: string;
   fewShot?: string;
   draftBudgets?: AppConfig['budgets']['draft'];
 }
@@ -46,6 +47,7 @@ export function buildRewriteSlots(input: RewriteSlotsInput, budgets: AppConfig['
         blueprint: input.blueprint ?? '',
         continuity: input.continuity ?? '',
         prevTail: input.prevTail ?? '',
+        prev2Tail: input.prev2Tail,
         fewShot: input.fewShot,
         task: input.taskInstruction,
       },

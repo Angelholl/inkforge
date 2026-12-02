@@ -39,6 +39,7 @@ describe('loadConfig', () => {
       blueprint: 1000,
       continuity: 2500,
       prevTail: 4000, // 续写质量批（owner 2026-12-01 拍板）：对齐 planner prevTail 4000
+      prev2Tail: 500, // DEC-2026-1202-03（owner 2026-12-02 拍板）：维持 4000+追加次前章尾 500
       fewShot: 5000, // Task-06（DEC-2026-1201-01）：席位 3→6×窗口 800 → 预算扩容
       task: 1200, // Task-07（DEC-2026-1201-01）：铁则块加尺度行+高频词块后算术 ≈882<1200
     });
@@ -52,6 +53,7 @@ describe('loadConfig', () => {
       blueprint: 500,
       continuity: 1000,
       prevTail: 800,
+      prev2Tail: 0, // 8K 窗约束不动（低配档不吃锚增量）
       fewShot: 1000,
       task: 200,
     });
