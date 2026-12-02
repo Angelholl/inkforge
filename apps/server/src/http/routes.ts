@@ -895,6 +895,47 @@ ${repairPrompt(first.errors)}`))).text,
     reply.code(202).send({ runId: run.id });
   };
 
+  /** 重构①C3 契约查询面（纯只读，零数据写入）：按书列表 / 按 hash 直出 / verify 重放校验。
+   *  drift 是查询结果不是错误态（恒 200）；verify 内 collect/compile 抛错也以 drift+reason 显式化，禁写库。 */
+  app.get('/api/books/:bookId/contracts', async (req, reply) => {
+    const { bookId } = req.params as { bookId: string };
+    if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
+    reply.send({ contracts: contractsRepo.listContractVersionsByBook(db, bookId) });
+  });
+
+  app.get('/api/contracts/:hash', async (req, reply) => {
+    const { hash } = req.params as { hash: string };
+    const row = contractsRepo.getContractVersionByHash(db, hash);
+    if (!row) return reply.code(404).send({ error: 'not found' });
+    let body: unknown;
+    try {
+      body = JSON.parse(row.bodyJson);
+    } catch {
+      return reply.code(500).send({ error: 'corrupt contract body' });
+    }
+    reply.send({ id: row.id, hash: row.hash, bookId: row.bookId, createdAt: row.createdAt, body });
+  });
+
+  app.get('/api/contracts/:hash/verify', async (req, reply) => {
+    const { hash } = req.params as { hash: string };
+    const row = contractsRepo.getContractVersionByHash(db, hash);
+    if (!row) return reply.code(404).send({ error: 'not found' });
+    let body: { sources?: { compileChapterNo?: number } };
+    try {
+      body = JSON.parse(row.bodyJson);
+    } catch {
+      return reply.code(500).send({ error: 'corrupt contract body' });
+    }
+    try {
+      const sources = collectContractSources(db, row.bookId, config, body.sources?.compileChapterNo ?? 1);
+      const recomputed = compileContract(sources);
+      if (recomputed.hash === hash) return reply.send({ hash, status: 'ok' });
+      return reply.send({ hash, status: 'drift', recomputedHash: recomputed.hash });
+    } catch (e) {
+      return reply.send({ hash, status: 'drift', reason: (e as Error).message });
+    }
+  });
+
   // 批量校对（B10）：kind='polish' run，队列按 kind 分支走三 pass 校对管线
   app.post('/api/books/:bookId/polish', async (req, reply) => {
     const { bookId } = req.params as { bookId: string };
