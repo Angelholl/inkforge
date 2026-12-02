@@ -381,7 +381,7 @@ export async function runChapterPipeline(
         voiceRefMetrics,
         // C2/C3（DEC-2026-1129-01③）：续写以锚点前文为脚本基准；缩水门仅 revised 版本传入
         referenceText: runMode === 'continue' && prevTexts.length > 0 ? prevTexts.join('\n') : undefined,
-        minCharsFloor: currentVersion.id !== draftVersionId ? Math.round(draftCharCount * 0.6) : undefined,
+        minCharsFloor: currentVersion.id !== draftVersionId ? Math.round(draftCharCount * 0.85) : undefined, // DEC-2026-1202-09①：60%→85%
         // 抄用检测接线（B6）：generate 模式以本次注入的 few-shot 样本为参考文本
         referenceTexts: runMode === 'generate' && styleSamples.length > 0 ? styleSamples.map((s) => s.text) : undefined,
         cliches,
@@ -420,7 +420,7 @@ export async function runChapterPipeline(
       const echoFix = l0.checks.find((c) => c.name === 'echo_20gram' && !c.pass) ? '正文与前文存在 20 字以上连续复文，必须彻底改写复文段，不得换皮复用。' : '';
       const scriptFix = l0.checks.find((c) => c.name === 'script_consistency' && !c.pass) ? '正文脚本必须与前文完全一致（简体/繁体不得混用），逐字清除相反脚本字符。' : '';
       const landingPreserve = blueprint.mustHaveBeats.length > 0 ? '蓝图必含节拍（含关键词）不得在修订中丢失，缺失必须补写。' : '';
-      const shrinkGuardFix = `修订不得缩水：本轮正文字数必须 ≥ 原草稿的 60%（原草稿 ${draftCharCount} 字，下限 ${Math.round(draftCharCount * 0.6)} 字），只许修问题不许整段删减。`;
+      const shrinkGuardFix = `修订不得缩水：本轮正文字数必须 ≥ 原草稿的 85%（原草稿 ${draftCharCount} 字，下限 ${Math.round(draftCharCount * 0.85)} 字），只许修问题不许整段删减。`;
       // D-A（DEC-2026-1122-03①）：few-shot 样本仅供腔调与尺度参照，prompt 层防逐字搬运（plagiarism 检查器零改动）；Task-04 起改引模块级常量（与 draft 侧对称共享文本）
       const fewShotGuard = fewShotBlock ? FEWSHOT_GUARD_TEXT : '';
       const taskInstruction = appendPositiveFixHint(

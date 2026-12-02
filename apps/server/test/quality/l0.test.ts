@@ -382,11 +382,21 @@ describe('L0 script_consistency（DEC-2026-1129-01③）', () => {
 describe('L0 shrink_guard（DEC-2026-1129-01③）', () => {
   const base = { targetChars: 2156, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches };
 
-  it('revised=2156 < 下限=2864（60%×4774）→ 挂且 hardFail=true', () => {
+  it('revised=2156 < 下限=2864 → 挂且 hardFail=true', () => {
     const r = runL0Checks({ ...base, draft: '字'.repeat(2156), minCharsFloor: 2864 });
     const c = r.checks.find((x) => x.name === 'shrink_guard')!;
     expect(c.pass).toBe(false);
-    expect(c.details).toBe('revised=2156 < 下限=2864（原草稿 60% 观测线升硬门，DEC-2026-1129-01③）');
+    expect(c.details).toBe('revised=2156 < 下限=2864（原草稿 85% 观测线升硬门，DEC-2026-1129-01③）');
+    expect(r.hardFail).toBe(true);
+  });
+
+  it('回归（DEC-2026-1202-09①）：draft 6647 → rewrite 5000（75%）被 85% 守卫拦（下限=round(6647×0.85)=5650）', () => {
+    const floor = Math.round(6647 * 0.85);
+    expect(floor).toBe(5650);
+    const r = runL0Checks({ ...base, draft: '字'.repeat(5000), minCharsFloor: floor });
+    const c = r.checks.find((x) => x.name === 'shrink_guard')!;
+    expect(c.pass).toBe(false);
+    expect(c.details).toBe('revised=5000 < 下限=5650（原草稿 85% 观测线升硬门，DEC-2026-1129-01③）');
     expect(r.hardFail).toBe(true);
   });
 

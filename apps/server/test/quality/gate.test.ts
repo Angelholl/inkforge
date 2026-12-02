@@ -82,7 +82,7 @@ describe('人物真值源缺失降级（续写质量批 C）', () => {
 describe('shrink_guard 硬挂的 gate 口径（DEC-2026-1129-01③；gate.ts 零改动）', () => {
   const shrinkFail = l0({
     hardFail: true,
-    checks: [{ name: 'shrink_guard', pass: false, details: 'revised=2156 < 下限=2864（原草稿 60% 观测线升硬门，DEC-2026-1129-01③）' }],
+    checks: [{ name: 'shrink_guard', pass: false, details: 'revised=2156 < 下限=2864（原草稿 85% 观测线升硬门，DEC-2026-1129-01③）' }],
   });
 
   it('硬挂 + 轮未满(1/2) → rewrite', () => {

@@ -192,14 +192,14 @@ export function runL0Checks(input: {
   const lengthPass = Math.abs(charCount - input.targetChars) <= band;
   checks.push({ name: 'length', pass: lengthPass, details: `charCount=${charCount} target=${input.targetChars} band=±${band}` });
 
-  // 1b. shrink_guard（DEC-2026-1129-01③）：revised ≥ 原草稿 60% 观测线升硬门；起草轮不传 minCharsFloor=不产项
+  // 1b. shrink_guard（DEC-2026-1129-01③；DEC-2026-1202-09① 下限收紧 85%）：revised ≥ 原草稿 85% 观测线升硬门；起草轮不传 minCharsFloor=不产项
   if (input.minCharsFloor !== undefined) {
     const floor = input.minCharsFloor;
     checks.push({
       name: 'shrink_guard',
       pass: charCount >= floor,
       details: charCount < floor
-        ? `revised=${charCount} < 下限=${floor}（原草稿 60% 观测线升硬门，DEC-2026-1129-01③）`
+        ? `revised=${charCount} < 下限=${floor}（原草稿 85% 观测线升硬门，DEC-2026-1129-01③）`
         : `revised=${charCount} ≥ 下限=${floor}`,
     });
   }
