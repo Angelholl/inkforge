@@ -16,7 +16,6 @@ export function baseSources(): ContractSources {
       primaryProfileId: 'p1',
       auxProfileIds: [],
       dimsSource: {},
-      bundleBoundAt: '2026-01-01T00:00:00.000Z',
       rulesText: '短句为主。',
       dims: Object.fromEntries(STYLE_DIMENSIONS.map((d) => [d, 'x'])) as Record<StyleDimension, string>,
       axes: Object.fromEntries(STYLE_AXES.map((a) => [a, 50])) as Partial<Record<StyleAxis, number>>,

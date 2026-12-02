@@ -35,7 +35,7 @@ function insertProfileRow(db: Database, id: string): { rulesJson: string; sample
   return { rulesJson, samplesJson };
 }
 
-/** 绑定带快照（boundAt 绑定时钉死）：live 回落路径 bundleBoundAt 每读重置会使 hash 不稳定（C1 既有行为，见偏差申报）。 */
+/** 绑定带快照：boundAt 已退出契约面（主审直修，回归见 collect.test.ts live 回落用例），带不带快照 hash 均稳定。 */
 function bindProfile(id: string): void {
   const { rulesJson, samplesJson } = insertProfileRow(db, id);
   setBookStyleProfile(db, bookId, id, { profileId: id, version: 1, rulesJson, samplesJson });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, type AppConfig } from '../../src/config';
 import { collectContractSources } from '../../src/contract/collect';
+import { compileContract } from '../../src/contract/compile';
 import { L1_GATE_PARAM_DEFAULTS } from '../../src/contract/defaults';
 import { ContractSourceError } from '../../src/contract/types';
 import { migrate } from '../../src/db/migrate';
@@ -21,7 +22,7 @@ let db: Database;
 let bookId: string;
 
 function insertProfileRow(id: string, opts: { rulesText?: string; metricsJson?: string; samples?: Array<{ id: string; text: string }> } = {}): void {
-  const dims = { 结构与节奏: '从容', 语言与描写: '白描', 情感基调: '克制', 叙述方式: '短句', 特色词汇: '冷僻字少', 尺度: '' };
+  const dims = { 结构与节奏: '从容', 语言与描写: '白描', 情感基调: '克制', 叙述方式: '短句', 特色词汇: '冷僻字少', 尺度: '含蓄' };
   const axes = { 叙述温度: 50, 语言密度: 50, 叙述者姿态: 50, 节奏: 50, 幽默: 50, 情绪表达: 50 };
   db.prepare(
     'INSERT INTO style_profiles(id, name, source_path, source_hash, version, rules_json, samples_json, metrics_json, created_at) VALUES(?,?,?,?,?,?,?,?,?)',
@@ -107,5 +108,19 @@ describe('collectContractSources 六源聚合器', () => {
     } catch (e) {
       expect((e as ContractSourceError).source).toBe('voice');
     }
+  });
+
+  it('live 回落路径（无快照）两次聚合与编译 hash 相等——boundAt 时间戳不入契约（回归：contract_versions 幂等锚）', () => {
+    // 回归背景：loadStyleBundle live 回落经 buildStyleBundle 每读重置 boundAt（merge.ts:85 ?? new Date()），
+    // boundAt 一旦入 hash，无快照书每 run 编译必产新 hash，幂等锚失效——主审直修将 boundAt 退出契约面。
+    insertProfileRow('p-live');
+    booksRepo.setBookStyleProfile(db, bookId, 'p-live'); // 不带快照 → loadStyleBundle 走 live 回落
+    const config = { providers: { local: { contextWindow: 524288 } } } as AppConfig;
+    const s1 = collectContractSources(db, bookId, config, 1);
+    const s2 = collectContractSources(db, bookId, config, 1);
+    expect(s2).toEqual(s1);
+    const c1 = compileContract(s1);
+    const c2 = compileContract(s2);
+    expect(c2.hash).toBe(c1.hash);
   });
 });

@@ -21,7 +21,6 @@ export interface ContractSources {
     primaryProfileId: string;
     auxProfileIds: string[];
     dimsSource: Record<string, string>;
-    bundleBoundAt: string | null;
     rulesText: string;
     dims: Record<StyleDimension, string>;
     axes: Partial<Record<StyleAxis, number>>;
@@ -45,7 +44,6 @@ export interface ContractBody {
       primaryProfileId: string;
       auxProfileIds: string[];
       dimsSource: Record<string, string>;
-      bundleBoundAt: string | null;
       sampleIds: string[];
       metricsSha256: string;
     };

@@ -56,7 +56,6 @@ export function collectContractSources(db: Database, bookId: string, config: App
       primaryProfileId: merged.primaryProfileId,
       auxProfileIds: bundle.auxProfileIds,
       dimsSource: bundle.dimsSource,
-      bundleBoundAt: bundle.boundAt ?? null,
       rulesText: merged.rulesText,
       dims: merged.dims,
       axes: merged.axes,

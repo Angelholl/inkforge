@@ -66,7 +66,6 @@ export function compileContract(sources: ContractSources): ContractCompilation {
         primaryProfileId: sources.style.primaryProfileId,
         auxProfileIds: sources.style.auxProfileIds,
         dimsSource: sources.style.dimsSource,
-        bundleBoundAt: sources.style.bundleBoundAt,
         sampleIds: sources.style.sampleIds,
         metricsSha256: sha256(sources.style.metricsJson),
       },
