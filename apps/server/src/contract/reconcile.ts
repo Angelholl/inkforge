@@ -42,7 +42,7 @@ export function runTailReconcile(db: Database, config: AppConfig, runId: string)
     const driftCount = driftMissing + (sampleTotal - sampleOk);
     appendReconcileLog(db, { type: 'run_tail', runId, runsCount: 1, snapshotCount: counts.snapshotCount, versionCount: counts.versionCount, missingCount: counts.legalMissingCount, driftCount, sampleTotal, sampleOk, day: todayUtc() });
     if (driftCount > 0) {
-      console.error(`[reconcile] drift run_tail ${runId}: drift=${driftCount} missing=${counts.legalMissingCount} legal=${counts.legalMissingCount} sample=${sampleOk}/${sampleTotal}`);
+      console.error(`[reconcile] drift run_tail ${runId}: drift=${driftCount} missing=${counts.missingCount} legal=${counts.legalMissingCount} sample=${sampleOk}/${sampleTotal}`);
     }
   } catch (e) {
     console.error('[reconcile] run_tail reconcile failed:', (e as Error).message);
@@ -72,7 +72,7 @@ export function runDailyReconcile(db: Database, config: AppConfig): 'inserted' |
     const verdict = appendReconcileLog(db, { type: 'daily', runsCount: runIds.length, snapshotCount: sum.snapshotCount, versionCount: sum.versionCount, missingCount: sum.legalMissingCount, driftCount, sampleTotal: samples.length, sampleOk, day: todayUtc() });
     if (verdict === 'duplicate') return 'duplicate'; // daily 锚撞车（双进程双跑）静默，不 ERROR
     if (driftCount > 0) {
-      console.error(`[reconcile] drift daily ${todayUtc()}: drift=${driftCount} missing=${sum.legalMissingCount} legal=${sum.legalMissingCount} sample=${sampleOk}/${samples.length}`);
+      console.error(`[reconcile] drift daily ${todayUtc()}: drift=${driftCount} missing=${sum.missingCount} legal=${sum.legalMissingCount} sample=${sampleOk}/${samples.length}`);
     }
     return 'inserted';
   } catch (e) {
