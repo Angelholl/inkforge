@@ -1056,3 +1056,34 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 2. **灰度载体**：重构影子/灰度第一轮=阿美主档（库中唯一真实书，7 章）；后续 owner 添加一本新书做第二轮，两轮读数对比后定全量切流（G3 门输入）。
 
 **执行留痕：** 主模型亲执（11-29 分工令）。先红后绿：assembler.test.ts 新 describe 三用例（槽位序/tail 截断/空缺与预算 0 守卫）；实现=config.ts DraftBudgets.prev2Tail?（draft 500/8k 0）+assembler draftSlots 守卫槽+chapter.ts 两装配点传 prevTexts[1]+rewrite.ts RewriteSlotsInput 透传（full 模式复用 draft 装配自然覆盖修订链）。verify: typecheck/lint exit0；全量 server859(+3)/web258/shared37 只增；config 钉值表随迁移注明裁决号。
+
+## DEC-2026-1202-04 重构启动批开工留痕：第 0 层章程落盘+双通道两卡并行派出（2026-12-02）
+
+**性质：** 执行留痕（蓝图依赖序既有条款执行，非新拍板）：第 0 层章程先行→确定收益（flag+影子观测）→①契约。
+
+**动作：**
+1. 第 0 层章程落盘 docs/design/refactor-charter-layer0.md——阶段门 G0-G4 准入清单、失败矩阵触发点操作化、回滚演练四项、双写对账规则、flag 惯例（INKFORGE_REFACTOR_<层>_<件>，默认=旧路径，影子单独 _SHADOW flag）、时间盒。任何重构卡开工前过 G0 检查单（章程 §1①-⑤）。
+2. 卡面 RD-1202（docs/design/card-research-det-gains.md）派 code-reader（云端通道）：确定收益落点调研——配比倒挂实证/正向缺失矩阵/flag 缝/影子观测缝隙/A-B 对评脚本口径。报告回报后主审落盘 docs/design/research-det-gains.md（执行者无落盘工具，L-20261127-01 教训沿用）。
+3. 卡面 SH 取证卡（docs/design/card-sh-ameli-baseline.md）派 sensitive-handler（本地 iq3_s 通道，owner 令按纪律派发）：阿美书（DEC-2026-1202-03 灰度载体）现网装配基线取证——正/负指令字符配比读数+正向缺位清单，产出骨架读数件 docs/design/sh-ameli-baseline.md，敏感产物不出本机。
+4. R1-R4（shared 收拢，DEC-2026-1126-10 挂账）核实已落地在库（collapseWhitespace/BRACKET_TAG_RE/abortOnDisconnect 在库），无需重做。
+
+**执行约束：** 两卡并行（写集互斥：RD 只读回报、SH 只写 sh-ameli-baseline.md）；hy4 窗已停派新卡（12-01 24:00 起），全走 ZCode Agent 通道；确定收益执行卡待 RD 调研回来后拆卡，过 G0 再派。
+
+## DEC-2026-1202-05 [OWNER 指引] 毛颖工作区素材挂接：J:\创作=A/B 组一毛颖侧基线+独立量规+⑥层样板（2026-12-02）
+
+**owner 原话：** 「J:\创作有毛颖的成品和对作品的分析，可以拿来做对毛颖的参考对照」。
+
+**素材盘点（结构级，正文未读）：**
+- 成品：J:\创作\阿美续写\阿美-第七章-饯别.txt（27KB，毛颖管线今日 15:55 定稿）；
+- 大纲：阿美续写大纲-v2.md（39KB，毛颖大纲师产物，原 v1 不覆盖）；
+- 分析件 _derived/：原著情色写法考据.md、大纲基调审计.md、大纲要素溯源表.md（含露骨内容，不整读）；
+- 工作流实录 _derived/：拍板记录.md（owner 四拍板含原话与依据）、续写素材台账.md（物证链/装置登记/锚句/状态机/签字链/定稿账）；
+- 量规：_derived/_cal2.ps1（句级尺，owner 亲造）。
+
+**挂接四件：**
+1. **A/B 组一毛颖侧量化基线**=第七章定稿账读数（8356 字/情色句占比 32.9%/感叹号 6.91‰/气口 22.0‰/引号 126 配平）+原著基线（38399 字/34.6%/9.4‰/25.3‰）；墨炉侧改后产出以 _cal2.ps1 同尺对照。
+2. **独立外部量规**：_cal2.ps1 独立于墨炉契约（防共源失效，蓝图①权威源边界条款），G2 门尺子件=owner 尺优先；尺子口径变更须停测留痕（失败矩阵「尺子错」行）。
+3. **⑥界面层真实样板**：拍板记录（选项+依据+后果+owner 原话）与素材台账（简报形态）=毛颖形态下 owner 真实交互样本，⑥层「入口三动词」设计以此实证校准。
+4. **素材台账 vs 墨炉伏笔系统对位调研**挂 backlog（毛颖锚句登记/指定回收处/状态机 vs 墨炉 foreshadow b6f1ec3）。
+
+**敏感纪律：** 分析件与成品正文含露骨内容，主会话不整读；内容级取证走 sensitive-handler/骨架通道；装配侧基线（SH 取证卡）与产出侧基线（本件）互补。
