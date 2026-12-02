@@ -1170,3 +1170,19 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **critic 评议留痕：** decision-critic 立场=修正后赞同，对原草案出 [HIGH_RISK_OBJECTION]（「复刻管线语义」无白名单封口=为未来任意兜底开制度性缺口；「计划文档列明」约束力不足——计划文档随卡归档后不可检索比对，code-review 无固定真值源），主审采纳。采纳修正文后异议消。替代方案「改代码消灭回落」critic+主审双否：与生产链分叉致契约 hash 失真，违反 DEC-2026-1203-01「复刻 chapter.ts:136-185」拍板前提。事实抽查复核：collect.ts 两步回落末端 throw 在场、chapter.ts 生产链 undefined 容错与编译器方向差异属实。
 
 **同批环境留痕：** hy4 限时通道节已自 dispatch-discipline skill 删除（2026-12-02 到期次日义务，含两处悬空交叉引用清理）；回切演练=dispatch_guard --check 实测 exit 2 正确报「已超窗回 ZCode Agent 通道」（TICKS C-20261203-0117 + 一体命令 BACKUP-BASELINE-REFRESHED，HARD=0）。
+
+## DEC-2026-1203-03 无人值守授权总纲：owner 两批 AskUserQuestion 八项拍板（2026-12-03）
+
+**背景：** owner 令「把所有待裁决的都发我裁决，之后新会话无人值守状态，一路开工到全部落地」。本条=授权真值，后续会话（含新会话）据此执行，勿重复呈报已拍事项。
+
+**八项拍板终态：**
+1. **施工范围=G1-G3 条件式预拍板**（owner 原答「G1-G3 现在就拍板」，语义确认选条件式）：各门准入清单全绿（主审+critic 复核留痕）即自动过门；需 owner 在场的条件（G2 盲评独立采样/新书二轮载体）不齐则该门挂账、后续层施工继续不停。施工覆盖蓝图依赖序②指导→③供给+④环路→⑤编排→⑥界面全层，flag 缺省 off 零行为变化宪法不变。无条件过门切流=与章程不做清单冲突，永不在执行选项内。
+2. **flag-on 实验参数=主审亲持+decision-critic 评议留痕定值**，G2 切流前汇总呈 owner 追认（SG 85%「参数裁决 owner 独占」先例的 flag-on 路径例外授权；主路径零变化旋钮不进正文交付）。
+3. **发版=积存不发版**：不打 tag 不发版（NSIS 模板快照 hazard 规避），提交积存 owner 回来统一发。
+4. **资产类挂账三项全不动**：landing-words 单字泛化词删减/感叹号特征标补充（墨炉 1.0‰ vs 原著 9.4‰ 缺口）/阿美主档补蒸——全挂账等 owner 回来逐项裁，机器不碰 owner 词表与档案资产。
+5. **T3 [PROXY-DECISION] 驳回→立即补卡**：章节摘要 GUI 展示面卡排入无人值守队列（web-gui-tester 黑盒验证+提交信息标注未 owner 实测）。
+6. **rerun/adoptPartial UI 无人值守补卡**（同上验证纪律），不再等⑥层。
+7. **卫生批插空清**：web backlog 存量四项（useRunEvents 死代码/回退轮询相对路径/错误消息嗅探结构化/SSE-404 探测零覆盖）+L1 批 backlog 六项（deleteBook 两新表清理/routes 钉版样板三处收拢/测试夹具共享化/ContractSourceError source union/open.test.ts 首用例标题/draft 侧 pickBudgetProfile 接线→W1 计划已裁本批不接线则顺延）+409 判类文案正则+L0 augment 重复票卡面删除。
+8. **G1③ 计时起点注记（主审操作细节）**：对账零漂移 3 天实读数须真实影子流量，无人值守期以隔离库合成 run 验证定时器与读数形态（不碰主库、不烧 owner 端点配额长跑），正式计时自 owner 回来实跑起。
+
+**验收纪律不变项：** 派卡/验收全流程守 dispatch-discipline；GUI 卡提交信息注明验证状态；切流类操作（真灰度/发版）零授权；owner 在场条件齐时门过留痕格式=「DEC-2026-1203-03 条件式预拍板第 N 门，清单逐项证据见 <路径>」。
