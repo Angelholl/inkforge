@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('openDb + migrate', () => {
-  it('迁移后 user_version=13、WAL 开启、18 个核心对象存在、0007/0009 列在场、幂等', () => {
+  it('迁移后 user_version=20、WAL 开启、18 个核心对象存在、0007/0009 列在场、幂等', () => {
     const { db } = tmpDb();
     migrate(db);
     expect(db.pragma('user_version', { simple: true })).toBe(20);

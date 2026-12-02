@@ -896,13 +896,22 @@ ${repairPrompt(first.errors)}`))).text,
     }
   };
 
-  const startRun = (reply: FastifyReply, bookId: string, scope: { from: number; to: number }, maxRounds?: number): void => {
-    // 委托 runs 队列：创建 run 即 202，执行由队列（inline 或 worker）负责
-    const contract = tryCompileContract(bookId, scope.from);
-    const run = runsRepo.createRun(db, { bookId, mode: 'generate', chapterScope: scope, maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
+  /** HY-SRV 项⑥：钉版样板收拢——compile→createRun(透传 hash)→error 记账三段原三调用点重复，收拢为单一辅助（行为零变化）。 */
+  const createRunWithContract = (
+    args: { bookId: string; mode: 'generate' | 'continue'; chapterScope: { from: number; to: number }; maxRounds?: number },
+    compile: { bookId: string; chapterNo: number },
+  ): string => {
+    const contract = tryCompileContract(compile.bookId, compile.chapterNo);
+    const run = runsRepo.createRun(db, { ...args, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
     // runs.error done 态残留为既定语义（queue 失败路径会覆盖，done 路径不清理——多写入方共道）；worker claim 只看 status，不拦执行
     if (contract && 'error' in contract) runsRepo.updateRunStatus(db, run.id, 'queued', { error: `contract compile failed: ${contract.error}` });
-    reply.code(202).send({ runId: run.id });
+    return run.id;
+  };
+
+  const startRun = (reply: FastifyReply, bookId: string, scope: { from: number; to: number }, maxRounds?: number): void => {
+    // 委托 runs 队列：创建 run 即 202，执行由队列（inline 或 worker）负责
+    const runId = createRunWithContract({ bookId, mode: 'generate', chapterScope: scope, maxRounds }, { bookId, chapterNo: scope.from });
+    reply.code(202).send({ runId });
   };
 
   /** 重构①C3 契约查询面（纯只读，零数据写入）：按书列表 / 按 hash 直出 / verify 重放校验。
@@ -1002,11 +1011,8 @@ ${repairPrompt(first.errors)}`))).text,
       if (!ch || !ch.blueprint) return reply.code(400).send({ error: `chapter ${no} blueprint missing` });
     }
     // ④ createRun 透传 mode
-    const contract = tryCompileContract(body.bookId, body.fromChapter);
-    const run = runsRepo.createRun(db, { bookId: body.bookId, mode: body.mode, chapterScope: { from: body.fromChapter, to: body.toChapter }, maxRounds: body.maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
-    // 同 startRun：runs.error 记账（status 保持 queued，worker 不拦）
-    if (contract && 'error' in contract) runsRepo.updateRunStatus(db, run.id, 'queued', { error: `contract compile failed: ${contract.error}` });
-    reply.code(202).send({ runId: run.id });
+    const runId = createRunWithContract({ bookId: body.bookId, mode: body.mode, chapterScope: { from: body.fromChapter, to: body.toChapter }, maxRounds: body.maxRounds }, { bookId: body.bookId, chapterNo: body.fromChapter });
+    reply.code(202).send({ runId });
   });
 
   app.post('/api/runs/:runId/pause', async (req, reply) => {
@@ -1034,11 +1040,8 @@ ${repairPrompt(first.errors)}`))).text,
     const no = Number(chapterNo);
     const ch = chaptersRepo.getChapter(db, run.bookId, no);
     if (!ch || !ch.blueprint) return reply.code(400).send({ error: `chapter ${no} blueprint missing` });
-    const contract = tryCompileContract(run.bookId, no);
-    const rerun = runsRepo.createRun(db, { bookId: run.bookId, mode: 'generate', chapterScope: { from: no, to: no }, maxRounds: run.maxRounds, contractHash: contract && 'hash' in contract ? contract.hash : undefined });
-    // 同 startRun：runs.error 记账（status 保持 queued，worker 不拦）
-    if (contract && 'error' in contract) runsRepo.updateRunStatus(db, rerun.id, 'queued', { error: `contract compile failed: ${contract.error}` });
-    reply.code(202).send({ runId: rerun.id });
+    const rerunId = createRunWithContract({ bookId: run.bookId, mode: 'generate', chapterScope: { from: no, to: no }, maxRounds: run.maxRounds }, { bookId: run.bookId, chapterNo: no });
+    reply.code(202).send({ runId: rerunId });
   });
 
   app.get('/api/runs/:runId', async (req, reply) => {

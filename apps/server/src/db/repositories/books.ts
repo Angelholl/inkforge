@@ -415,6 +415,8 @@ export function updateCharacter(
 export function deleteBook(db: Database, id: string): boolean {
   if (!getBook(db, id)) return false;
   const tx = db.transaction(() => {
+    db.prepare('DELETE FROM prompt_snapshots WHERE version_id IN (SELECT v.id FROM chapter_versions v JOIN chapters c ON c.id = v.chapter_id WHERE c.book_id = ?)').run(id); // HY-SRV 项⑤：0018 两表无 FK，删书清孤儿
+    db.prepare('DELETE FROM contract_versions WHERE book_id = ?').run(id);
     db.prepare('DELETE FROM partial_outputs WHERE run_step_id IN (SELECT rs.id FROM run_steps rs JOIN runs r ON r.id = rs.run_id WHERE r.book_id = ?)').run(id);
     db.prepare('DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE book_id = ?)').run(id);
     db.prepare('DELETE FROM runs WHERE book_id = ?').run(id);

@@ -70,9 +70,12 @@ export interface ContractCompilation {
   body: ContractBody;
 }
 
+/** 契约源取值集（HY-SRV 项⑧：collect.ts/compile.ts 抛点字面量全量收紧，宽 string 退役）。 */
+export type ContractSource = 'book' | 'description' | 'style' | 'style.rulesText' | 'style.dims' | 'voice' | 'landingWords';
+
 export class ContractSourceError extends Error {
   constructor(
-    public readonly source: string,
+    public readonly source: ContractSource,
     message?: string,
   ) {
     super(message ?? `contract source missing/invalid: ${source}`);

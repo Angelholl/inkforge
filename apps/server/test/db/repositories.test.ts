@@ -8,6 +8,8 @@ import { openDb, type Database } from '../../src/db/open';
 import * as booksRepo from '../../src/db/repositories/books';
 import * as chaptersRepo from '../../src/db/repositories/chapters';
 import * as continuityRepo from '../../src/db/repositories/continuity';
+import * as contractsRepo from '../../src/db/repositories/contracts';
+import * as runsRepo from '../../src/db/repositories/runs';
 import * as ftsRepo from '../../src/db/repositories/fts';
 import type { ChapterBlueprint } from '@inkforge/shared';
 
@@ -366,5 +368,23 @@ describe('listSummaries 全量升序（DEC-2026-1130-01 C 卡）', () => {
     expect(all.map((s) => s.summary)).toEqual(['摘一', '摘二', '摘三']);
     expect(all[0].beats).toEqual(['b1']);
     expect(all[0].openThreads).toEqual(['t1']);
+  });
+});
+
+describe('deleteBook 契约两表清理（HY-SRV 项⑤回归）', () => {
+  it('建书+run+契约版本+prompt 快照 → deleteBook → contract_versions/prompt_snapshots 零残留', () => {
+    const bid = booksRepo.createBook(db, { title: '契约清理之书' }).id;
+    booksRepo.getBook(db, bid); // 书在场
+    chaptersRepo.importOriginalChapters(db, { bookId: bid, chapters: [{ title: '第一章', content: '第一章正文。' }] });
+    const ch = chaptersRepo.getChapter(db, bid, 1)!;
+    const rid = runsRepo.createRun(db, { bookId: bid, mode: 'generate', chapterScope: { from: 1, to: 1 }, maxRounds: 1 }).id;
+    const v = chaptersRepo.appendChapterVersion(db, { chapterId: ch.id, kind: 'draft', content: '契约快照载体正文。' });
+    contractsRepo.ensureContractVersion(db, { bookId: bid, hash: 'h-test', bodyJson: '{"k":1}' });
+    contractsRepo.appendPromptSnapshot(db, { runId: rid, bookId: bid, chapterId: ch.id, versionId: v.id, step: 'draft', systemText: 's', userText: 'u', slotReport: [] });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM contract_versions WHERE book_id = ?').get(bid) as { n: number }).n).toBe(1);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM prompt_snapshots WHERE book_id = ?').get(bid) as { n: number }).n).toBe(1);
+    expect(booksRepo.deleteBook(db, bid)).toBe(true);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM contract_versions WHERE book_id = ?').get(bid) as { n: number }).n).toBe(0);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM prompt_snapshots WHERE book_id = ?').get(bid) as { n: number }).n).toBe(0);
   });
 });
