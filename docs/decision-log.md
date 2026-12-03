@@ -1254,3 +1254,15 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **计划真值：** docs/plans/2026-12-03-l5-l6-plan.md（6 卡全串行 L5-A/B/C+L6-A/B/C，四 flag 缺省 off，迁移 0023=decision_log+blind_eval 两表，基线 server 1024/web 272/shared 37 只增）。
 
 **critic 评议（有条件支持）主审处置（R6 已落计划）：** ①[HIGH_RISK] H1 skip 记账断言钉受检版 currentVersion（禁断言 best 版）；②[HIGH_RISK] H2 夹具显式钉 L4_MEM=off；③D-7 用例 1 文本残留清理；④OPEN-7 worldview_profiles 孤儿清理并入 L6-A Task-A4（主审代裁可驳回：books.worldview_digest_id 绑定同模式收口）；⑤OPEN-2 补 G2 观测分项「误报 skip 后章被打回率」；⑥OPEN-4 补评分 400 零污染断言；⑦OPEN-6 简报分层/诊断抽屉+融合门行级静默记账记「⑥层 v2 待裁」。OPEN-1/3/5/8 按推荐放行。首次派发遇 API 连接超时中断重派一次（网络故障非任务问题）。
+
+## DEC-2026-1203-10 ⑤分诊+⑥界面批次收口：重构六层施工全部落地（2026-12-04 归档）
+
+**提交链（本批）：** L5-A 02f0c4e → L5-B 87098c8 → L5-C 3dfcb50 → L6-A 51aac3f → L6-B 7874099 → L6-C 317874c + 直修 af84190（L4-B memory.ts untracked 漏网补提交——「验证链抓不到 untracked 在场盘面」，后续卡面已烙 commit 前 git status 逐一核对条款）。
+
+**重构总账（蓝图 refactor-blueprint-2026-12-02 六层）：** 第 0 层章程+确定收益+G1 对账（前批）→①契约 454635d→②指导（无人值守批 79f7de6）→③供给+④环路（DEC-2026-1203-08，server 1024）→⑤分诊+⑥界面（本批）。**终态基线：server 1071 / web 279 / shared 37 全绿只增；重构 flag 全集缺省 off=零行为变化；迁移 0018-0023 全数在库。**
+
+**L5/L6 验收裁量（R6-R8 已留痕计划）：** H1/H2 两 HIGH_RISK 修卡落地；OPEN-7 worldview_profiles 孤儿清理并入 L6-A（代裁可驳回）；L5-C skip 处置上移取行为钉值；L6-B/C GUI 黑盒四场景+三场景全 PASS（截图 gui-test-screenshots/l6b-*、l6c_*，l6c 截图未入库=沿 ru*/t* 先例）；泄盲防护（redactBlind 字段级剔除+评分 409+尺子 blind-r1）与「参数零写回」两止损线断言全绿。
+
+**升级挂账（呈 owner）：** ①**migrate 对已迁移库二次启动 fatal（duplicate column 'outline'）**——L5-C 双进程竞态同根因，疑某迁移加列缺幂等守卫，常规 dev 重启路径待复核，建议实测阶段第一优先排查；②deadcode knip oxc-parser 内存崩溃（环境，基线同崩）；③web-gui-tester/lessons skill 执行环境不可用→CDP/playwright 黑盒替代（工具通道事实）。
+
+**开放（全等 owner）：** 28 commits 积存（79f7de6..317874c）push+实测拍板（发版门 DEC-2026-1203-06：全部落地实测后才发版——**施工侧现已全落地，实测阶段条件成立**）；G1 门动作/G2 盲评（A/B 组一载体已备）/资产类三项；L1 二阶段 worldview 摘要化另起。
