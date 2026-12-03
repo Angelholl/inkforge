@@ -336,3 +336,25 @@ describe('L5_QCREAL 双 flag（重构⑤审校实时查询，缺省 off=零行�
     expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_QCREAL: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L5_QCREAL/);
   });
 });
+
+describe('L5_TRIAGE 双 flag（重构⑤分诊，缺省 off=零行为变化）', () => {
+  it('双 flag 缺省 off（零行为变化）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.l5Triage).toBe(false);
+    expect(c.l5TriageShadow).toBe(false);
+  });
+
+  it('INKFORGE_REFACTOR_L5_TRIAGE=on → l5Triage=true（shadow 独立仍 off）', () => {
+    const c = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_TRIAGE: 'on' });
+    expect(c.l5Triage).toBe(true);
+    expect(c.l5TriageShadow).toBe(false); // 两 flag 独立（影子开≠切流）
+  });
+
+  it('INKFORGE_REFACTOR_L5_TRIAGE_SHADOW=on → l5TriageShadow=true', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_TRIAGE_SHADOW: 'on' }).l5TriageShadow).toBe(true);
+  });
+
+  it('INKFORGE_REFACTOR_L5_TRIAGE 非法值 → ZodError(/INKFORGE_REFACTOR_L5_TRIAGE/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_TRIAGE: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L5_TRIAGE/);
+  });
+});

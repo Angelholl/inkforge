@@ -118,6 +118,8 @@ export interface AppConfig {
   l4Telem: boolean; // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
   l5QcReal: boolean; // 重构⑤审校实时查询开关（顶层字段先例同 wdigest/D6）
   l5QcRealShadow: boolean; // 重构⑤影子开关：只双取+qcSupplyShadow 读数，不改输入源
+  l5Triage: boolean; // 重构⑤分诊开关：on → gate.rewrite 分支先经 LLM 四分诊（回退规则门；顶层字段先例同 wdigest/D6）
+  l5TriageShadow: boolean; // 重构⑤影子开关：只跑分诊+triageShadow 读数，不消费（影子开≠切流）
 }
 
 const envSchema = z.object({
@@ -153,6 +155,8 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L4_TELEM: z.enum(['on', 'off']).default('off'), // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
   INKFORGE_REFACTOR_L5_QCREAL: z.enum(['on', 'off']).default('off'), // 重构⑤审校实时查询开关：on → qc 输入锚走 ContextService 实时查询+供给降级链（缺省 off=零行为变化；docs/plans/2026-12-03-l5-l6-plan.md）
   INKFORGE_REFACTOR_L5_QCREAL_SHADOW: z.enum(['on', 'off']).default('off'), // 重构⑤影子开关：只双取+qcSupplyShadow 读数，不改输入源（影子开≠切流）
+  INKFORGE_REFACTOR_L5_TRIAGE: z.enum(['on', 'off']).default('off'), // 重构⑤分诊开关：on → gate.rewrite 分支先经 LLM 四分诊（误报跳过/句修段修 targeted/结构 full；低置信/超时/解析失败回退规则门；缺省 off=零行为变化；docs/plans/2026-12-03-l5-l6-plan.md）
+  INKFORGE_REFACTOR_L5_TRIAGE_SHADOW: z.enum(['on', 'off']).default('off'), // 重构⑤影子开关：只跑分诊+triageShadow 读数，不消费（影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -303,5 +307,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     l4Telem: e.INKFORGE_REFACTOR_L4_TELEM === 'on',
     l5QcReal: e.INKFORGE_REFACTOR_L5_QCREAL === 'on',
     l5QcRealShadow: e.INKFORGE_REFACTOR_L5_QCREAL_SHADOW === 'on',
+    l5Triage: e.INKFORGE_REFACTOR_L5_TRIAGE === 'on',
+    l5TriageShadow: e.INKFORGE_REFACTOR_L5_TRIAGE_SHADOW === 'on',
   };
 }

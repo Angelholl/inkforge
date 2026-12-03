@@ -23,7 +23,7 @@ import type { AppConfig } from '../config';
 import { pickBudgetProfile } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
 import { hashPrompt } from '../llm/hash';
-import { OUTPUT_ANCHOR, POSITIVE_FIX_KINDS, renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderPositiveFixHint, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock, type PositiveFixKind } from '../prompts/render';
+import { OUTPUT_ANCHOR, POSITIVE_FIX_KINDS, renderCharacterCards, renderContinuationStyleBlock, renderDraft, renderExpandContinuation, renderHardRules, renderPositiveFixHint, renderRewrite, renderStitchContinuation, renderTaskSummaryBlock, renderTriageTask, type PositiveFixKind } from '../prompts/render';
 import { loadCliches, loadLandingWords, runL0Checks } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
@@ -32,6 +32,7 @@ import { decideGate, type L1Report } from '../quality/gate';
 import { appendAttributionRows, runAttributionReconcile } from '../quality/attribution';
 import { readScoreThreshold } from '../settings';
 import { buildRewriteSlots, chooseRewriteMode } from './rewrite';
+import { parseTriageVerdict, resolveTriageOutcome, triageAction, triageFallbackFromError, type TriageOutcome, type TriageVerdictKind } from './triage';
 import { createPartialFlusher } from './partial';
 import { estimateOutputBudget, sumSlotBudget } from './budget';
 import { stitchSegments } from './stitch';
@@ -548,12 +549,63 @@ export async function runChapterPipeline(
         break;
       }
       // gate.action === 'rewrite' → 轮数已由 decideGate 保证未满
+      // ⑤层唯一 LLM 分诊点（flag INKFORGE_REFACTOR_L5_TRIAGE，缺省 off=零行为变化；docs/plans/2026-12-03-l5-l6-plan.md）。
+      // 四分诊（误报/句修/段修/结构）单调用无状态（蓝图 :64-65）：低置信/超时/解析失败回退规则门现行判定（chooseRewriteMode 零触碰），
+      // 分诊失败不计入 rewrite 轮次（回退路径 rounds 语义与 off 逐字节同，D-2）。
+      const resolveChapterTriage = async (): Promise<{ kind: 'off' } | TriageOutcome> => {
+        if (!config.l5Triage && !config.l5TriageShadow) return { kind: 'off' }; // off 哨兵：零调用零消费，mode 恒走规则门现行
+        try {
+          const anchor = supplyGuard.fetch('continuity', () => queryContinuity(db, args.bookId, args.chapterNo)).anchor?.text;
+          const task = renderTriageTask({
+            findings: l1.findings,
+            l0FailedNames: l0.checks.filter((c) => !c.pass).map((c) => c.name),
+            continuityAnchor: anchor,
+          });
+          const res = await roleProvider('qc').complete({
+            system: renderHardRules(targetChars),
+            user: task,
+            temperature: 0.2,
+            topP: 0.9,
+            maxOutputTokens: 512,
+            timeoutMs: config.timeouts.qc,
+            meta: { step: 'qc', chapterNo: args.chapterNo, round: rounds },
+            signal,
+          });
+          return resolveTriageOutcome(parseTriageVerdict(res.text));
+        } catch (e) {
+          return { kind: 'fallback', reason: triageFallbackFromError(e) };
+        }
+      };
+      const triageOutcome = await resolveChapterTriage();
+      if (triageOutcome.kind === 'fallback') {
+        emit({ type: 'run.notice', runId: args.runId, code: 'triage_skipped', message: `分诊回退规则门：${triageOutcome.reason}`, ts: now() });
+      } else if (triageOutcome.kind === 'parsed' && triageAction(triageOutcome.verdict).action === 'skip') {
+        emit({ type: 'run.notice', runId: args.runId, code: 'triage_false_positive', message: `分诊判误报：${triageOutcome.verdict.note}（本轮跳过修订，记账入版本 params.triageOverride）`, ts: now() });
+      } else if (triageOutcome.kind === 'parsed' && config.l5TriageShadow && !config.l5Triage) {
+        const observedKind: TriageVerdictKind = triageOutcome.verdict.kind; // 影读数 kind 钉型（TriageVerdictKind 管线消费面）
+        emit({ type: 'run.notice', runId: args.runId, code: 'triage_shadow', message: `分诊影子：${observedKind}（读数入步 outputJson.triageShadow）`, ts: now() });
+      }
+      if (config.l5Triage && triageOutcome.kind === 'parsed' && triageAction(triageOutcome.verdict).action === 'skip') {
+        // 误报 skip：本轮不修订（run/step 不动=无 rewrite 步——处置须在 ensureStep('rewrite') 之前；
+        // 记账落版本 params.triageOverride，D-2/degraded 先例 chapter.ts:717 同构）
+        if (config.l5TriageShadow) {
+          // D-7：skip 无 rewrite 步 → 影读数落 qc finishStep outputJson 同名键（markStep merge 补记）
+          const qcStepRow = runsRepo.listSteps(db, args.runId).filter((s) => s.chapterId === chapter.id && s.step === 'qc').at(-1);
+          if (qcStepRow) runsRepo.markStep(db, qcStepRow.id, { outputJson: { ...qcStepRow.outputJson, triageShadow: triageOutcome } });
+        }
+        chaptersRepo.setVersionParams(db, currentVersion.id, { triageOverride: { verdict: triageOutcome.verdict, ts: now() } });
+        break; // 退出 qc/rewrite 循环，finalize 照常走 best 选择
+      }
       rounds++;
       const rewriteStep = ensureStep('rewrite', rounds + 1);
       const rwAttempt = rewriteStep.attempt;
       throwIfAborted();
       const rwFlusher = createPartialFlusher(db, inflightRef.current!.id);
-      const mode = chooseRewriteMode(l0, l1);
+      let mode = chooseRewriteMode(l0, l1); // 规则门现行判定（off/回退路径恒走，逐字节同）
+      if (config.l5Triage && triageOutcome.kind === 'parsed') {
+        const act = triageAction(triageOutcome.verdict);
+        if (act.action !== 'skip') mode = act.action; // 'targeted' | 'full'（结构补判/句修段修；skip 已在上方 break）
+      }
       // ④层作者记忆（flag INKFORGE_REFACTOR_L4_MEM，缺省 off=零行为变化）：原任务+原稿+findings 三轮续写（蓝图 :62）。
       const memOn = config.l4Mem || config.l4MemShadow;
       const memOutcome = (() => {
@@ -667,7 +719,18 @@ export async function runChapterPipeline(
       const snap = writePromptSnapshot(revised.id, 'rewrite', rwAssembled);
       finishStep('rewrite', rwAttempt, {
         outputVersionId: revised.id,
-        outputJson: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson, ...snap, ...memShadowJson },
+        outputJson: {
+          usage: rwFirst.usage,
+          round: rounds,
+          provider: roleLabel('rewriter'),
+          finishReason: rwStitched.finishReason,
+          ...rwStitchJson,
+          ...snap,
+          ...memShadowJson,
+          // ⑤层分诊读数（L5-C）：主 on 非 off 时 triage 供观测；影 on 时 triageShadow（章程 §5 影子开≠切流，主影同开主优先消费+影键照落）
+          ...(config.l5Triage && triageOutcome.kind !== 'off' ? { triage: triageOutcome } : {}),
+          ...(config.l5TriageShadow && triageOutcome.kind !== 'off' ? { triageShadow: triageOutcome } : {}),
+        },
       });
       rwFlusher.discard();
       currentVersion = { id: revised.id, content: revised.content };
