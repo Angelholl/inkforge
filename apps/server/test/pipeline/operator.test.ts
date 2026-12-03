@@ -94,7 +94,7 @@ describe('②层算子管线接线（L2-C Task-C5）', () => {
     contractsRepo.ensureContractVersion(db, { bookId, hash: 'h-hit', bodyJson: contractBodyJson({ 节奏: 80 }) });
     const runId = freshRun(4, 'h-hit');
     const cfg = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'on' });
-    const { events, draftUser, draftSystem } = await runOnce(runId, cfg);
+    const { events, draftUser } = await runOnce(runId, cfg);
     expect(draftUser).toContain('【写法要点·本章】');
     expect(draftUser).toContain('本章完成一次「目标→行动→收获」闭环');
     expect(draftUser).toContain('章尾留改变下一章前提的钩子');
@@ -116,7 +116,7 @@ describe('②层算子管线接线（L2-C Task-C5）', () => {
     contractsRepo.ensureContractVersion(db, { bookId, hash: 'h-sparse', bodyJson: contractBodyJson({}) });
     const runId = freshRun(4, 'h-sparse');
     const cfg = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'on' });
-    const { events, draftUser, draftSystem } = await runOnce(runId, cfg);
+    const { events, draftUser } = await runOnce(runId, cfg);
     expect(draftUser).toContain('本章保持「目标→行动→收获」推进');
     expect(draftUser).toContain('章尾留改变下一章前提的钩子，禁空悬。');
     expect(events.some((e) => e.type === 'run.notice' && e.code === 'guidance_minimal_safe')).toBe(true);
