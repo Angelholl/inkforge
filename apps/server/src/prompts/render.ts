@@ -1,4 +1,5 @@
 import { DIMENSIONS, type BeatRequirement, type ChapterBlueprint, type Finding, type OutlineCardDto, type OutlineTreeDto, type StyleTermDto } from '@inkforge/shared';
+import { TRIAGE_ANCHOR_BUDGET } from '../pipeline/triage';
 
 const LENGTH_RULE = (target: number) => `字数目标 ${target} 字，允许偏差 ±20%。`;
 
@@ -415,5 +416,21 @@ export function renderRefineReduceTask(chunkOutputs: string[], budgetChars: numb
     `【输出要求】直接输出合并后的正文，预算 ${budgetChars} 字以内，字数上限 ${budgetChars} 字，不要标题、解释或元信息。`,
     '【分段结果】',
     chunkOutputs.join('\n\n'),
+  ].join('\n');
+}
+
+/** rewrite 前置唯一 LLM 分诊任务（蓝图 §⑤）：误报/句修/段修/结构四分诊，块序与输出格式文案为内容钉值禁改（DEC-2026-1203-09）。 */
+export function renderTriageTask(input: { findings: Finding[]; l0FailedNames: string[]; continuityAnchor?: string }): string {
+  const anchor =
+    input.continuityAnchor !== undefined && input.continuityAnchor.length > TRIAGE_ANCHOR_BUDGET
+      ? input.continuityAnchor.slice(-TRIAGE_ANCHOR_BUDGET)
+      : input.continuityAnchor;
+  return [
+    `【分诊任务】`,
+    `【审校发现】`,
+    ...input.findings.map((f) => `- [${f.severity}]（${f.dimension}）引文：${f.quote}——${f.comment}`),
+    `【机械门未过】${input.l0FailedNames.length > 0 ? input.l0FailedNames.join('、') : '（无）'}`,
+    `【事实基线】${anchor !== undefined && anchor.length > 0 ? anchor : '（无）'}`,
+    `【输出格式】VERDICT: false_positive|sentence|section|structure 一行；CONFIDENCE: 0-1 一行；NOTE: 一行理由。误报=所列问题不成立；句修=句级定点修复；段修=多段落改写；结构=事件链/章节结构问题需整章重写。`,
   ].join('\n');
 }
