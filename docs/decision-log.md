@@ -1248,3 +1248,9 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **偏离裁量汇总：** R3（L3-B 三项）/R4（L4-A 三项）/R5（L4-B 三项）/L4-C 两项（grep 计数旧口径+夹具自修）全部采纳，均已留痕计划修订记录。
 
 **开放（等 owner）：** 全部积存 push+实测（发版门 DEC-2026-1203-06：全部落地实测后才发版）；⑤分诊+⑥界面层排程=下一批 planner+critic；G1 门动作（真库读数已备三项中并发一项）等实测阶段；资产类三项不动。
+
+## DEC-2026-1203-09 ⑤分诊+⑥界面计划评议处置：六卡放行（2026-12-03）
+
+**计划真值：** docs/plans/2026-12-03-l5-l6-plan.md（6 卡全串行 L5-A/B/C+L6-A/B/C，四 flag 缺省 off，迁移 0023=decision_log+blind_eval 两表，基线 server 1024/web 272/shared 37 只增）。
+
+**critic 评议（有条件支持）主审处置（R6 已落计划）：** ①[HIGH_RISK] H1 skip 记账断言钉受检版 currentVersion（禁断言 best 版）；②[HIGH_RISK] H2 夹具显式钉 L4_MEM=off；③D-7 用例 1 文本残留清理；④OPEN-7 worldview_profiles 孤儿清理并入 L6-A Task-A4（主审代裁可驳回：books.worldview_digest_id 绑定同模式收口）；⑤OPEN-2 补 G2 观测分项「误报 skip 后章被打回率」；⑥OPEN-4 补评分 400 零污染断言；⑦OPEN-6 简报分层/诊断抽屉+融合门行级静默记账记「⑥层 v2 待裁」。OPEN-1/3/5/8 按推荐放行。首次派发遇 API 连接超时中断重派一次（网络故障非任务问题）。
