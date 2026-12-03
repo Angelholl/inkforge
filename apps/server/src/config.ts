@@ -116,6 +116,8 @@ export interface AppConfig {
   l4Mem: boolean; // 重构④作者记忆开关（顶层字段先例同 wdigest/D6）
   l4MemShadow: boolean; // 重构④影子开关（只构建记忆块+读数留痕，不注入不切流）
   l4Telem: boolean; // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
+  l5QcReal: boolean; // 重构⑤审校实时查询开关（顶层字段先例同 wdigest/D6）
+  l5QcRealShadow: boolean; // 重构⑤影子开关：只双取+qcSupplyShadow 读数，不改输入源
 }
 
 const envSchema = z.object({
@@ -149,6 +151,8 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L4_MEM: z.enum(['on', 'off']).default('off'), // 重构④作者记忆开关：on → rewrite（targeted）注入作者记忆槽（原任务+原稿尾+累计 findings；缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
   INKFORGE_REFACTOR_L4_MEM_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：只构建记忆块+memShadow 读数留痕，不注入（影子开≠切流）
   INKFORGE_REFACTOR_L4_TELEM: z.enum(['on', 'off']).default('off'), // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
+  INKFORGE_REFACTOR_L5_QCREAL: z.enum(['on', 'off']).default('off'), // 重构⑤审校实时查询开关：on → qc 输入锚走 ContextService 实时查询+供给降级链（缺省 off=零行为变化；docs/plans/2026-12-03-l5-l6-plan.md）
+  INKFORGE_REFACTOR_L5_QCREAL_SHADOW: z.enum(['on', 'off']).default('off'), // 重构⑤影子开关：只双取+qcSupplyShadow 读数，不改输入源（影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -297,5 +301,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     l4Mem: e.INKFORGE_REFACTOR_L4_MEM === 'on',
     l4MemShadow: e.INKFORGE_REFACTOR_L4_MEM_SHADOW === 'on',
     l4Telem: e.INKFORGE_REFACTOR_L4_TELEM === 'on',
+    l5QcReal: e.INKFORGE_REFACTOR_L5_QCREAL === 'on',
+    l5QcRealShadow: e.INKFORGE_REFACTOR_L5_QCREAL_SHADOW === 'on',
   };
 }

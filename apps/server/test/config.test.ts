@@ -312,3 +312,27 @@ describe('WDIGEST flag（L1 二阶段 #1，缺省 off=零行为变化）', () =>
     }
   });
 });
+
+describe('L5_QCREAL 双 flag（重构⑤审校实时查询，缺省 off=零行为变化）', () => {
+  it('双 flag 缺省 off（零行为变化）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.l5QcReal).toBe(false);
+    expect(c.l5QcRealShadow).toBe(false);
+    // 顶层字段不进 refactor 组——既有 refactor 全字面断言逐字节不动（机械证明）
+    expect(c.refactor).toEqual({ l1Contract: false, l1ContractShadow: false });
+  });
+
+  it('INKFORGE_REFACTOR_L5_QCREAL=on → l5QcReal=true（shadow 独立仍 off）', () => {
+    const c = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_QCREAL: 'on' });
+    expect(c.l5QcReal).toBe(true);
+    expect(c.l5QcRealShadow).toBe(false); // 两 flag 独立（影子开≠切流）
+  });
+
+  it('INKFORGE_REFACTOR_L5_QCREAL_SHADOW=on → l5QcRealShadow=true', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_QCREAL_SHADOW: 'on' }).l5QcRealShadow).toBe(true);
+  });
+
+  it('INKFORGE_REFACTOR_L5_QCREAL 非法值 → ZodError(/INKFORGE_REFACTOR_L5_QCREAL/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_QCREAL: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L5_QCREAL/);
+  });
+});

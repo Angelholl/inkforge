@@ -13,6 +13,7 @@ import { resolveChapterGuidance } from '../guidance/library';
 import { OPERATOR_SLOT_BUDGET } from '../guidance/seeds';
 import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
+import { queryBlueprint, queryContinuity } from '../context/service';
 import type { AssembledPrompt } from '../context/assembler';
 import { compactSupplySlots, compactTotalBudget, computeCompactShadow, renderContractPrefix, resolveCompactSupply } from '../context/compact';
 import { appendPromptSnapshot } from '../db/repositories/contracts';
@@ -34,6 +35,7 @@ import { buildRewriteSlots, chooseRewriteMode } from './rewrite';
 import { createPartialFlusher } from './partial';
 import { estimateOutputBudget, sumSlotBudget } from './budget';
 import { stitchSegments } from './stitch';
+import { PipelineSupplyGuard } from './qcsupply';
 import { filterRosterForChapter } from './roster';
 import { getLatestProfile, type StyleSample } from '../style/distill';
 import { renderFreqTermsBlock, renderStyleBlock, renderStyleDimsBlock } from '../style/inject';
@@ -165,6 +167,8 @@ export async function runChapterPipeline(
   const roleLabel = (role: PipelineRole): 'local' | 'cloud' => deps.providers?.labels?.[role] ?? 'local';
   const snapshot = continuityRepo.getContinuitySnapshot(db, args.bookId, args.chapterNo);
   const continuityText = continuityRepo.renderSnapshotText(snapshot);
+  // ⑤层供给降级链调用方实例（单章管线作用域，D-3；docs/plans/2026-12-03-l5-l6-plan.md）
+  const supplyGuard = new PipelineSupplyGuard();
   const prevTexts: string[] = [];
   for (let n = args.chapterNo - 1; n >= Math.max(1, args.chapterNo - 3); n--) {
     const prevChapter = chaptersRepo.getChapter(db, args.bookId, n);
@@ -496,12 +500,28 @@ export async function runChapterPipeline(
         cliches,
         landingWords,
       });
+      // ⑤层审校实时查询（flag INKFORGE_REFACTOR_L5_QCREAL，缺省 off=零行为变化；docs/plans/2026-12-03-l5-l6-plan.md）。
+      // 同源取数（D-1）：on 且零降级时与 off 逐字节一致；manual 级=notice+槽空+记账（禁跳锚硬写——审校只读面语义声明见 D-1）。
+      const qcReal = config.l5QcReal || config.l5QcRealShadow;
+      const qcBp = qcReal ? supplyGuard.fetch('blueprint', () => queryBlueprint(db, args.bookId, args.chapterNo)) : undefined;
+      const qcCont = qcReal ? supplyGuard.fetch('continuity', () => queryContinuity(db, args.bookId, args.chapterNo)) : undefined;
+      if (config.l5QcReal && qcBp?.anchor === undefined && supplyGuard.manualNoticed()) {
+        emit({ type: 'run.notice', runId: args.runId, code: 'supply_manual', message: `供给降级至人工补料：审校基准缺失（blueprint 档），请补料后重跑该章`, ts: now() });
+        supplyGuard.consumeManual('blueprint');
+      }
+      // continuity 同式（文案 continuity 档；两 kind 独立 notice）
+      if (config.l5QcReal && qcCont?.anchor === undefined && supplyGuard.manualNoticed()) {
+        emit({ type: 'run.notice', runId: args.runId, code: 'supply_manual', message: `供给降级至人工补料：审校基准缺失（continuity 档），请补料后重跑该章`, ts: now() });
+        supplyGuard.consumeManual('continuity');
+      }
+      const qcBlueprintText = config.l5QcReal ? (qcBp?.anchor?.text ?? '') : blueprintText(blueprint);
+      const qcContinuityText = config.l5QcReal ? (qcCont?.anchor?.text ?? '') : continuityText;
       const l1: L1Report = await runL1Qc(
         { provider: roleProvider('qc'), config, hardRules },
         {
           draft: currentVersion.content,
-          blueprintText: blueprintText(blueprint),
-          continuityText,
+          blueprintText: qcBlueprintText,
+          continuityText: qcContinuityText,
           round: rounds,
           chapterNo: args.chapterNo,
           signal,
@@ -513,7 +533,11 @@ export async function runChapterPipeline(
       const telem = config.l4Telem
         ? appendAttributionRows(db, { runId: args.runId, bookId: args.bookId, chapterId: chapter.id, chapterNo: args.chapterNo, versionId: currentVersion.id, contractHash: runRow?.contractHash, l0, l1, gate })
         : {};
-      finishStep('qc', qcAttempt, { outputVersionId: currentVersion.id, outputJson: { l0, l1, gate, usageProvider: roleLabel('qc'), ...telem } });
+      // ⑤层影子读数（flag INKFORGE_REFACTOR_L5_QCREAL_SHADOW，缺省 off=零键；影单开只加 fetch+读数键不改输入源）
+      const qcShadowJson = config.l5QcRealShadow
+        ? { qcSupplyShadow: { queries: [qcBp, qcCont].filter(Boolean).map((r) => ({ kind: r!.anchor?.kind ?? 'blueprint', origin: r!.anchor?.origin ?? '', truncated: r!.anchor?.truncated ?? false, lastGoodUsed: r!.lastGoodUsed, level: r!.level })), ...supplyGuard.snapshot() } }
+        : {};
+      finishStep('qc', qcAttempt, { outputVersionId: currentVersion.id, outputJson: { l0, l1, gate, usageProvider: roleLabel('qc'), ...telem, ...qcShadowJson } });
       chaptersRepo.setVersionParams(db, currentVersion.id, { overall: l1.overall });
       if (!roundVersions.some((rv) => rv.id === currentVersion.id)) roundVersions.push({ id: currentVersion.id, overall: l1.overall ?? -1, charCount: countChars(currentVersion.content), hardFail: l0.hardFail }); // Task-08：l0 此点在手边直接透传
 
