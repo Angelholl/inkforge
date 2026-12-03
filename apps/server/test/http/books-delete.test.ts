@@ -157,4 +157,39 @@ describe('DELETE /api/books/:bookId', () => {
     const ok = await app.inject({ method: 'DELETE', url: `/api/books/${guardId}` });
     expect(ok.statusCode).toBe(200);
   });
+
+  it('删书清 attribution_log 孤儿行（他书行对照保留）', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '归因孤儿书' } });
+    const orphanId = (created.json() as { id: string }).id;
+    const now = new Date().toISOString();
+    // 种两行：book_id 指向该书 / 他书（attribution_log 无 FK，0022 先例）
+    db.prepare(
+      "INSERT INTO attribution_log(id, run_id, book_id, version_id, alarm, label, created_at) VALUES('al-del-a', 'r-al-x', ?, 'v-al-x', 'gate', 'n/a', ?)",
+    ).run(orphanId, now);
+    db.prepare(
+      "INSERT INTO attribution_log(id, run_id, book_id, version_id, alarm, label, created_at) VALUES('al-del-b', 'r-al-x', 'other-book-al', 'v-al-y', 'gate', 'n/a', ?)",
+    ).run(now);
+
+    const del = await app.inject({ method: 'DELETE', url: `/api/books/${orphanId}` });
+    expect(del.statusCode).toBe(200);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM attribution_log WHERE book_id = ?').get(orphanId) as { n: number }).n).toBe(0);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM attribution_log WHERE book_id = 'other-book-al'").get() as { n: number }).n).toBe(1);
+    db.prepare("DELETE FROM attribution_log WHERE id = 'al-del-b'").run(); // 对照行清场，不污染后续用例
+  });
+
+  it('删书清 worldview_profiles 孤儿档案（他书档案对照保留）', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '世界观孤儿书' } });
+    const orphanId = (created.json() as { id: string }).id;
+    const now = new Date().toISOString();
+    // 种两档案：一本绑定该书（books.worldview_digest_id 无 FK，0020 先例），一本归属他书
+    db.prepare("INSERT INTO worldview_profiles(id, name, created_at) VALUES('wp-del-a', '孤儿档案', ?)").run(now);
+    db.prepare("INSERT INTO worldview_profiles(id, name, created_at) VALUES('wp-del-b', '他书档案', ?)").run(now);
+    db.prepare("UPDATE books SET worldview_digest_id = 'wp-del-a' WHERE id = ?").run(orphanId);
+
+    const del = await app.inject({ method: 'DELETE', url: `/api/books/${orphanId}` });
+    expect(del.statusCode).toBe(200);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM worldview_profiles WHERE id = 'wp-del-a'").get() as { n: number }).n).toBe(0);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM worldview_profiles WHERE id = 'wp-del-b'").get() as { n: number }).n).toBe(1);
+    db.prepare("DELETE FROM worldview_profiles WHERE id = 'wp-del-b'").run(); // 对照行清场
+  });
 });
