@@ -904,3 +904,7 @@ app.get('/api/runs/:runId/attribution', async (req, reply) => {
 ---
 
 自审五查（writing-plans 口径，2026-12-03）：①每步骤单动作+可核对结果（grep 计数/vitest 文件/断言值/算术锚 9800/47100 齐全）=过；②签名/SQL/槽序/预算/事件 code/label 映射表/文案/断言钉值到执行者无需自行决策=过（skip 三态、主影优先级、8k 不激活、memory 三节预算、幂等锚、对账口径均钉死）；③无死行、代码块仅类型/SQL/签名/规格钉值（prefix/记忆节头=内容钉值非实现代码）=过；④写集互斥矩阵+全串行序及依据（迁移卡独占+查询面先于压测+chapter/config 多卡触由串行消解）已声明，队尾衔接留痕=过；⑤不确定点已查代码定死（migrate.test toBe(21) 14 处 grep 实证、defaults-pin 八锚全文、config.test budgets 按 profile toEqual 实证、polish.ts:117 调用点事实、routes.ts:919-950 端点先例、runs.ts:88 contractHash 映射、useRunEvents 非穷举消费 L2 已证、l0 四红线字面量行号、compact 算术 9800=500+3200+1200+4000+500+400、现行槽合计 47100 逐槽累加）=过；OPEN 四项呈主审/critic，偏离申报七项待裁，规划期自审修正九项见 R1。
+
+## 修订记录（执行期，主审留痕）
+
+- R3（2026-12-03 L3-B 验收期，主审裁三偏离采纳）：①supply.test it-1 断言落点 user→system——stable 槽（hardRules/contractPrefix）按 assembler 分流落 systemText（L2 批教训②同款），计划「draft user 含【契约·声线目标】」与 D-2 stable 钉值内部冲突，以 D-2 为准；②resolveCompactSupply shadow 分支携 `body?`（resolveChapterGuidance shadow 携 outcome 先例同构，免二次容错解析）；③resolveCompactSupply 含 2 处 catch=Task-B3 自身规定形态（坏形占位/显式 skip），非越界。终账 server 989/shared 37/web 272（L3-A 后 973+16 只增）。
