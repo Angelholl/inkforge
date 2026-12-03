@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
-import { api, apiErrorText } from '../api/client';
+import { api, ApiError, apiErrorText } from '../api/client';
 import { Badge, Button, Card, Console, isInflightStatus, runStatusTone, type ConsoleLine } from './ui';
 import type { RunDto, RunStepDto } from '@inkforge/shared';
 
@@ -68,14 +68,19 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
       setNoticeMsg('已存为草稿版本，去阅读页切换');
       await queryClient.invalidateQueries({ queryKey: ['book', bookId] });
     } catch (e) {
-      setActionMsg(String((e as Error).message).includes('→ 404') ? '该章无残稿' : `采纳失败：${apiErrorText(e)}`);
+      // 404 判类收拢为 ApiError.status（backlog 清账项 4 残留）；文案两分支不变
+      setActionMsg(e instanceof ApiError && e.status === 404 ? '该章无残稿' : `采纳失败：${apiErrorText(e)}`);
     } finally {
       setBusy(false);
     }
   };
   const latest = runs.find((r) => ACTIVE.has(r.status)) ?? runs[0];
   const live = useRunEvents(latest?.id ?? null);
-  const lines = consoleLines(live.run?.status, live.steps);
+  const lines = [
+    ...consoleLines(live.run?.status, live.steps),
+    // L6-B notice 行：run.notice 仅实时可见（快照不含），dim 色收尾
+    ...live.notices.map((n) => ({ text: `[notice] ${n.code}: ${n.message}`, tone: 'dim' as const })),
+  ];
   const [showOutput, setShowOutput] = useState(false);
   const { data: runVersions } = useQuery({
     queryKey: ['run-versions', latest?.id],

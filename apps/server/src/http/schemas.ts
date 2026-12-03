@@ -463,3 +463,10 @@ export const summaryCommitSchema = z.object({
 export const settingsImportRefineSchema = z.object({
   content: z.string().min(1),
 });
+
+// L6-B 拍板记录（蓝图 :67 答拍板）：code 钉 guidance_minimal_safe，choice 二选一，note ≤500
+export const decisionPostSchema = z.object({
+  code: z.literal('guidance_minimal_safe'),
+  choice: z.enum(['keep_minimal', 'switch_profile']),
+  note: z.string().max(500).optional(),
+});

@@ -13,6 +13,7 @@ import * as booksRepo from '../db/repositories/books';
 import * as chaptersRepo from '../db/repositories/chapters';
 import * as continuityRepo from '../db/repositories/continuity';
 import * as runsRepo from '../db/repositories/runs';
+import * as decisionsRepo from '../db/repositories/decisions';
 import * as contractsRepo from '../db/repositories/contracts';
 import { collectContractSources } from '../contract/collect';
 import { compileContract } from '../contract/compile';
@@ -26,7 +27,7 @@ import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
 import { listAttributionByRun, renderAttributionReport } from '../quality/attribution';
-import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, decisionPostSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
@@ -966,6 +967,30 @@ ${repairPrompt(first.errors)}`))).text,
     if (!config.l4Telem) return reply.send({ enabled: false, report: '' });
     const rows = listAttributionByRun(db, runId);
     return reply.send({ enabled: true, report: renderAttributionReport(rows, { runId, contractHash: runsRepo.getRun(db, runId)?.contractHash, generatedAt: new Date().toISOString() }) });
+  });
+
+  app.post('/api/runs/:runId/decisions', async (req, reply) => {
+    // ⑥层拍板记录（蓝图 :67 答拍板）：只记决策不写参数——禁任何参数写回路径（蓝图 :82）
+    const { runId } = req.params as { runId: string };
+    if (!runsRepo.getRun(db, runId)) return reply.code(404).send({ error: 'not found' });
+    const body = parseBody(reply, decisionPostSchema, req.body);
+    if (!body) return;
+    try {
+      const row = decisionsRepo.createDecision(db, { runId, ...body });
+      return reply.code(201).send(row);
+    } catch (e) {
+      if (String((e as Error).message).includes('UNIQUE')) return reply.code(409).send({ error: '该 run 此码已拍板' });
+      throw e;
+    }
+  });
+  app.get('/api/runs/:runId/decisions', async (req, reply) => {
+    const { runId } = req.params as { runId: string };
+    if (!runsRepo.getRun(db, runId)) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ decisions: decisionsRepo.listDecisionsByRun(db, runId) });
+  });
+  app.get('/api/refactor/flags', async () => {
+    // ⑥层 flag 观测面（只读非控制）：16 布尔 config 直读，无写回端点
+    return { flags: { l1Contract: config.refactor.l1Contract, l1ContractShadow: config.refactor.l1ContractShadow, wdigest: config.wdigest, l2Operator: config.l2Operator, l2OperatorShadow: config.l2OperatorShadow, l3Supply: config.l3Supply, l3SupplyShadow: config.l3SupplyShadow, l4GateBind: config.l4GateBind, l4GateBindShadow: config.l4GateBindShadow, l4Mem: config.l4Mem, l4MemShadow: config.l4MemShadow, l4Telem: config.l4Telem, l5QcReal: config.l5QcReal, l5QcRealShadow: config.l5QcRealShadow, l5Triage: config.l5Triage, l5TriageShadow: config.l5TriageShadow } };
   });
 
   // 批量校对（B10）：kind='polish' run，队列按 kind 分支走三 pass 校对管线

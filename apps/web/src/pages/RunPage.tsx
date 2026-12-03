@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
 import { api, ApiError, API_BASE } from '../api/client';
-import { Badge, Button, isInflightStatus, runStatusTone } from '../components/ui';
+import { Badge, Button, Card, isInflightStatus, runStatusTone } from '../components/ui';
 import { DataTable, dataTableCell, dataTableCellMono, dataTableCellNum, dataTableRow, dataTableHead, dataTableHeadCell } from '../components/DataTable';
-import type { RunDto } from '@inkforge/shared';
+import type { RunDto, RunStepDto } from '@inkforge/shared';
 
 /** 运行详情（DEC-2026-1118-02）：DataTable 化（黑行线清零）+ 炉火呼吸点（机器在烧）+ Badge 统一状态语言。 */
 export default function RunPage() {
   const { runId = '' } = useParams();
+  const queryClient = useQueryClient();
   const live = useRunEvents(runId || null);
   const { data: fetched, error: fetchError } = useQuery({
     queryKey: ['run', runId],
@@ -38,6 +39,34 @@ export default function RunPage() {
   };
   // 404 优雅降级（卡②）：详情 GET 404 或 SSE 探测 404 → 停止一切重连/轮询，渲染「运行不存在」
   const notFound = live.notFound || fetchError instanceof ApiError && fetchError.status === 404; // HY-WEB 项③：结构化判定取代消息嗅探
+
+  // L6-B 拍板卡（蓝图 :67 答拍板）：pending=steps 扫 outputJson.guidancePending 减已答项；只记决策零参数写回（:82）
+  const pendingItems = steps
+    .map((s) => ({ step: s, pending: (s.outputJson as { guidancePending?: { code: string; ts: string } } | undefined)?.guidancePending }))
+    .filter((x): x is { step: RunStepDto; pending: { code: string; ts: string } } => !!x.pending);
+  const { data: decisionsData } = useQuery({
+    queryKey: ['decisions', runId],
+    queryFn: () => api.listDecisions(runId),
+    enabled: !!runId,
+  });
+  const answered = decisionsData?.decisions ?? [];
+  const answeredCodes = new Set(answered.map((d) => d.code));
+  const openPending = pendingItems.filter((x) => !answeredCodes.has(x.pending.code));
+  const postDecision = async (choice: 'keep_minimal' | 'switch_profile') => {
+    try {
+      await api.postDecision(runId, { code: 'guidance_minimal_safe', choice });
+      await queryClient.invalidateQueries({ queryKey: ['decisions', runId] });
+    } catch (e) {
+      setMsg(`拍板提交失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  // L6-B 归因报告折叠区（只读出数，零写回控件）
+  const [showAttrib, setShowAttrib] = useState(false);
+  const { data: attr } = useQuery({
+    queryKey: ['attribution', runId],
+    queryFn: () => api.getAttribution(runId),
+    enabled: !!runId && showAttrib,
+  });
 
   // 步状态在 SSE 下与 DB 行不同步时回退轮询
   useEffect(() => {
@@ -136,8 +165,64 @@ export default function RunPage() {
               <td className={dataTableCell}>{!terminal && <span className="text-xs text-faint">…</span>}</td>
             </tr>
           ))}
-        </tbody>
-      </DataTable>
+          </tbody>
+        </DataTable>
+      {live.notices.length > 0 && (
+        <div className="mt-4 space-y-1">
+          {live.notices.map((n, i) => (
+            <p key={`${n.ts}-${i}`} className="text-sm text-warn">
+              ⚠ [{n.code}] {n.message}
+            </p>
+          ))}
+        </div>
+      )}
+      {(openPending.length > 0 || answered.length > 0) && (
+        <Card className="mt-6 space-y-3 p-4">
+          <h2 className="font-semibold">拍板</h2>
+          {openPending.map((x) => (
+            <div key={`${x.step.id}-${x.pending.code}`} className="space-y-2">
+              <p className="text-sm text-muted">
+                {x.pending.code} · {x.pending.ts}
+              </p>
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={() => void postDecision('keep_minimal')}>
+                  沿用通用最小安全集（指导供给维持现状）
+                </Button>
+                <Button variant="primary" onClick={() => void postDecision('switch_profile')}>
+                  转去补充风格档案并重编译契约（跳转蒸馏页）
+                </Button>
+              </div>
+            </div>
+          ))}
+          {answered.map((d) => (
+            <p key={d.id} className="text-sm text-muted">
+              已拍板：{d.choice} · {d.createdAt}
+            </p>
+          ))}
+        </Card>
+      )}
+      <Card className="mt-6 space-y-3 p-4">
+        <Button variant="quiet" onClick={() => setShowAttrib((v) => !v)}>
+          {showAttrib ? '收起归因报告' : '归因报告'}
+        </Button>
+        {showAttrib &&
+          (attr?.enabled ? (
+            <div className="space-y-2">
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-card bg-surface p-3 text-xs">{attr.report}</pre>
+              <p className="text-xs text-muted">参数调整请走设置页/阅读页——报告只出数无写回</p>
+              <p className="text-xs">
+                <Link className="text-primary-strong hover:underline" to="/settings">
+                  设置页 →
+                </Link>{' '}
+                <Link className="text-primary-strong hover:underline" to={`/books/${run.bookId}/chapters/${run.chapterScope.from}`}>
+                  阅读页 →
+                </Link>
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted">遥测未开启（INKFORGE_REFACTOR_L4_TELEM=off）</p>
+          ))}
+      </Card>
     </main>
   );
 }

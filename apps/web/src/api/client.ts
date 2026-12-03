@@ -1,5 +1,8 @@
 import type {
   BookDto,
+  DecisionDto,
+  DecisionsDto,
+  RefactorFlagsDto,
   ReportDto,
   ChapterDto,
   CreateBookBody,
@@ -335,6 +338,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ instruction }),
     }),
+  // L6-B 拍板记录（蓝图 :67 答拍板）：只记决策零参数写回
+  postDecision: (runId: string, body: { code: 'guidance_minimal_safe'; choice: 'keep_minimal' | 'switch_profile'; note?: string }) =>
+    req<DecisionDto>(`/api/runs/${runId}/decisions`, { method: 'POST', body: JSON.stringify(body) }),
+  listDecisions: (runId: string) => req<DecisionsDto>(`/api/runs/${runId}/decisions`),
+  // L6-B flag 观测面（只读非控制）
+  getRefactorFlags: () => req<RefactorFlagsDto>('/api/refactor/flags'),
+  // L4-C 归因报告（端点已存在，client 此前无消费方法）
+  getAttribution: (runId: string) => req<{ enabled: boolean; report: string }>(`/api/runs/${runId}/attribution`),
 };
 
 export function runEventsUrl(runId: string): string {

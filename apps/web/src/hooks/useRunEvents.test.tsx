@@ -62,3 +62,56 @@ describe('useRunEvents SSE-404 探测分支（HY-WEB 项④）', () => {
     vi.useRealTimers();
   });
 });
+
+// L6-B：run.notice 事件 → notices 追加且不覆盖既有 state
+class EmittingEventSource {
+  static last: EmittingEventSource | null = null;
+  private handlers = new Map<string, (ev: unknown) => void>();
+  constructor() {
+    EmittingEventSource.last = this;
+  }
+  addEventListener(name: string, h: (ev: unknown) => void): void {
+    this.handlers.set(name, h);
+  }
+  close(): void {}
+  onerror: ((ev: unknown) => void) | null = null;
+  emit(name: string, data: unknown): void {
+    this.handlers.get(name)?.({ data: JSON.stringify(data) });
+  }
+}
+
+describe('useRunEvents run.notice 收集（L6-B）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('run.notice 事件 → notices 追加且不覆盖既有 state', async () => {
+    vi.stubGlobal('EventSource', EmittingEventSource);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ status: 200, ok: true })));
+    function NoticeProbe() {
+      const { notices, connected } = useRunEvents('r-notice');
+      return (
+        <div>
+          <span data-testid="conn">{String(connected)}</span>
+          <span data-testid="count">{notices.length}</span>
+          {notices.map((n, i) => (
+            <span key={i} data-testid={`notice-${i}`}>
+              {n.code}:{n.message}
+            </span>
+          ))}
+        </div>
+      );
+    }
+    render(<NoticeProbe />);
+    await vi.waitFor(() => expect(EmittingEventSource.last).not.toBeNull());
+    const es = EmittingEventSource.last!;
+    es.emit('snapshot', { run: { id: 'r-notice', status: 'running' }, steps: [] });
+    es.emit('run.notice', { type: 'run.notice', runId: 'r-notice', code: 'supply_manual', message: '第一条', ts: 't1' });
+    es.emit('run.notice', { type: 'run.notice', runId: 'r-notice', code: 'guidance_minimal_safe', message: '第二条', ts: 't2' });
+    await vi.waitFor(() => expect(screen.getByTestId('count').textContent).toBe('2'));
+    expect(screen.getByTestId('notice-0').textContent).toBe('supply_manual:第一条');
+    expect(screen.getByTestId('notice-1').textContent).toBe('guidance_minimal_safe:第二条');
+    expect(screen.getByTestId('conn').textContent).toBe('true'); // notices 追加未破坏既有 state
+  });
+});

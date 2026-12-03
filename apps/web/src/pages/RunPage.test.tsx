@@ -136,3 +136,85 @@ describe('RunPage ②③回归（HY-WEB：轮询前缀+404 结构化判定）', 
     expect(await screen.findByText('运行不存在（可能已被删书级联清除）')).toBeTruthy();
   });
 });
+
+// L6-B：run.notice 实时事件 → notice 列表 ⚠ 前缀行渲染
+class CapturingEventSource {
+  static last: CapturingEventSource | null = null;
+  private handlers = new Map<string, (ev: unknown) => void>();
+  constructor() {
+    CapturingEventSource.last = this;
+  }
+  addEventListener(name: string, h: (ev: unknown) => void): void {
+    this.handlers.set(name, h);
+  }
+  close(): void {}
+  onerror: ((ev: unknown) => void) | null = null;
+  emit(name: string, data: unknown): void {
+    this.handlers.get(name)?.({ data: JSON.stringify(data) });
+  }
+}
+
+describe('RunPage notice 列表 + 拍板卡（L6-B）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('notice 列表渲染 ⚠ 前缀行', async () => {
+    vi.stubGlobal('EventSource', CapturingEventSource);
+    const runDto = {
+      bookId: 'b1', mode: 'generate', skipFailures: false, salvagePartial: true, maxRounds: 2,
+      createdAt: '2026-12-03T00:00:00Z', chapterScope: { from: 1, to: 1 }, status: 'running', id: 'r-notices', steps: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.endsWith('/api/runs/r-notices')) return { ok: true, status: 200, json: async () => runDto, text: async (): Promise<string> => JSON.stringify(runDto) };
+      return { ok: true, status: 200, json: async () => ({}), text: async (): Promise<string> => '{}' };
+    }));
+    renderRun('r-notices');
+    await screen.findByText('取消');
+    CapturingEventSource.last!.emit('snapshot', { run: runDto, steps: [] });
+    CapturingEventSource.last!.emit('run.notice', { type: 'run.notice', runId: 'r-notices', code: 'supply_manual', message: '供给不足请补料', ts: '2026-12-03T00:00:01Z' });
+    expect(await screen.findByText('⚠ [supply_manual] 供给不足请补料')).toBeTruthy();
+  });
+
+  it('拍板卡：pending 行渲染两选项带后果文案；提交后调用 postDecision 且 pending 消失', async () => {
+    vi.stubGlobal('EventSource', CapturingEventSource);
+    const draftStep = {
+      id: 'st1', runId: 'r-dec', chapterId: 'c1', step: 'draft', attempt: 1, status: 'done',
+      outputJson: { guidancePending: { code: 'guidance_minimal_safe', ts: '2026-12-03T00:00:00Z' } },
+    };
+    const runDto = {
+      bookId: 'b1', mode: 'generate', skipFailures: false, salvagePartial: true, maxRounds: 2,
+      createdAt: '2026-12-03T00:00:00Z', chapterScope: { from: 1, to: 1 }, status: 'done', id: 'r-dec', steps: [draftStep],
+    };
+    let answered = false;
+    const postBodies: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/api/runs/r-dec')) return { ok: true, status: 200, json: async () => runDto, text: async (): Promise<string> => JSON.stringify(runDto) };
+      if (u.endsWith('/api/runs/r-dec/decisions')) {
+        if (init?.method === 'POST') {
+          postBodies.push(String(init.body));
+          answered = true;
+          return { ok: true, status: 201, json: async () => ({ id: 'd1', runId: 'r-dec', code: 'guidance_minimal_safe', choice: 'keep_minimal', createdAt: '2026-12-03T00:01:00Z' }), text: async (): Promise<string> => '{}' };
+        }
+        return { ok: true, status: 200, json: async () => ({ decisions: answered ? [{ id: 'd1', runId: 'r-dec', code: 'guidance_minimal_safe', choice: 'keep_minimal', createdAt: '2026-12-03T00:01:00Z' }] : [] }), text: async (): Promise<string> => '{}' };
+      }
+      return { ok: true, status: 200, json: async () => ({ enabled: false, report: '' }), text: async (): Promise<string> => '{}' };
+    }));
+    renderRun('r-dec');
+    await screen.findByText('重跑本章');
+    CapturingEventSource.last!.emit('snapshot', { run: runDto, steps: [draftStep] });
+    expect(await screen.findByText('沿用通用最小安全集（指导供给维持现状）')).toBeTruthy();
+    expect(screen.getByText('转去补充风格档案并重编译契约（跳转蒸馏页）')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '沿用通用最小安全集（指导供给维持现状）' }));
+    await vi.waitFor(() => expect(postBodies.length).toBe(1));
+    expect(JSON.parse(postBodies[0])).toEqual({ code: 'guidance_minimal_safe', choice: 'keep_minimal' });
+    // pending 消失（按钮不在场），已答项只读展示 choice+时间
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: '沿用通用最小安全集（指导供给维持现状）' })).toBeNull());
+    expect(screen.getByText(/已拍板：keep_minimal/)).toBeTruthy();
+    expect(screen.getByText(/2026-12-03T00:01:00Z/)).toBeTruthy();
+  });
+});

@@ -291,3 +291,40 @@ describe('SettingsPage', () => {
     );
   });
 });
+
+// L6-B：重构开关只读观测分区——16 项 Badge on/off，无 input 控件（参数零写回验收锚）
+describe('SettingsPage 重构开关分区（L6-B）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const FLAG_KEYS = ['l1Contract','l1ContractShadow','wdigest','l2Operator','l2OperatorShadow','l3Supply','l3SupplyShadow','l4GateBind','l4GateBindShadow','l4Mem','l4MemShadow','l4Telem','l5QcReal','l5QcRealShadow','l5Triage','l5TriageShadow'];
+
+  it('重构开关分区渲染 16 项且只读（无 input 控件）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/api/refactor/flags')) {
+          const flags: Record<string, boolean> = {};
+          for (const k of FLAG_KEYS) flags[k] = k === 'l5Triage';
+          return jsonResponse({ flags });
+        }
+        if (url.endsWith('/api/settings/quality')) {
+          return jsonResponse(init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true });
+        }
+        if (url.endsWith('/api/landing-words')) {
+          return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
+        }
+        if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
+        return jsonResponse(settingsResponse);
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText('重构开关（只读观测）')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('l5Triage').textContent).toBeTruthy());
+    for (const k of FLAG_KEYS) expect(screen.getByText(k)).toBeTruthy();
+    expect(screen.getByText('l5Triage').closest('section')!.querySelectorAll('input').length).toBe(0);
+  });
+});

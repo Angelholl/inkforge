@@ -467,7 +467,7 @@ export async function runChapterPipeline(
           : {};
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson, ...(config.l4Mem || config.l4MemShadow ? { draftTaskText: draftTask } : {}) },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson, ...(config.l4Mem || config.l4MemShadow ? { draftTaskText: draftTask } : {}), ...(guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'fallback' ? { guidancePending: { code: 'guidance_minimal_safe', ts: now() } } : {}) },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };

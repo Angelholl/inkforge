@@ -735,3 +735,36 @@ export interface SummaryCommitBody {
 }
 export interface SettingsImportRefineBody { content: string }
 export interface SettingsImportRefineResult { description: string; truncated: boolean }
+
+// L6-B 拍板记录 + flag 观测面 DTO（字段与仓储行/端点返回逐键同）
+export interface DecisionDto {
+  id: string;
+  runId: string;
+  code: string;
+  choice: 'keep_minimal' | 'switch_profile';
+  note?: string;
+  createdAt: string;
+}
+export interface DecisionsDto {
+  decisions: DecisionDto[];
+}
+export interface RefactorFlagsDto {
+  flags: {
+    l1Contract: boolean;
+    l1ContractShadow: boolean;
+    wdigest: boolean;
+    l2Operator: boolean;
+    l2OperatorShadow: boolean;
+    l3Supply: boolean;
+    l3SupplyShadow: boolean;
+    l4GateBind: boolean;
+    l4GateBindShadow: boolean;
+    l4Mem: boolean;
+    l4MemShadow: boolean;
+    l4Telem: boolean;
+    l5QcReal: boolean;
+    l5QcRealShadow: boolean;
+    l5Triage: boolean;
+    l5TriageShadow: boolean;
+  };
+}

@@ -8,11 +8,13 @@ export interface RunLiveState {
   connected: boolean;
   /** run 不存在（404，可能已被删书级联清除）：置位后停止重连，页面渲染「运行不存在」降级（DEC-2026-1120 卡②） */
   notFound: boolean;
+  /** run.notice 实时收集（追加不覆盖）。快照不含 notices（routes.ts 事实），仅实时可见，历史经拍板卡/步 outputJson 补偿（D-6） */
+  notices: Array<{ code: string; message: string; ts: string }>;
 }
 
 /** SSE 封装：先 snapshot 回放，断连 3s 自动重连；重连前探测 run 是否仍存在，404 则停机降级。 */
 export function useRunEvents(runId: string | null): RunLiveState {
-  const [state, setState] = useState<RunLiveState>({ run: null, steps: [], connected: false, notFound: false });
+  const [state, setState] = useState<RunLiveState>({ run: null, steps: [], connected: false, notFound: false, notices: [] });
   const esRef = useRef<EventSource | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -25,7 +27,7 @@ export function useRunEvents(runId: string | null): RunLiveState {
       esRef.current = es;
       es.addEventListener('snapshot', (e) => {
         const data = JSON.parse((e as MessageEvent).data) as { run: RunDto; steps: RunStepDto[] };
-        setState({ run: data.run, steps: data.steps, connected: true, notFound: false });
+        setState({ run: data.run, steps: data.steps, connected: true, notFound: false, notices: [] });
       });
       const applyEvent = (raw: MessageEvent) => {
         const ev = JSON.parse(raw.data) as RunEvent;
@@ -41,11 +43,16 @@ export function useRunEvents(runId: string | null): RunLiveState {
             else updated.push({ id: `${ev.step}-${ev.attempt}-${ev.ts}`, runId: ev.runId, chapterId: '', step: ev.step, attempt: ev.attempt, status: ev.status });
             return { ...prev, steps: updated };
           }
+          if (ev.type === 'run.notice') {
+            // notices 追加不覆盖（快照不含 notices——routes.ts 事实，仅实时可见；历史经拍板卡/步 outputJson 补偿，D-6）
+            return { ...prev, notices: [...prev.notices, { code: ev.code, message: ev.message, ts: ev.ts }] };
+          }
           return prev;
         });
       };
       es.addEventListener('run.status', applyEvent);
       es.addEventListener('step.status', applyEvent);
+      es.addEventListener('run.notice', applyEvent);
       es.onerror = () => {
         setState((prev) => ({ ...prev, connected: false }));
         es.close();
