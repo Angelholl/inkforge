@@ -14,6 +14,7 @@ import { OPERATOR_SLOT_BUDGET } from '../guidance/seeds';
 import type { RunStep } from '../db/repositories/runs';
 import { assembleContext, draftSlots } from '../context/assembler';
 import type { AssembledPrompt } from '../context/assembler';
+import { compactSupplySlots, compactTotalBudget, computeCompactShadow, renderContractPrefix, resolveCompactSupply } from '../context/compact';
 import { appendPromptSnapshot } from '../db/repositories/contracts';
 import { runTailReconcile } from '../contract/reconcile';
 import type { AppConfig } from '../config';
@@ -308,6 +309,17 @@ export async function runChapterPipeline(
       emit({ type: 'run.notice', runId: args.runId, code: 'guidance_shadow', message: `指导影子选配：[${guidanceOutcome.outcome.operatorIds.join(',')}]`, ts: now() });
     }
 
+    // ③层供给收缩（flag INKFORGE_REFACTOR_L3_SUPPLY，缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）。
+    // compact=契约稳定前缀+任务块+前章尾双锚三件预装（prevTail 4000/prev2Tail 500 维持 DEC-2026-1202-03 勿改）；
+    // worldview/characters/continuity/fewShot 不预装（D-2）；缺席三态显式 skip 回旧路径（禁静默默认）。
+    const supplyOutcome = resolveCompactSupply(db, config, { runRow });
+    if (supplyOutcome.kind === 'skipped') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'supply_skipped', message: `供给收缩跳过：${supplyOutcome.reason}`, ts: now() });
+    } else if (supplyOutcome.kind === 'shadow') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'supply_shadow', message: '供给收缩影子：compact 槽集已计算（读数入 draft outputJson.supplyShadow）', ts: now() });
+    }
+    const compactActive = supplyOutcome.kind === 'compiled' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+
     // ── draft（复用或新建）──
     if (resumeFrom && resumeFrom !== 'draft' && doneCount('draft') > 0) {
       const draftRow = priorSteps.find((s) => s.step === 'draft' && s.status === 'done')!;
@@ -336,7 +348,30 @@ export async function runChapterPipeline(
       // R2 修正（critic MATERIAL_CONFLICT 级）：预算覆写基座=现行 draftBudgets（W-B/WDIGEST 产出，可能为 digest 档），禁 config.budgets.draft——
       // 收编=methodSlot 预算抑制（assembler 守卫复用）；off/shadow/skipped/8k 四态 methodSlot 照旧；guidanceActive 与 useDigest 正交。
       const guidanceBudgets = guidanceActive ? { ...draftBudgets, methodSlot: 0, operator: OPERATOR_SLOT_BUDGET } : draftBudgets;
-      const draftAssembled = assembleContext(
+      // ③层供给收缩分流（flag INKFORGE_REFACTOR_L3_SUPPLY）：draftTask=现行表达式逐字搬移零改写（off 路径逐字节锚）；
+      // compactTask=renderDraft 同参 + renderTaskSummaryBlock 的 styleRulesText/freqTerms/scaleDimText 取契约 body——惰性求值（compact 未激活不计算）。
+      const draftTask = renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
+      const compactTask = compactActive && supplyOutcome.kind === 'compiled'
+        ? renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: supplyOutcome.body.styleProfile.rulesText, landingWords, freqTerms: supplyOutcome.body.styleProfile.freqTerms, scaleDimText: supplyOutcome.body.styleProfile.dims['尺度'] })
+        : '';
+      const compactAssembled =
+        compactActive && supplyOutcome.kind === 'compiled'
+          ? assembleContext(
+              compactSupplySlots(
+                {
+                  hardRules,
+                  contractPrefix: renderContractPrefix(supplyOutcome.body),
+                  task: compactTask,
+                  prevTail: prevTexts.length > 0 ? prevTexts[0] : '',
+                  prev2Tail: prevTexts.length > 1 ? prevTexts[1] : '',
+                  operator: guidanceActive && guidanceOutcome.kind === 'compiled' ? guidanceOutcome.outcome.block : undefined,
+                },
+                config.budgets.draftCompact,
+              ),
+              totalBudget,
+            )
+          : undefined;
+      const draftAssembled = compactAssembled ?? assembleContext(
         draftSlots(
           {
             hardRules,
@@ -352,7 +387,7 @@ export async function runChapterPipeline(
             prevTail: prevTexts.length > 0 ? prevTexts[0] : '',
             prev2Tail: prevTexts.length > 1 ? prevTexts[1] : '',
             fewShot: fewShotBlock,
-            task: renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] }),
+            task: draftTask,
           },
           guidanceBudgets,
         ),
@@ -364,7 +399,10 @@ export async function runChapterPipeline(
           user,
           temperature: 0.9,
           topP: 0.9,
-          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), config.providers.local),
+          // ③层供给收缩：compact 档输出预算分流（compactTotalBudget=9800；off/未激活=sumSlotBudget 旧路径逐字节不变）
+          maxOutputTokens: compactAssembled
+            ? estimateOutputBudget(targetChars, compactTotalBudget(config.budgets.draftCompact), config.providers.local)
+            : estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), config.providers.local),
           timeoutMs: config.timeouts.draft,
           meta: { step: 'draft', chapterNo: args.chapterNo },
           signal,
@@ -401,9 +439,15 @@ export async function runChapterPipeline(
       const rosterWarnJson = roster.warning ? { warnings: [roster.warning] } : {};
       // 影子快照记首调装配面（与 promptHash 同源 draftAssembled；stitch/expand 后续调用不在快照范围）
       const snap = writePromptSnapshot(draftVersion.id, 'draft', draftAssembled);
+      // ③层供给影子读数（flag INKFORGE_REFACTOR_L3_SUPPLY_SHADOW，只算不注入）：缺席=零键，off 形状零变化。
+      // shadow 且契约缺席：contractPrefix='' 记账，读数仍出（影子读数非条件真值消费，resolveChapterGuidance shadow 占位先例同构）。
+      const supplyShadowJson =
+        supplyOutcome.kind === 'shadow' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft'
+          ? { supplyShadow: computeCompactShadow({ hardRules, contractPrefix: supplyOutcome.body ? renderContractPrefix(supplyOutcome.body) : '', task: draftTask, prevTail: prevTexts.length > 0 ? prevTexts[0] : '', prev2Tail: prevTexts.length > 1 ? prevTexts[1] : '', operator: guidanceActive && guidanceOutcome.kind === 'compiled' ? guidanceOutcome.outcome.block : undefined }, config.budgets.draftCompact, totalBudget) }
+          : {};
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };

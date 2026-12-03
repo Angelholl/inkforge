@@ -55,4 +55,4 @@ export type RunEvent =
       ts: string;
     }
   | { type: 'step.delta'; runId: string; chapterNo: number; step: StepName; text: string; ts: string }
-  | { type: 'run.notice'; runId: string; code: 'guidance_minimal_safe' | 'guidance_skipped' | 'guidance_shadow'; message: string; ts: string };
+  | { type: 'run.notice'; runId: string; code: 'guidance_minimal_safe' | 'guidance_skipped' | 'guidance_shadow' | 'supply_skipped' | 'supply_shadow'; message: string; ts: string }; // ③层供给收缩两 code（附加式，web 非穷举消费零破坏；docs/plans/2026-12-03-l3-supply-l4-loop.md）

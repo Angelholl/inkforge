@@ -179,6 +179,29 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L2_OPERATOR/);
   });
 
+  it('L3 双 flag 缺省 off（零行为变化）', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.l3Supply).toBe(false);
+    expect(c.l3SupplyShadow).toBe(false);
+    expect(c.refactor).toEqual({ l1Contract: false, l1ContractShadow: false }); // 锚定 refactor 字面未被本卡改动
+  });
+
+  it('INKFORGE_REFACTOR_L3_SUPPLY=on/SHADOW=on → true/true', () => {
+    const c = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L3_SUPPLY: 'on', INKFORGE_REFACTOR_L3_SUPPLY_SHADOW: 'on' });
+    expect(c.l3Supply).toBe(true);
+    expect(c.l3SupplyShadow).toBe(true);
+  });
+
+  it('budgets.draftCompact 钉值+算术锚', () => {
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.budgets.draftCompact).toEqual({ hardRules: 500, contractPrefix: 3200, task: 1200, prevTail: 4000, prev2Tail: 500, operator: 400 });
+    expect(
+      c.budgets.draftCompact.hardRules + c.budgets.draftCompact.contractPrefix + c.budgets.draftCompact.task + c.budgets.draftCompact.prevTail + (c.budgets.draftCompact.prev2Tail ?? 0) + (c.budgets.draftCompact.operator ?? 0),
+    ).toBe(9800);
+    expect(c.budgets.draftCompact.prevTail).toBe(c.budgets.draft.prevTail); // DEC-2026-1202-03 维持锚
+    expect(c.budgets.draftCompact.prev2Tail).toBe(c.budgets.draft.prev2Tail); // DEC-2026-1202-03 维持锚
+  });
+
   it('draft 预算钉值：operator=400、methodSlot=800、draft8k 两键=0', () => {
     const c = loadConfig(LEGAL_ENV);
     expect(c.budgets.draft.operator).toBe(400);

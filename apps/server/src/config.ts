@@ -33,6 +33,24 @@ interface DraftBudgets {
   task: number;
 }
 
+export interface CompactBudgets {
+  hardRules: number;
+  contractPrefix: number; // 契约稳定前缀（styleRules 1000+styleDims 1600+freqTerms 600 现行三槽合计=3200）
+  task: number;
+  prevTail: number;   // DEC-2026-1202-03 维持 4000 勿改
+  prev2Tail: number;  // DEC-2026-1202-03 维持 500 勿改
+  operator?: number;  // L2 operator 槽联动（guidanceActive 时 400）
+}
+
+const BUDGETS_DRAFT_COMPACT: CompactBudgets = {
+  hardRules: 500,
+  contractPrefix: 3200,
+  task: 1200,
+  prevTail: 4000,  // DEC-2026-1202-03：维持前章 4000 不回退（勿改）
+  prev2Tail: 500,  // DEC-2026-1202-03：次前章尾 500（勿改）
+  operator: 400,   // L2 同开时 operator 槽（OPERATOR_SLOT_BUDGET 同值）
+};
+
 interface QcBudgets {
   hardRules: number;
   draft: number;
@@ -76,6 +94,7 @@ export interface AppConfig {
   budgets: {
     draft: DraftBudgets;
     draftDigest: DraftBudgets; // L1 二阶段 #1（WDIGEST）摘要重排档：仅 worldview/task/blueprint 三键改动
+    draftCompact: CompactBudgets; // ③层 compact 三件预装预算档（合计 9800；draftDigest 先例同款顶层追加）
     draft8k: DraftBudgets;
     qc: QcBudgets;
     qc8k: QcBudgets;
@@ -89,6 +108,8 @@ export interface AppConfig {
   wdigest: boolean; // L1 二阶段 #1（WDIGEST）：顶层字段非 refactor 组——保 config.test refactor toEqual 全字面断言零改动（D6）
   l2Operator: boolean; // 重构②算子注入开关（顶层字段先例同 wdigest/D6）
   l2OperatorShadow: boolean; // 重构②影子开关（只计算选配+事件留痕，不注入不收编）
+  l3Supply: boolean; // 重构③供给收缩开关（顶层字段先例同 wdigest/D6）
+  l3SupplyShadow: boolean; // 重构③影子开关（只算 compact 槽集+读数，不注入）
 }
 
 const envSchema = z.object({
@@ -115,6 +136,8 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L2_OPERATOR: z.enum(['on', 'off']).default('off'), // 重构②指导层算子注入开关（缺省 off=零行为变化；docs/plans/2026-12-03-l2-operators.md）
   INKFORGE_REFACTOR_L2_OPERATOR_SHADOW: z.enum(['on', 'off']).default('off'), // 重构②影子开关（只计算选配+事件留痕，不注入不收编；影子开≠切流）
   INKFORGE_REFACTOR_L1_WDIGEST: z.enum(['on', 'off']).default('off'), // L1 二阶段 #1：worldview 槽摘要化开关（缺省 off=零行为变化；docs/plans/2026-12-03-l1-wdigest.md）
+  INKFORGE_REFACTOR_L3_SUPPLY: z.enum(['on', 'off']).default('off'), // 重构③供给收缩开关：on 且契约在场 → draft 装配走 compact 三件预装（缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
+  INKFORGE_REFACTOR_L3_SUPPLY_SHADOW: z.enum(['on', 'off']).default('off'), // 重构③影子开关：只算 compact 槽集+读数，不注入（影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -238,6 +261,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     budgets: {
       draft: BUDGETS_DRAFT,
       draftDigest: BUDGETS_DRAFT_DIGEST,
+      draftCompact: BUDGETS_DRAFT_COMPACT,
       draft8k: BUDGETS_DRAFT_8K,
       qc: BUDGETS_QC,
       qc8k: BUDGETS_QC_8K,
@@ -254,5 +278,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     wdigest: e.INKFORGE_REFACTOR_L1_WDIGEST === 'on',
     l2Operator: e.INKFORGE_REFACTOR_L2_OPERATOR === 'on',
     l2OperatorShadow: e.INKFORGE_REFACTOR_L2_OPERATOR_SHADOW === 'on',
+    l3Supply: e.INKFORGE_REFACTOR_L3_SUPPLY === 'on',
+    l3SupplyShadow: e.INKFORGE_REFACTOR_L3_SUPPLY_SHADOW === 'on',
   };
 }
