@@ -1236,3 +1236,15 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 5. OPEN-1/OPEN-2 属需求澄清呈 owner（AskUserQuestion）未应答 → **主审按 critic+planner 一致推荐代裁（可驳回）**：三轮=记忆累计窗口（maxRounds 维持 2）；continuity 按蓝图不保留第四槽，G2 盲评须显式覆盖「人物一致性」子项（主模型担责取证）。
 
 **效力：** 六卡条件全闭环，L3-A 起按序派卡；切流/实测仍后置 G2，全 flag 缺省 off。
+
+## DEC-2026-1203-08 ③供给+④环路批次执行留痕：六卡全落地（2026-12-03）
+
+**提交链（积存未推未发版，DEC-2026-1203-06 发版门）：** L3-A 839d23a+ed7feb3（operator.test lint 漏网授权直修）→ docs 77480ea → L3-B cc9e5f6 → L3-C e0d3d8c → 直修 51e2436（ctxq 脚本缺席判 fail 语义修正）+docs 38e16b9 → L4-A 541ae04 → docs 4b18cd8 → L4-B 04ed23c → docs 514ef50 → L4-C a13a7dc。
+
+**终账：** server **1024**（起点 967，+57 只增）/web 272/shared 37 全绿；lint/typecheck 全绿零新增；deadcode=knip oxc-parser Array buffer allocation failed 环境崩溃挂账（基线同崩非本批引入，跨 L3-A 起四卡复现）；八枚新 flag 全缺省 off 行为零变化；迁移 0022 独占跑+回滚演练抽演过。
+
+**验收期主审直修/裁决留痕：** ①L2-C 基线 lint 漏网（operator.test 两处 unused）——「声称绿与实态不符」第三次同型，教训升格：验收亲跑链必须含 lint 实跑；②ctxq 脚本无蓝图章设计内缺席计 fail 污染 G1 读数——直修后真库 n=200 fail=0（p50=0.02ms p95=0.54ms，首份真库压测读数可直接进 G1② 准入清单）；③L4-A「零 catch」钉值与 parse 转 skipped 不可兼得→修正为「catch 仅限 JSON.parse 一处」（R4）；④web BookDetailPage 补摘要按钮用例全量轮一次超时 flaky——单跑+复跑三据定案非回归。
+
+**偏离裁量汇总：** R3（L3-B 三项）/R4（L4-A 三项）/R5（L4-B 三项）/L4-C 两项（grep 计数旧口径+夹具自修）全部采纳，均已留痕计划修订记录。
+
+**开放（等 owner）：** 全部积存 push+实测（发版门 DEC-2026-1203-06：全部落地实测后才发版）；⑤分诊+⑥界面层排程=下一批 planner+critic；G1 门动作（真库读数已备三项中并发一项）等实测阶段；资产类三项不动。
