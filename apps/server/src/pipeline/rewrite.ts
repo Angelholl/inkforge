@@ -16,6 +16,7 @@ export function chooseRewriteMode(l0: L0Report, l1: L1Report): 'targeted' | 'ful
 
 export interface RewriteSlotsInput {
   original: string;
+  memory?: string; // ④层作者记忆槽（L4-MEM）：仅 targeted 式注入（full 式 memory 缺席钉死，D-5）
   findings: Finding[];
   factBaselineText: string;
   mode: 'targeted' | 'full';
@@ -76,8 +77,12 @@ export function buildRewriteSlots(input: RewriteSlotsInput, budgets: AppConfig['
   if (input.fewShot) {
     slots.push({ name: 'fewShot', content: input.fewShot, budgetChars: budgets.fewShot, stable: false, keep: 'head' });
   }
+  slots.push({ name: 'original', content: input.original, budgetChars: budgets.original, stable: false, keep: 'head' });
+  // ④层作者记忆槽（flag INKFORGE_REFACTOR_L4_MEM，缺省 0=不产槽）：仅 targeted 式，original 之后 findings 之前（docs/plans/2026-12-03-l3-supply-l4-loop.md）
+  if (input.memory && input.memory.length > 0 && (budgets.memory ?? 0) > 0) {
+    slots.push({ name: 'memory', content: input.memory, budgetChars: budgets.memory!, stable: false, keep: 'head' });
+  }
   slots.push(
-    { name: 'original', content: input.original, budgetChars: budgets.original, stable: false, keep: 'head' },
     { name: 'findings', content: findingsText, budgetChars: budgets.findings, stable: false, keep: 'head' },
     { name: 'factBaseline', content: input.factBaselineText, budgetChars: budgets.factBaseline, stable: false, keep: 'head' },
     { name: 'task', content: input.taskInstruction, budgetChars: budgets.task, stable: false, keep: 'head' },

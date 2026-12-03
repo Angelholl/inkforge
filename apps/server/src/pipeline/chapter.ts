@@ -26,6 +26,7 @@ import { OUTPUT_ANCHOR, POSITIVE_FIX_KINDS, renderCharacterCards, renderContinua
 import { loadCliches, loadLandingWords, runL0Checks } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
+import { buildAuthorMemory } from '../quality/memory';
 import { decideGate, type L1Report } from '../quality/gate';
 import { readScoreThreshold } from '../settings';
 import { buildRewriteSlots, chooseRewriteMode } from './rewrite';
@@ -332,6 +333,9 @@ export async function runChapterPipeline(
     const gateBound = gateBind.kind === 'bound' ? gateBind.bound : undefined;
 
     // ── draft（复用或新建）──
+    // ④层作者记忆（L4-MEM）：draftTask 提升至 draft/resume 双分支共用作用域（表达式逐字搬移零改写，off 路径逐字节锚）；
+    // resume 时 draft 步复用不重生成 → rewrite 步 memOutcome 回落现行 draftTask（计划 Task-B3 钉值「缺步回落现行 draftTask」）。
+    const draftTask = renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
     if (resumeFrom && resumeFrom !== 'draft' && doneCount('draft') > 0) {
       const draftRow = priorSteps.find((s) => s.step === 'draft' && s.status === 'done')!;
       const v = chaptersRepo.getVersion(db, draftRow.outputVersionId!)!;
@@ -361,7 +365,6 @@ export async function runChapterPipeline(
       const guidanceBudgets = guidanceActive ? { ...draftBudgets, methodSlot: 0, operator: OPERATOR_SLOT_BUDGET } : draftBudgets;
       // ③层供给收缩分流（flag INKFORGE_REFACTOR_L3_SUPPLY）：draftTask=现行表达式逐字搬移零改写（off 路径逐字节锚）；
       // compactTask=renderDraft 同参 + renderTaskSummaryBlock 的 styleRulesText/freqTerms/scaleDimText 取契约 body——惰性求值（compact 未激活不计算）。
-      const draftTask = renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
       const compactTask = compactActive && supplyOutcome.kind === 'compiled'
         ? renderDraft({ chapterNo: args.chapterNo, targetChars, worldview: '', blueprint }) + (runMode === 'continue' ? '\n前文腔调优先，文风档案作质感参照。' : '') + (fewShotBlock ? FEWSHOT_GUARD_TEXT : '') + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: supplyOutcome.body.styleProfile.rulesText, landingWords, freqTerms: supplyOutcome.body.styleProfile.freqTerms, scaleDimText: supplyOutcome.body.styleProfile.dims['尺度'] })
         : '';
@@ -458,7 +461,7 @@ export async function runChapterPipeline(
           : {};
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson, ...(config.l4Mem || config.l4MemShadow ? { draftTaskText: draftTask } : {}) },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };
@@ -522,6 +525,19 @@ export async function runChapterPipeline(
       throwIfAborted();
       const rwFlusher = createPartialFlusher(db, inflightRef.current!.id);
       const mode = chooseRewriteMode(l0, l1);
+      // ④层作者记忆（flag INKFORGE_REFACTOR_L4_MEM，缺省 off=零行为变化）：原任务+原稿+findings 三轮续写（蓝图 :62）。
+      const memOn = config.l4Mem || config.l4MemShadow;
+      const memOutcome = (() => {
+        if (!memOn) return { kind: 'off' as const };
+        const draftStep = priorSteps.find((s) => s.step === 'draft' && s.status === 'done');
+        const draftTaskText = (draftStep?.outputJson as { draftTaskText?: string } | undefined)?.draftTaskText ?? draftTask;
+        const draftContent = chaptersRepo.getVersion(db, draftVersionId)?.content;
+        const history = priorSteps
+          .filter((s) => s.step === 'qc' && s.status === 'done')
+          .flatMap((s) => (s.outputJson as { l1?: { findings?: Finding[] } } | undefined)?.l1?.findings ?? []);
+        const built = buildAuthorMemory({ originalTask: draftTaskText, originalDraft: draftContent, findings: [...history, ...l1.findings] }, config.budgets.rewrite.memory ?? 800);
+        return built.kind === 'empty' ? { kind: 'empty' as const } : { kind: 'built' as const, block: built.block, reading: { totalChars: built.totalChars, sections: built.sections } };
+      })();
       const clicheFix = l0.clicheHits.length > 0 ? `以下套话句必须整句删除或改写（不得保留原句式）：${l0.clicheHits.map((h) => `「${h}」`).join('、')}。` : '';
       const echoFix = l0.checks.find((c) => c.name === 'echo_20gram' && !c.pass) ? '正文与前文存在 20 字以上连续复文，必须彻底改写复文段，不得换皮复用。' : '';
       const scriptFix = l0.checks.find((c) => c.name === 'script_consistency' && !c.pass) ? '正文脚本必须与前文完全一致（简体/繁体不得混用），逐字清除相反脚本字符。' : '';
@@ -537,23 +553,23 @@ export async function runChapterPipeline(
         { cliche: clicheFix, echo: echoFix, script: scriptFix, shrink: shrinkGuardFix, fewshot: fewShotGuard },
       );
       const taskText = renderRewrite({ findings: l1.findings, taskInstruction }) + renderTaskSummaryBlock({ mustHaveBeats: blueprint.mustHaveBeats, styleRulesText: styleRulesText, landingWords, freqTerms: styleFreqTerms, scaleDimText: styleDims?.['尺度'] });
+      // ④层作者记忆：targeted 输入抽出（shadow 8k 档 originalShrink 读数需无 memory 复装配对照）；memory 仅 targeted 注入，full 式复用 draftSlots 无 memory 槽（D-5 零触）
+      const targetedInput = {
+        original: currentVersion.content,
+        findings: l1.findings,
+        factBaselineText: continuityText,
+        mode,
+        taskInstruction: taskText,
+        hardRules,
+        styleRules: styleRulesText || undefined,
+        styleDims: styleDimsText || undefined,
+        freqTerms: styleFreqTermsText || undefined,
+        fewShot: fewShotBlock,
+        memory: config.l4Mem && memOutcome.kind === 'built' ? memOutcome.block : undefined,
+      };
       const rwSlots =
         mode === 'targeted'
-          ? buildRewriteSlots(
-              {
-                original: currentVersion.content,
-                findings: l1.findings,
-                factBaselineText: continuityText,
-                mode,
-                taskInstruction: taskText,
-                hardRules,
-                styleRules: styleRulesText || undefined,
-                styleDims: styleDimsText || undefined,
-                freqTerms: styleFreqTermsText || undefined,
-                fewShot: fewShotBlock,
-              },
-              config.budgets.rewrite,
-            )
+          ? buildRewriteSlots(targetedInput, config.budgets.rewrite)
           : buildRewriteSlots(
               {
                 original: currentVersion.content,
@@ -576,6 +592,19 @@ export async function runChapterPipeline(
               config.budgets.rewrite,
             );
       const rwAssembled = assembleContext(rwSlots, totalBudget);
+      // ④层影子读数（flag INKFORGE_REFACTOR_L4_MEM_SHADOW，只算不注入）：memShadow 记忆块读数；
+      // 8k 档（critic OPEN-3 条件）追加 originalShrink=memory 注入前后 original 槽 usedChars 降幅（观测留痕供 G2 裁 8k 是否禁用 memory）。
+      const memShadowJson = (() => {
+        if (!(config.l4MemShadow && memOutcome.kind === 'built')) return {};
+        const reading: { totalChars: number; sections: { task: boolean; draft: boolean; findings: number }; originalShrink?: number } = { ...memOutcome.reading };
+        if (mode === 'targeted' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft8k') {
+          const noMemAssembled = assembleContext(buildRewriteSlots({ ...targetedInput, memory: undefined }, config.budgets.rewrite), totalBudget);
+          const originalWith = rwAssembled.slotReport.find((r) => r.name === 'original')!.usedChars;
+          const originalWithout = noMemAssembled.slotReport.find((r) => r.name === 'original')!.usedChars;
+          reading.originalShrink = originalWithout - originalWith;
+        }
+        return { memShadow: reading };
+      })();
       const rewriteComplete = (user: string) =>
         roleProvider('rewriter').complete({
           system: rwAssembled.system,
@@ -609,7 +638,7 @@ export async function runChapterPipeline(
       const snap = writePromptSnapshot(revised.id, 'rewrite', rwAssembled);
       finishStep('rewrite', rwAttempt, {
         outputVersionId: revised.id,
-        outputJson: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson, ...snap },
+        outputJson: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson, ...snap, ...memShadowJson },
       });
       rwFlusher.discard();
       currentVersion = { id: revised.id, content: revised.content };

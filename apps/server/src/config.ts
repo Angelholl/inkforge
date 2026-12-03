@@ -68,6 +68,7 @@ interface RewriteBudgets {
   findings: number;
   factBaseline: number;
   task: number;
+  memory?: number; // ④层作者记忆槽（L4-MEM）：可选，缺省 0=不产槽（同 methodSlot 口径）
 }
 
 interface PlannerBudgets {
@@ -112,6 +113,8 @@ export interface AppConfig {
   l3SupplyShadow: boolean; // 重构③影子开关（只算 compact 槽集+读数，不注入）
   l4GateBind: boolean; // 重构④门参数契约绑定开关（顶层字段先例同 wdigest/D6）
   l4GateBindShadow: boolean; // 重构④影子开关（与 L1_GATE_PARAM_DEFAULTS 差分留痕，不切流）
+  l4Mem: boolean; // 重构④作者记忆开关（顶层字段先例同 wdigest/D6）
+  l4MemShadow: boolean; // 重构④影子开关（只构建记忆块+读数留痕，不注入不切流）
 }
 
 const envSchema = z.object({
@@ -142,6 +145,8 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L3_SUPPLY_SHADOW: z.enum(['on', 'off']).default('off'), // 重构③影子开关：只算 compact 槽集+读数，不注入（影子开≠切流）
   INKFORGE_REFACTOR_L4_GATEBIND: z.enum(['on', 'off']).default('off'), // 重构④门参数契约绑定开关：on 且契约在场 → l0/shrinkGuard 四派生项从契约出件（缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
   INKFORGE_REFACTOR_L4_GATEBIND_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：四派生项与 L1_GATE_PARAM_DEFAULTS 差分留痕，不注入（影子开≠切流）
+  INKFORGE_REFACTOR_L4_MEM: z.enum(['on', 'off']).default('off'), // 重构④作者记忆开关：on → rewrite（targeted）注入作者记忆槽（原任务+原稿尾+累计 findings；缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
+  INKFORGE_REFACTOR_L4_MEM_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：只构建记忆块+memShadow 读数留痕，不注入（影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -211,6 +216,7 @@ const BUDGETS_REWRITE: RewriteBudgets = {
   findings: 800,
   factBaseline: 1000,
   task: 1200, // Task-07（DEC-2026-1201-01）：与 draft 槽同步扩容
+  memory: 800, // ④层作者记忆（原任务 200+原稿尾 400+累计 findings 贪心）
 };
 // task 800：协议行占 ~210，世界观走独立 2000 槽（DEC-2026-1125-03）
 // DEC-2026-1130-01 A 卡：continuity 3000（planner 摘要窗口 6）、prevTail 4000 keep tail（章尾承接）
@@ -286,5 +292,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     l3SupplyShadow: e.INKFORGE_REFACTOR_L3_SUPPLY_SHADOW === 'on',
     l4GateBind: e.INKFORGE_REFACTOR_L4_GATEBIND === 'on',
     l4GateBindShadow: e.INKFORGE_REFACTOR_L4_GATEBIND_SHADOW === 'on',
+    l4Mem: e.INKFORGE_REFACTOR_L4_MEM === 'on',
+    l4MemShadow: e.INKFORGE_REFACTOR_L4_MEM_SHADOW === 'on',
   };
 }

@@ -73,6 +73,7 @@ describe('loadConfig', () => {
       findings: 800,
       factBaseline: 1000,
       task: 1200, // Task-07（DEC-2026-1201-01）：与 draft 槽同步
+      memory: 800, // ④层作者记忆槽（L4-MEM，Task-B1）
     });
     expect(c.quality).toEqual({ targetChars: 3000, scoreThreshold: 8.0, minGain: 0.05, maxRounds: 2 });
     expect(c.timeouts).toEqual({ draft: 3600000, qc: 900000, rewrite: 3600000, summarize: 1200000, refine: 180000 });
