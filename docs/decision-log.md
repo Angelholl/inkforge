@@ -1213,3 +1213,26 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **终账：** server 967 / web 272 / shared 域类型扩展；lint/typecheck/deadcode 全绿零新增；GUI 黑盒已验（T3 三点+RU 四点，截图 gui-test-screenshots/）；迁移 0021 冒烟 200。
 
 **开放（挂账 owner）：** 全部提交积存待 owner 回来统一 push+发版（DEC-1203-03#3）；L2 flag-on 实验参数汇总表 G2 前追认；G1③ 计时=owner 实跑起；资产类三项仍不动。
+
+## DEC-2026-1203-06 L2 flag-on 实验参数 owner 追认 + 发版门收紧（2026-12-03）
+
+**发版门（owner 令）：** 本轮（无人值守十卡+重构各层）全部 owner 实测落地后才考虑 tag/发版；11 commits 积存继续 hold（DEC-1203-03#3 沿用并收紧：实测前不 push 不发版拍板不启动）。
+
+**L2 flag-on 参数追认（DEC-1203-03#2 挂账销号，AskUserQuestion 两项均「追认全案」）：**
+1. operator 独立 volatile 槽预算 draft 400 字符/draft8k 不产槽；flag on 注入时 methodSlot 收编为 0（常驻 800 字方法槽停用防双注入）；槽位 fewShot 之后、表头【写法要点·本章】——追认。
+2. 缺席语义：算子未命中回退最小安全集+非阻塞 run.notice 拍板提示；契约钉版缺席三态（no hash/行缺失/损坏）显式 skip 发 guidance_skipped，不静默兜底不中断 run——追认。
+
+**效力：** G2 切流前参数汇总义务已履行完毕；两 flag 仍缺省 off，实测前不切流。
+
+## DEC-2026-1203-07 ③供给+④环路计划评议处置：六卡放行派卡（2026-12-03）
+
+**计划真值：** docs/plans/2026-12-03-l3-supply-l4-loop.md（code-planner 产出 6 卡全串行 L3-A/B/C+L4-A/B/C，七 flag 缺省 off，基线 server 967/web 272 只增）。
+
+**critic 评议（有条件支持放行）主审逐项处置：**
+1. [HIGH_RISK_OBJECTION] 归因幂等锚吞同维度多 findings → **采纳修法①**：锚改 UNIQUE(version_id,alarm,label,anchor_key)，l1_finding 行 anchor_key=dimension||'#'||quote sha256 前 16 字；dimension 列 NOT NULL DEFAULT ''（critic 小项 1 同修并入）。计划 SQL/类型/钉值/it-3b 四处已改。
+2. OPEN-3 → 条件采纳：8k 照常注入+Task-B5 it-5b original 收缩读数留痕（G2 裁 8k 禁用与否）。
+3. OPEN-4 → 采纳：compact.test it-6b NaN→占位 `—` 断言。
+4. D-2（L4_TELEM 单 flag 无 _SHADOW）采纳；D-7 采纳（warn 带 [attribution-reconcile] 前缀）；取舍点 1（9800 vs 47100 止损押 A/B 组一）与取舍点 2（BoundGateParams 结构性禁消费）维持。
+5. OPEN-1/OPEN-2 属需求澄清呈 owner（AskUserQuestion）未应答 → **主审按 critic+planner 一致推荐代裁（可驳回）**：三轮=记忆累计窗口（maxRounds 维持 2）；continuity 按蓝图不保留第四槽，G2 盲评须显式覆盖「人物一致性」子项（主模型担责取证）。
+
+**效力：** 六卡条件全闭环，L3-A 起按序派卡；切流/实测仍后置 G2，全 flag 缺省 off。
