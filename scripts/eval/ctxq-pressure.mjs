@@ -54,7 +54,9 @@ function qContinuity(bookId, chapterNo) {
 }
 function qBlueprint(bookId, chapterNo) {
   const row = stmtBlueprint.get(bookId, chapterNo);
-  if (!row || !row.blueprint_json) throw new Error(`blueprint missing: ${bookId} ch${chapterNo}`);
+  // 设计内缺数据（无蓝图章）=预期空结果不计 fail（service.queryBlueprint 的 throw 是禁兜底语义，
+  // 真实管线由调用方 catch；压测读数只度量查询路径故障，数据缺席会污染 G1 准入读数——L3-C 验收期主审直修）。
+  if (!row || !row.blueprint_json) return null;
   return JSON.parse(row.blueprint_json);
 }
 
