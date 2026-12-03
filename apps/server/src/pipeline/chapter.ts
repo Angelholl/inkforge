@@ -28,6 +28,7 @@ import { resolveLandingWordsPath } from '../quality/landing-words';
 import { runL1Qc } from '../quality/l1';
 import { buildAuthorMemory } from '../quality/memory';
 import { decideGate, type L1Report } from '../quality/gate';
+import { appendAttributionRows, runAttributionReconcile } from '../quality/attribution';
 import { readScoreThreshold } from '../settings';
 import { buildRewriteSlots, chooseRewriteMode } from './rewrite';
 import { createPartialFlusher } from './partial';
@@ -508,7 +509,11 @@ export async function runChapterPipeline(
         },
       );
       const gate = decideGate({ l0, l1, roundsUsed: rounds, prevOverall }, { scoreThreshold, minGain: config.quality.minGain, maxRounds });
-      finishStep('qc', qcAttempt, { outputVersionId: currentVersion.id, outputJson: { l0, l1, gate, usageProvider: roleLabel('qc') } });
+      // ④层归因遥测（flag INKFORGE_REFACTOR_L4_TELEM，缺省 off=零写入零行为变化；参数变更永远人裁决=报告只出数）。
+      const telem = config.l4Telem
+        ? appendAttributionRows(db, { runId: args.runId, bookId: args.bookId, chapterId: chapter.id, chapterNo: args.chapterNo, versionId: currentVersion.id, contractHash: runRow?.contractHash, l0, l1, gate })
+        : {};
+      finishStep('qc', qcAttempt, { outputVersionId: currentVersion.id, outputJson: { l0, l1, gate, usageProvider: roleLabel('qc'), ...telem } });
       chaptersRepo.setVersionParams(db, currentVersion.id, { overall: l1.overall });
       if (!roundVersions.some((rv) => rv.id === currentVersion.id)) roundVersions.push({ id: currentVersion.id, overall: l1.overall ?? -1, charCount: countChars(currentVersion.content), hardFail: l0.hardFail }); // Task-08：l0 此点在手边直接透传
 
@@ -719,6 +724,7 @@ function finalize(
   emit({ type: 'run.status', runId: args.runId, status: 'done', ts: now() });
   // G1 对账钩子（章程 §4 每 run 尾；影子侧零侵入）：runTailReconcile 内部吞错，失败不炸主路径
   runTailReconcile(db, config, args.runId);
+  if (config.l4Telem) runAttributionReconcile(db, args.runId);
   const rounds = runsRepo.listSteps(db, args.runId).filter((s) => s.chapterId === chapterId && s.step === 'rewrite' && s.status === 'done').length;
   return { status: 'done', finalVersionId: best.id, rounds, ...(degraded ? { degraded } : {}) };
 }

@@ -115,6 +115,7 @@ export interface AppConfig {
   l4GateBindShadow: boolean; // 重构④影子开关（与 L1_GATE_PARAM_DEFAULTS 差分留痕，不切流）
   l4Mem: boolean; // 重构④作者记忆开关（顶层字段先例同 wdigest/D6）
   l4MemShadow: boolean; // 重构④影子开关（只构建记忆块+读数留痕，不注入不切流）
+  l4Telem: boolean; // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
 }
 
 const envSchema = z.object({
@@ -147,6 +148,7 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L4_GATEBIND_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：四派生项与 L1_GATE_PARAM_DEFAULTS 差分留痕，不注入（影子开≠切流）
   INKFORGE_REFACTOR_L4_MEM: z.enum(['on', 'off']).default('off'), // 重构④作者记忆开关：on → rewrite（targeted）注入作者记忆槽（原任务+原稿尾+累计 findings；缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
   INKFORGE_REFACTOR_L4_MEM_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：只构建记忆块+memShadow 读数留痕，不注入（影子开≠切流）
+  INKFORGE_REFACTOR_L4_TELEM: z.enum(['on', 'off']).default('off'), // 重构④归因遥测开关：on → attribution_log 写入+对账+报告端点出数（无 _SHADOW——遥测无正文交付面无切流语义，见计划偏离申报 D-2）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -294,5 +296,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     l4GateBindShadow: e.INKFORGE_REFACTOR_L4_GATEBIND_SHADOW === 'on',
     l4Mem: e.INKFORGE_REFACTOR_L4_MEM === 'on',
     l4MemShadow: e.INKFORGE_REFACTOR_L4_MEM_SHADOW === 'on',
+    l4Telem: e.INKFORGE_REFACTOR_L4_TELEM === 'on',
   };
 }

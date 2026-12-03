@@ -25,6 +25,7 @@ import { handleSse } from './sse';
 import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
+import { listAttributionByRun, renderAttributionReport } from '../quality/attribution';
 import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
@@ -957,6 +958,14 @@ ${repairPrompt(first.errors)}`))).text,
     } catch (e) {
       return reply.send({ hash, status: 'drift', reason: (e as Error).message });
     }
+  });
+
+  app.get('/api/runs/:runId/attribution', async (req, reply) => {
+    // ④层归因人读报告（flag INKFORGE_REFACTOR_L4_TELEM，缺省 off → {enabled:false,report:''}；只读端点无写回=不做自动调参）
+    const { runId } = req.params as { runId: string };
+    if (!config.l4Telem) return reply.send({ enabled: false, report: '' });
+    const rows = listAttributionByRun(db, runId);
+    return reply.send({ enabled: true, report: renderAttributionReport(rows, { runId, contractHash: runsRepo.getRun(db, runId)?.contractHash, generatedAt: new Date().toISOString() }) });
   });
 
   // 批量校对（B10）：kind='polish' run，队列按 kind 分支走三 pass 校对管线

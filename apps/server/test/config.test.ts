@@ -270,6 +270,11 @@ describe('WDIGEST flag（L1 二阶段 #1，缺省 off=零行为变化）', () =>
     expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_WDIGEST: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L1_WDIGEST/);
   });
 
+  it('L4_TELEM flag 缺省 off（零写入零事件）+ on 翻转 → l4Telem=true', () => {
+    expect(loadConfig(LEGAL_ENV).l4Telem).toBe(false);
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L4_TELEM: 'on' }).l4Telem).toBe(true);
+  });
+
   it('budgets.draftDigest 钉值 + 单变量重排机械锁', () => {
     const c = loadConfig(LEGAL_ENV);
     // 十三键全字面（含 fb-f1 车道 freqTerms 键，勿删勿改）
