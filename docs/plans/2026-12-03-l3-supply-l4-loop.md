@@ -908,3 +908,7 @@ app.get('/api/runs/:runId/attribution', async (req, reply) => {
 ## 修订记录（执行期，主审留痕）
 
 - R3（2026-12-03 L3-B 验收期，主审裁三偏离采纳）：①supply.test it-1 断言落点 user→system——stable 槽（hardRules/contractPrefix）按 assembler 分流落 systemText（L2 批教训②同款），计划「draft user 含【契约·声线目标】」与 D-2 stable 钉值内部冲突，以 D-2 为准；②resolveCompactSupply shadow 分支携 `body?`（resolveChapterGuidance shadow 携 outcome 先例同构，免二次容错解析）；③resolveCompactSupply 含 2 处 catch=Task-B3 自身规定形态（坏形占位/显式 skip），非越界。终账 server 989/shared 37/web 272（L3-A 后 973+16 只增）。
+
+## 修订记录（执行期续，主审留痕）
+
+- R4（2026-12-03 L4-A 验收期，主审裁三偏离采纳）：①bind.ts「零 catch」钉值修正为「catch 仅限 JSON.parse 一处」（计划自引 resolveChapterGuidance parse 先例，「零 catch」字面与「抛错转显式 skipped」不可兼得；实测 grep catch=1 于 parse 点）；②Task-A5 用例合计=8 it（bind 5+l0 2+style 1），卡面「≥9」系笔误以计划为准；③shadow 单开+契约缺席=静默占位不出 skipped 事件（guidance 影子先例同构：shadow 读数非条件真值消费；主 on 缺席仍显式 skip 事件）。终账 server 1002（994+8 只增）；defaults-pin 八锚联动+四独立红线锚未动；gate/polish diff 空。
