@@ -110,6 +110,8 @@ export interface AppConfig {
   l2OperatorShadow: boolean; // 重构②影子开关（只计算选配+事件留痕，不注入不收编）
   l3Supply: boolean; // 重构③供给收缩开关（顶层字段先例同 wdigest/D6）
   l3SupplyShadow: boolean; // 重构③影子开关（只算 compact 槽集+读数，不注入）
+  l4GateBind: boolean; // 重构④门参数契约绑定开关（顶层字段先例同 wdigest/D6）
+  l4GateBindShadow: boolean; // 重构④影子开关（与 L1_GATE_PARAM_DEFAULTS 差分留痕，不切流）
 }
 
 const envSchema = z.object({
@@ -138,6 +140,8 @@ const envSchema = z.object({
   INKFORGE_REFACTOR_L1_WDIGEST: z.enum(['on', 'off']).default('off'), // L1 二阶段 #1：worldview 槽摘要化开关（缺省 off=零行为变化；docs/plans/2026-12-03-l1-wdigest.md）
   INKFORGE_REFACTOR_L3_SUPPLY: z.enum(['on', 'off']).default('off'), // 重构③供给收缩开关：on 且契约在场 → draft 装配走 compact 三件预装（缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
   INKFORGE_REFACTOR_L3_SUPPLY_SHADOW: z.enum(['on', 'off']).default('off'), // 重构③影子开关：只算 compact 槽集+读数，不注入（影子开≠切流）
+  INKFORGE_REFACTOR_L4_GATEBIND: z.enum(['on', 'off']).default('off'), // 重构④门参数契约绑定开关：on 且契约在场 → l0/shrinkGuard 四派生项从契约出件（缺省 off=零行为变化；docs/plans/2026-12-03-l3-supply-l4-loop.md）
+  INKFORGE_REFACTOR_L4_GATEBIND_SHADOW: z.enum(['on', 'off']).default('off'), // 重构④影子开关：四派生项与 L1_GATE_PARAM_DEFAULTS 差分留痕，不注入（影子开≠切流）
 });
 
 // DEC-2026-1120-04① 设定集导入「完全加载」扩槽：local contextWindow=524288、总预算≈515k 字符，
@@ -280,5 +284,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     l2OperatorShadow: e.INKFORGE_REFACTOR_L2_OPERATOR_SHADOW === 'on',
     l3Supply: e.INKFORGE_REFACTOR_L3_SUPPLY === 'on',
     l3SupplyShadow: e.INKFORGE_REFACTOR_L3_SUPPLY_SHADOW === 'on',
+    l4GateBind: e.INKFORGE_REFACTOR_L4_GATEBIND === 'on',
+    l4GateBindShadow: e.INKFORGE_REFACTOR_L4_GATEBIND_SHADOW === 'on',
   };
 }

@@ -17,6 +17,7 @@ import type { AssembledPrompt } from '../context/assembler';
 import { compactSupplySlots, compactTotalBudget, computeCompactShadow, renderContractPrefix, resolveCompactSupply } from '../context/compact';
 import { appendPromptSnapshot } from '../db/repositories/contracts';
 import { runTailReconcile } from '../contract/reconcile';
+import { resolveBoundGateParams } from '../contract/bind';
 import type { AppConfig } from '../config';
 import { pickBudgetProfile } from '../config';
 import type { CompletionResult, LlmProvider } from '../llm/types';
@@ -320,6 +321,16 @@ export async function runChapterPipeline(
     }
     const compactActive = supplyOutcome.kind === 'compiled' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
 
+    // ④层门参数契约绑定（flag INKFORGE_REFACTOR_L4_GATEBIND，缺省 off=零行为变化）：机制留代码、参数从契约绑定（蓝图 :62）。
+    // 仅派生自契约四项；独立红线四项禁消费（defaults.ts notation）；scoreThreshold/minGain/maxRounds 不入绑定面=人裁决。
+    const gateBind = resolveBoundGateParams(db, config, runRow);
+    if (gateBind.kind === 'skipped') {
+      emit({ type: 'run.notice', runId: args.runId, code: 'gate_params_skipped', message: `门参数绑定跳过：${gateBind.reason}`, ts: now() });
+    } else if (gateBind.kind === 'shadow' && gateBind.diffs.length > 0) {
+      emit({ type: 'run.notice', runId: args.runId, code: 'gate_params_shadow', message: `门参数影子差分：[${gateBind.diffs.map((d) => `${d.key}: 契约 ${d.contract} ≠ 现行 ${d.current}`).join('；')}]`, ts: now() });
+    }
+    const gateBound = gateBind.kind === 'bound' ? gateBind.bound : undefined;
+
     // ── draft（复用或新建）──
     if (resumeFrom && resumeFrom !== 'draft' && doneCount('draft') > 0) {
       const draftRow = priorSteps.find((s) => s.step === 'draft' && s.status === 'done')!;
@@ -474,7 +485,8 @@ export async function runChapterPipeline(
         voiceRefMetrics,
         // C2/C3（DEC-2026-1129-01③）：续写以锚点前文为脚本基准；缩水门仅 revised 版本传入
         referenceText: runMode === 'continue' && prevTexts.length > 0 ? prevTexts.join('\n') : undefined,
-        minCharsFloor: currentVersion.id !== draftVersionId ? Math.round(draftCharCount * 0.85) : undefined, // DEC-2026-1202-09①：60%→85%
+        minCharsFloor: currentVersion.id !== draftVersionId ? Math.round(draftCharCount * (gateBound?.shrinkGuardFloor ?? 0.85)) : undefined, // DEC-2026-1202-09①：60%→85%
+        bound: gateBound,
         // 抄用检测接线（B6）：generate 模式以本次注入的 few-shot 样本为参考文本
         referenceTexts: runMode === 'generate' && styleSamples.length > 0 ? styleSamples.map((s) => s.text) : undefined,
         cliches,
@@ -514,7 +526,7 @@ export async function runChapterPipeline(
       const echoFix = l0.checks.find((c) => c.name === 'echo_20gram' && !c.pass) ? '正文与前文存在 20 字以上连续复文，必须彻底改写复文段，不得换皮复用。' : '';
       const scriptFix = l0.checks.find((c) => c.name === 'script_consistency' && !c.pass) ? '正文脚本必须与前文完全一致（简体/繁体不得混用），逐字清除相反脚本字符。' : '';
       const landingPreserve = blueprint.mustHaveBeats.length > 0 ? '蓝图必含节拍（含关键词）不得在修订中丢失，缺失必须补写。' : '';
-      const shrinkGuardFix = `修订不得缩水：本轮正文字数必须 ≥ 原草稿的 85%（原草稿 ${draftCharCount} 字，下限 ${Math.round(draftCharCount * 0.85)} 字），只许修问题不许整段删减。`;
+      const shrinkGuardFix = `修订不得缩水：本轮正文字数必须 ≥ 原草稿的 ${Math.round((gateBound?.shrinkGuardFloor ?? 0.85) * 100)}%（原草稿 ${draftCharCount} 字，下限 ${Math.round(draftCharCount * (gateBound?.shrinkGuardFloor ?? 0.85))} 字），只许修问题不许整段删减。`;
       // D-A（DEC-2026-1122-03①）：few-shot 样本仅供腔调与尺度参照，prompt 层防逐字搬运（plagiarism 检查器零改动）；Task-04 起改引模块级常量（与 draft 侧对称共享文本）
       const fewShotGuard = fewShotBlock ? FEWSHOT_GUARD_TEXT : '';
       const taskInstruction = appendPositiveFixHint(

@@ -509,3 +509,35 @@ describe('L0 characterTruthPresent（续写质量批 C）', () => {
     expect(r.characterTruthPresent).toBe(true);
   });
 });
+
+describe('L0 门参数契约绑定（bound，L4-A）', () => {
+  it('绑定生效：bound.lengthBand=0.3 → length band=±30%；bound.wordDensityPerKilo=7 → density 阈值 7.0；bound 缺省 → 行为零变化（既有断言即锚）', () => {
+    const draft = '字'.repeat(1250); // target 1000 → 超出 20% 带但落在 30% 带内
+    const off = runL0Checks({ draft, targetChars: 1000, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches });
+    const offLen = off.checks.find((c) => c.name === 'length')!;
+    expect(offLen.pass).toBe(false);
+    expect(offLen.details).toContain('band=±200');
+    const on = runL0Checks({ draft, targetChars: 1000, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, bound: { styleDriftBand: 0.4, lengthBand: 0.3, wordDensityPerKilo: 6, shrinkGuardFloor: 0.85 } });
+    const onLen = on.checks.find((c) => c.name === 'length')!;
+    expect(onLen.pass).toBe(true);
+    expect(onLen.details).toContain('band=±300');
+    // density：FAIL_DRAFT density=0.5，阈值 6 与 7 均不过——断言 details 阈值文案随 bound 变化
+    const dOff = runL0Checks({ draft: WORD_DENSITY_FAIL_DRAFT, targetChars: 2000, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: WORD_DENSITY_LW });
+    expect(dOff.checks.find((c) => c.name === 'word_density')!.details).toContain('≥6.0');
+    const dOn = runL0Checks({ draft: WORD_DENSITY_FAIL_DRAFT, targetChars: 2000, prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, landingWords: WORD_DENSITY_LW, bound: { styleDriftBand: 0.4, lengthBand: 0.2, wordDensityPerKilo: 7, shrinkGuardFloor: 0.85 } });
+    expect(dOn.checks.find((c) => c.name === 'word_density')!.details).toContain('≥7.0');
+  });
+
+  it('独立红线恒赢：bound 四键全设时，replay_ngram 仍按 0.35、tail_replay 仍按 0.20、plagiarism 仍 15、echo 仍 20 判定', () => {
+    const bound = { styleDriftBand: 0.9, lengthBand: 0.5, wordDensityPerKilo: 0.1, shrinkGuardFloor: 0.1 };
+    const base = { prevTexts: [], blueprint: BP_EMPTY, continuity: { characters: [] }, cliches, bound };
+    const replay = runL0Checks({ ...base, draft: REPLAY_DRAFT, targetChars: 500, prevTexts: [REPLAY_PREV] });
+    expect(replay.checks.find((c) => c.name === 'replay_ngram')!.pass).toBe(false);
+    const tail = runL0Checks({ ...base, draft: TAIL_REPLAY_DRAFT, targetChars: 500, prevTexts: [TAIL_REPLAY_PREV] });
+    expect(tail.checks.find((c) => c.name === 'tail_replay')!.pass).toBe(false);
+    const plag = runL0Checks({ ...base, draft: PLAGIARISM_DRAFT, targetChars: 500, referenceTexts: [PLAGIARISM_REF] });
+    expect(plag.checks.find((c) => c.name === 'plagiarism_ngram')!.pass).toBe(false);
+    const echo = runL0Checks({ ...base, draft: ECHO_BAD_DRAFT, targetChars: 500, prevTexts: [ECHO_BAD_PREV] });
+    expect(echo.checks.find((c) => c.name === 'echo_20gram')!.pass).toBe(false);
+  });
+});

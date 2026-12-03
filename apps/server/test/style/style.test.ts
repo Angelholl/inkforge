@@ -96,3 +96,15 @@ describe('computeStyleMetrics', () => {
     expect(d.overBandItems).toBe(0);
   });
 });
+
+describe('driftOverBandItems 第三可选参 band（L4-A）', () => {
+  it('band=0.2 收紧超带项；缺省 0.4 行为不变（既有断言即锚）', () => {
+    const ref: StyleMetrics = { medianSentenceLen: 10, p90SentenceLen: 10, dialogueRatio: 0, uniqueCharRatio: 0 };
+    const draft = '甲乙丙丁戊己庚辛壬癸甲乙丙。'.repeat(20); // 20 句每句 13 字：|13-10|/10=0.3
+    const dflt = driftOverBandItems(draft, ref);
+    expect(dflt.overBandItems).toBe(0); // 0.3 ≤ 0.4 缺省带内（行为不变锚）
+    const tight = driftOverBandItems(draft, ref, 0.2);
+    expect(tight.overBandItems).toBe(2); // median+p90 均 0.3>0.2 超带
+    expect(tight.items[0].startsWith('句长中位数')).toBe(true);
+  });
+});

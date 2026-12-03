@@ -30,12 +30,13 @@ export function computeStyleMetrics(text: string): StyleMetrics {
 export function driftOverBandItems(
   draft: string,
   ref: StyleMetrics,
+  band = 0.4,
 ): { overBandItems: number; items: string[]; details: string } {
   const cur = computeStyleMetrics(draft);
   const items: string[] = [];
   const check = (name: string, c: number, b: number) => {
     if (typeof b !== 'number' || !Number.isFinite(b) || b === 0) return;
-    if (Math.abs(c - b) / b > 0.4) items.push(`${name}(cur=${c.toFixed(2)}, base=${b.toFixed(2)})`);
+    if (Math.abs(c - b) / b > band) items.push(`${name}(cur=${c.toFixed(2)}, base=${b.toFixed(2)})`);
   };
   check('句长中位数', cur.medianSentenceLen, ref.medianSentenceLen);
   check('句长p90', cur.p90SentenceLen, ref.p90SentenceLen);

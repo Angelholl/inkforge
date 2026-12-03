@@ -3,6 +3,7 @@ import { countChars, type ChapterBlueprint } from '@inkforge/shared';
 import { parseLandingWordsText } from './landing-words';
 import { checkScriptConsistency } from './scriptCheck';
 import { driftOverBandItems } from '../style/metrics';
+import type { BoundGateParams } from '../contract/bind';
 
 interface L0Check {
   name: 'length' | 'cliche' | 'replay_ngram' | 'plagiarism_ngram' | 'beat_coverage' | 'continuity_facts' | 'style_drift' | 'tail_replay' | 'echo_20gram' | 'script_consistency' | 'shrink_guard' | 'word_density' | 'intra_echo_20gram';
@@ -182,13 +183,15 @@ export function runL0Checks(input: {
   minCharsFloor?: number;
   cliches?: { hard: RegExp[]; soft: RegExp[] };
   landingWords?: LandingWords;
+  /** ④层门参数契约绑定（L4-A）：缺省 undefined=off 回落硬编码字面量（逐字节同现行）；独立红线四项不入此面 */
+  bound?: BoundGateParams;
 }): L0Report {
   const checks: L0Check[] = [];
   let softMajors = 0;
 
   // 1. length ±20%
   const charCount = countChars(input.draft);
-  const band = input.targetChars * 0.2;
+  const band = input.targetChars * (input.bound?.lengthBand ?? 0.2);
   const lengthPass = Math.abs(charCount - input.targetChars) <= band;
   checks.push({ name: 'length', pass: lengthPass, details: `charCount=${charCount} target=${input.targetChars} band=±${band}` });
 
@@ -297,9 +300,9 @@ export function runL0Checks(input: {
   // 5b. word_density（Task-03 DEC-2026-1201-01）：落地词表由「出现与否」升密度软门 ≥6.0/千字（OD-5 默认，阈值取原文低档）；不入 hardFail 名单
   if (!wordsEmpty) {
     const density = landingWordDensity(input.draft, lw!);
-    const dPass = density >= 6;
+    const dPass = density >= (input.bound?.wordDensityPerKilo ?? 6);
     if (!dPass) softMajors += 1;
-    checks.push({ name: 'word_density', pass: dPass, details: `density=${density.toFixed(1)}/千字（阈值 ≥6.0，词 ${lw!.h.length + lw!.l.length} 个）` });
+    checks.push({ name: 'word_density', pass: dPass, details: `density=${density.toFixed(1)}/千字（阈值 ≥${(input.bound?.wordDensityPerKilo ?? 6).toFixed(1)}，词 ${lw!.h.length + lw!.l.length} 个）` });
   }
 
   // 6. continuity_facts：deceased/absent 角色不得出现
@@ -319,7 +322,7 @@ export function runL0Checks(input: {
 
   // 7. style_drift（T32 接线；voiceRefMetrics 存在才启用）——Task-02 起接 metrics.ts 四指标版（补 p90），本地三指标副本删除
   if (input.voiceRefMetrics) {
-    const drift = driftOverBandItems(input.draft, input.voiceRefMetrics);
+    const drift = driftOverBandItems(input.draft, input.voiceRefMetrics, input.bound?.styleDriftBand);
     softMajors += drift.overBandItems;
     checks.push({ name: 'style_drift', pass: drift.overBandItems === 0, details: drift.details });
   }
