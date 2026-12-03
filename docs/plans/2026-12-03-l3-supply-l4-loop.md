@@ -912,3 +912,5 @@ app.get('/api/runs/:runId/attribution', async (req, reply) => {
 ## 修订记录（执行期续，主审留痕）
 
 - R4（2026-12-03 L4-A 验收期，主审裁三偏离采纳）：①bind.ts「零 catch」钉值修正为「catch 仅限 JSON.parse 一处」（计划自引 resolveChapterGuidance parse 先例，「零 catch」字面与「抛错转显式 skipped」不可兼得；实测 grep catch=1 于 parse 点）；②Task-A5 用例合计=8 it（bind 5+l0 2+style 1），卡面「≥9」系笔误以计划为准；③shadow 单开+契约缺席=静默占位不出 skipped 事件（guidance 影子先例同构：shadow 读数非条件真值消费；主 on 缺席仍显式 skip 事件）。终账 server 1002（994+8 只增）；defaults-pin 八锚联动+四独立红线锚未动；gate/polish diff 空。
+
+- R5（2026-12-03 L4-B 验收期，主审裁三偏离采纳）：①config.test +1 行 BUDGETS_REWRITE.memory:800 系 Task-B1 钉值联动必改（卡面「零既有测试改动」表述过严，以计划为准）；②it-5b 采 L4_MEM+SHADOW 双开形态（memShadowJson 门控在 l4MemShadow，单开主 flag 无读数键——留痕读数须影子在场）；③pickBudgetProfile 字面='draft8k'（计划文「8k」随现行 API）；draftTask 常量上提 draft/resume 双分支前（表达式逐字搬移，off 锚=管线 it-2 逐字节）。终账 server 1013（1002+11 只增）。
