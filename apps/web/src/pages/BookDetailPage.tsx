@@ -9,6 +9,7 @@ import SummaryConfirmDialog from '../components/SummaryConfirmDialog';
 import OutlineTreeSection from './OutlineTreeSection';
 import ForeshadowingsSection from './ForeshadowingsSection';
 import RunAsideCard from '../components/RunAsideCard';
+import BlindEvalSection from '../components/BlindEvalSection';
 import ProfileBindBar from '../components/ProfileBindBar';
 import { EmptyState } from '../components/EmptyState';
 import { Badge, Button, Chip } from '../components/ui';
@@ -1347,6 +1348,7 @@ export default function BookDetailPage() {
         </div>
         <aside className="space-y-4 lg:sticky lg:top-6">
           <RunAsideCard runs={book?.runs ?? []} bookId={bookId} />
+          <BlindEvalSection bookId={bookId} runs={book?.runs ?? []} />
         </aside>
       </div>
       {gen && summaryAnnotations && (

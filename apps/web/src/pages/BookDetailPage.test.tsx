@@ -1845,3 +1845,27 @@ describe('章节摘要展示面（T3-UI）', () => {
     expect(await screen.findByText('无摘要')).toBeTruthy();
   });
 });
+
+// L6-C 盲评分区挂载（折叠 Card 挂页面尾部；rail 零新增=App.test 既有 RailLink 断言即锚）
+describe('盲评分区挂载（L6-C）', () => {
+  it('盲评分区标题在场；展开前不拉 blind-evals 列表', async () => {
+    installFetchStub();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/books/b1']}>
+          <Routes>
+            <Route path="/books/:bookId" element={<BookDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const toggle = await screen.findByTestId('blind-eval-toggle');
+    expect(toggle.textContent).toContain('盲评（A/B 组一）');
+    // 折叠态（aria-expanded=false）不占列表、不发列表请求
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(calls.some((c) => c.url.includes('blind-evals'))).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.getByLabelText('盲评 run 甲')).toBeTruthy();
+  });
+});

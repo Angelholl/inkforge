@@ -1,5 +1,7 @@
 import type {
   BookDto,
+  BlindEvalDto,
+  BlindEvalListDto,
   DecisionDto,
   DecisionsDto,
   RefactorFlagsDto,
@@ -346,6 +348,12 @@ export const api = {
   getRefactorFlags: () => req<RefactorFlagsDto>('/api/refactor/flags'),
   // L4-C 归因报告（端点已存在，client 此前无消费方法）
   getAttribution: (runId: string) => req<{ enabled: boolean; report: string }>(`/api/runs/${runId}/attribution`),
+  // L6-C A/B 组一盲评载体：创建/列表（未评分行服务端 redactBlind 无 labelMap 键）/评分一次定稿（已评分 409）
+  createBlindEval: (bookId: string, body: { runAId: string; runBId: string; chapterNo: number }) =>
+    req<BlindEvalDto>(`/api/books/${bookId}/blind-evals`, { method: 'POST', body: JSON.stringify(body) }),
+  listBlindEvals: (bookId: string) => req<BlindEvalListDto>(`/api/books/${bookId}/blind-evals`),
+  postBlindScores: (id: string, body: { 甲: { overall: number; note?: string }; 乙: { overall: number; note?: string } }) =>
+    req<BlindEvalDto>(`/api/blind-evals/${id}/scores`, { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export function runEventsUrl(runId: string): string {

@@ -470,3 +470,14 @@ export const decisionPostSchema = z.object({
   choice: z.enum(['keep_minimal', 'switch_profile']),
   note: z.string().max(500).optional(),
 });
+
+// L6-C 盲评载体（蓝图 :71-73）：创建两 run+章号；评分甲乙两栏各 1-10 整数+备注 ≤300
+export const blindEvalCreateSchema = z.object({
+  runAId: z.string(),
+  runBId: z.string(),
+  chapterNo: z.number().int().positive(),
+});
+export const blindScoreSchema = z.object({
+  甲: z.object({ overall: z.number().int().min(1).max(10), note: z.string().max(300).optional() }),
+  乙: z.object({ overall: z.number().int().min(1).max(10), note: z.string().max(300).optional() }),
+});

@@ -14,6 +14,8 @@ import * as chaptersRepo from '../db/repositories/chapters';
 import * as continuityRepo from '../db/repositories/continuity';
 import * as runsRepo from '../db/repositories/runs';
 import * as decisionsRepo from '../db/repositories/decisions';
+import * as blindEvalRepo from '../db/repositories/blindEval';
+import { RULER_VERSION, type BlindScores } from '../db/repositories/blindEval';
 import * as contractsRepo from '../db/repositories/contracts';
 import { collectContractSources } from '../contract/collect';
 import { compileContract } from '../contract/compile';
@@ -27,7 +29,7 @@ import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
 import { listAttributionByRun, renderAttributionReport } from '../quality/attribution';
-import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, decisionPostSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, blindEvalCreateSchema, blindScoreSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, decisionPostSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
@@ -991,6 +993,51 @@ ${repairPrompt(first.errors)}`))).text,
   app.get('/api/refactor/flags', async () => {
     // ⑥层 flag 观测面（只读非控制）：16 布尔 config 直读，无写回端点
     return { flags: { l1Contract: config.refactor.l1Contract, l1ContractShadow: config.refactor.l1ContractShadow, wdigest: config.wdigest, l2Operator: config.l2Operator, l2OperatorShadow: config.l2OperatorShadow, l3Supply: config.l3Supply, l3SupplyShadow: config.l3SupplyShadow, l4GateBind: config.l4GateBind, l4GateBindShadow: config.l4GateBindShadow, l4Mem: config.l4Mem, l4MemShadow: config.l4MemShadow, l4Telem: config.l4Telem, l5QcReal: config.l5QcReal, l5QcRealShadow: config.l5QcRealShadow, l5Triage: config.l5Triage, l5TriageShadow: config.l5TriageShadow } };
+  });
+
+  // L6-C 盲评 redactBlind：未评分（scores undefined）→ 剔除 labelMap 键（字段级剔除非置 null，D-7）；已评分 → 保留揭示
+  function redactBlind(row: ReturnType<typeof blindEvalRepo.getBlindEval> & object): ReturnType<typeof blindEvalRepo.getBlindEval> {
+    if (!row || row.scores === undefined) {
+      const { labelMap: _labelMap, ...rest } = row as Record<string, unknown>;
+      void _labelMap;
+      return rest as typeof row;
+    }
+    return row;
+  }
+
+  app.post('/api/books/:bookId/blind-evals', async (req, reply) => {
+    // ⑥层 A/B 组一盲评载体（蓝图 :71-73 同交互比生成）：label_map 服务端随机，未评分读面不回传（防泄盲 D-7）
+    const { bookId } = req.params as { bookId: string };
+    if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
+    const body = parseBody(reply, blindEvalCreateSchema, req.body);
+    if (!body) return;
+    for (const rid of [body.runAId, body.runBId]) {
+      const r = runsRepo.getRun(db, rid);
+      if (!r || r.bookId !== bookId) return reply.code(400).send({ error: 'run 不属于该书' });
+      if (r.status !== 'done') return reply.code(400).send({ error: `run ${rid.slice(0, 8)} 未完成（${r.status}）` });
+      if (r.chapterScope.from > body.chapterNo || r.chapterScope.to < body.chapterNo) return reply.code(400).send({ error: '章号不在 run 范围' });
+    }
+    if (body.runAId === body.runBId) return reply.code(400).send({ error: '两 run 不得相同' });
+    return reply.code(201).send(redactBlind(blindEvalRepo.createBlindEval(db, { bookId, ...body })));
+  });
+  app.get('/api/books/:bookId/blind-evals', async (req, reply) => {
+    const { bookId } = req.params as { bookId: string };
+    if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ evals: blindEvalRepo.listBlindEvalsByBook(db, bookId).map(redactBlind) });
+  });
+  app.post('/api/blind-evals/:id/scores', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = parseBody(reply, blindScoreSchema, req.body);
+    if (!body) return;
+    try {
+      const scores: BlindScores = { ...body, rulerVersion: RULER_VERSION }; // 尺子版本钉死 blind-r1（章程 §2:24）
+      const row = blindEvalRepo.recordBlindScores(db, id, scores);
+      return reply.send({ ...row, labelMap: row.labelMap }); // 评分后揭示
+    } catch (e) {
+      if (String((e as Error).message).includes('已评分')) return reply.code(409).send({ error: '该盲评已评分' });
+      if (String((e as Error).message).includes('不存在')) return reply.code(404).send({ error: 'not found' });
+      throw e;
+    }
   });
 
   // 批量校对（B10）：kind='polish' run，队列按 kind 分支走三 pass 校对管线

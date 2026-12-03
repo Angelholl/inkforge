@@ -768,3 +768,28 @@ export interface RefactorFlagsDto {
     l5TriageShadow: boolean;
   };
 }
+
+// L6-C 盲评载体 DTO（字段与仓储行/端点返回逐键同；labelMap? 可选=未评分读面字段级剔除缺键，D-7）
+export interface BlindScoreSideDto {
+  overall: number;
+  note?: string;
+}
+export interface BlindScoresDto {
+  甲: BlindScoreSideDto;
+  乙: BlindScoreSideDto;
+  rulerVersion: string;
+}
+export interface BlindEvalDto {
+  id: string;
+  bookId: string;
+  chapterNo: number;
+  runAId: string;
+  runBId: string;
+  labelMap?: { 甲: 'a' | 'b' };
+  scores?: BlindScoresDto;
+  createdAt: string;
+  scoredAt?: string;
+}
+export interface BlindEvalListDto {
+  evals: BlindEvalDto[];
+}
