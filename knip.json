@@ -10,7 +10,8 @@
         "scripts/**/*.{mjs,ts}",
         "src/worker/main.ts",
         "src/style/cli.ts",
-        "test/worker/fixtures/worker-plain.mjs"
+        "test/worker/fixtures/worker-plain.mjs",
+        "test/db/fixtures/migrate-child.ts"
       ]
     },
     "apps/desktop": {
