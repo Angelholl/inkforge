@@ -9,6 +9,7 @@ import { setBookStyleProfile } from '../../src/db/repositories/books';
 import { collectContractSources } from '../../src/contract/collect';
 import { compileContract } from '../../src/contract/compile';
 import { ensureContractVersion } from '../../src/db/repositories/contracts';
+import { appendReconcileLog } from '../../src/db/repositories/reconcile';
 import { createDefaultMockProvider } from '../../src/llm/mock';
 import { STYLE_DIMENSIONS } from '@inkforge/shared';
 
@@ -128,5 +129,51 @@ describe('契约查询面三端点', () => {
     body = res.json() as { hash: string; status: string; reason?: string };
     expect(body.status).toBe('drift');
     expect(body.reason).toContain('style');
+  });
+
+  // G1 硬前置对账卡（DEC-2026-1205-01②）：连续零漂移天数聚合只读端点。
+  // buildApp 常驻 queue loop 首 tick 已落 UTC 今日 daily 行（生产接线现场实证，空库读数全零）。
+  // 用例按文件序执行共享本库——插入序列即最终态剧本；日界用 UTC 与模块 todayUtc 同基。
+  describe('GET /api/reconcile/daily（G1③ 读数面）', () => {
+    const utcToday = new Date().toISOString().slice(0, 10);
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    const insertDaily = (d: string, driftCount: number) =>
+      appendReconcileLog(db, { type: 'daily', runsCount: 0, snapshotCount: 0, versionCount: 0, missingCount: 0, driftCount, sampleTotal: 5, sampleOk: 5 - driftCount, day: d });
+
+    it('启动接线落行：queue loop tick 已驱动 daily 对账，UTC 今日恰一行全零 → streak=1', async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/reconcile/daily' });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { days: Array<{ day: string; driftCount: number }>; consecutiveZeroDriftDays: number };
+      expect(body.days).toHaveLength(1); // 日锚+节流：多 tick 只落一行
+      expect(body.days[0]!.day).toBe(utcToday);
+      expect(body.days[0]!.driftCount).toBe(0);
+      expect(body.consecutiveZeroDriftDays).toBe(1);
+    });
+
+    it('断日破链：D-6/D-5 全零+D-3 全零，今日→D-3 间隔 2 天 → streak=1', async () => {
+      insertDaily(day(6), 0);
+      insertDaily(day(5), 0); // D-4 留空 = 断日
+      insertDaily(day(3), 0);
+      const res = await app.inject({ method: 'GET', url: '/api/reconcile/daily' });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { days: Array<{ day: string; driftCount: number }>; consecutiveZeroDriftDays: number };
+      expect(body.days.map((r) => r.day)).toEqual([utcToday, day(3), day(5), day(6)]); // DESC
+      expect(body.consecutiveZeroDriftDays).toBe(1); // 今日行下望 D-4 无行即止
+    });
+
+    it('全零生长：补 D-2/D-1 连上今日 → streak=4（今日→D-1→D-2→D-3，断日 D-4 止）', async () => {
+      insertDaily(day(2), 0);
+      insertDaily(day(1), 0);
+      const res = await app.inject({ method: 'GET', url: '/api/reconcile/daily' });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as { consecutiveZeroDriftDays: number }).consecutiveZeroDriftDays).toBe(4);
+    });
+
+    it('最新日漂移：明日行 drift=2 入表成最新 → streak=0（当日读数须零漂移）', async () => {
+      insertDaily(day(-1), 2);
+      const res = await app.inject({ method: 'GET', url: '/api/reconcile/daily' });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as { consecutiveZeroDriftDays: number }).consecutiveZeroDriftDays).toBe(0);
+    });
   });
 });

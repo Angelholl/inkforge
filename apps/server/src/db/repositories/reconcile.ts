@@ -54,6 +54,33 @@ export function getLastDailyReconcileDay(db: Database): string | undefined {
   return row?.day;
 }
 
+/** G1③ 读数面（DEC-2026-1205-01②）：daily 行倒序（≤60 天窗口）+ 连续零漂移天数聚合。 */
+export interface DailyReconcileRow {
+  day: string;
+  driftCount: number;
+  sampleOk: number;
+  sampleTotal: number;
+}
+
+export function listDailyReconcileRows(db: Database): DailyReconcileRow[] {
+  return db
+    .prepare("SELECT day, drift_count AS driftCount, sample_ok AS sampleOk, sample_total AS sampleTotal FROM reconcile_log WHERE type='daily' ORDER BY day DESC LIMIT 60")
+    .all() as DailyReconcileRow[];
+}
+
+/** 零漂移判定=drift_count 字段为 0（不扩抽样口径）；自最新行倒数，断日破链、最新日漂移即 0。 */
+export function computeZeroDriftStreak(rows: DailyReconcileRow[]): number {
+  let streak = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]!.driftCount !== 0) break;
+    if (i > 0 && dayGapDays(rows[i - 1]!.day, rows[i]!.day) !== 1) break; // DESC 序列：相邻两行须恰差一天
+    streak++;
+  }
+  return streak;
+}
+
+const dayGapDays = (newer: string, older: string): number => Math.round((Date.parse(`${newer}T00:00:00Z`) - Date.parse(`${older}T00:00:00Z`)) / 86_400_000);
+
 export function appendReconcileLog(
   db: Database,
   input: { type: 'daily' | 'run_tail'; runId?: string; runsCount: number; snapshotCount: number; versionCount: number; missingCount: number; driftCount: number; sampleTotal: number; sampleOk: number; day: string },

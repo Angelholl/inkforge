@@ -17,6 +17,7 @@ import * as decisionsRepo from '../db/repositories/decisions';
 import * as blindEvalRepo from '../db/repositories/blindEval';
 import { RULER_VERSION, type BlindScores } from '../db/repositories/blindEval';
 import * as contractsRepo from '../db/repositories/contracts';
+import * as reconcileRepo from '../db/repositories/reconcile';
 import { collectContractSources } from '../contract/collect';
 import { compileContract } from '../contract/compile';
 import * as outlineRepo from '../db/repositories/outline';
@@ -961,6 +962,13 @@ ${repairPrompt(first.errors)}`))).text,
     } catch (e) {
       return reply.send({ hash, status: 'drift', reason: (e as Error).message });
     }
+  });
+
+  app.get('/api/reconcile/daily', async (_req, reply) => {
+    // G1 硬前置对账卡（DEC-2026-1205-01②）：daily 读数聚合只读面，供 G1③「零漂移连续 3 天」门取数。
+    // 纯查询零写库；streak=自最新 daily 行倒数的连续无漂移天数（断日破链、drift_count≠0 即止）。
+    const days = reconcileRepo.listDailyReconcileRows(db);
+    reply.send({ days, consecutiveZeroDriftDays: reconcileRepo.computeZeroDriftStreak(days) });
   });
 
   app.get('/api/runs/:runId/attribution', async (req, reply) => {

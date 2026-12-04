@@ -244,4 +244,18 @@ COMMENT: 恒定 blocker`;
     await pollRun(run.id, ['done'], 30000);
     expect(getChapter(db, bookId, 3)!.status).toBe('done');
   }, 60000);
+
+  it('场景五（G1 对账卡接线钉）：loop tick 驱动 daily 对账落行=恰一行 + 合成 run 尾钩子落行', async () => {
+    // 授权条款 8「隔离库合成 run 验证定时器与读数形态」的套件内实证：
+    // 前序场景的 loop tick 已触发 maybeRunDailyReconcile（day UNIQUE→恰一行）；
+    // 场景一全 mock run done→run_tail 钩子落行。本用例只读断言，不新起写入。
+    await new Promise((r) => setTimeout(r, 900)); // 保证至少一个完整 loop 迭代（含 sleep(500)）已收尾
+    const daily = db.prepare("SELECT day, drift_count AS driftCount FROM reconcile_log WHERE type='daily' ORDER BY day DESC").all() as Array<{ day: string; driftCount: number }>;
+    expect(daily).toHaveLength(1); // 日锚+节流：多 tick 只落一行（空库读数 drift=0）
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    expect(daily[0]!.day).toBe(todayUtc);
+    expect(daily[0]!.driftCount).toBe(0);
+    const tail = (db.prepare("SELECT COUNT(*) AS n FROM reconcile_log WHERE type='run_tail'").get() as { n: number }).n;
+    expect(tail).toBeGreaterThanOrEqual(1); // 合成 run 走完管线，尾钩子读数行在场
+  });
 });

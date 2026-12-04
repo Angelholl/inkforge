@@ -1266,3 +1266,27 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **升级挂账（呈 owner）：** ①**migrate 对已迁移库二次启动 fatal（duplicate column 'outline'）**——L5-C 双进程竞态同根因，疑某迁移加列缺幂等守卫，常规 dev 重启路径待复核，建议实测阶段第一优先排查；②deadcode knip oxc-parser 内存崩溃（环境，基线同崩）；③web-gui-tester/lessons skill 执行环境不可用→CDP/playwright 黑盒替代（工具通道事实）。
 
 **开放（全等 owner）：** 28 commits 积存（79f7de6..317874c）push+实测拍板（发版门 DEC-2026-1203-06：全部落地实测后才发版——**施工侧现已全落地，实测阶段条件成立**）；G1 门动作/G2 盲评（A/B 组一载体已备）/资产类三项；L1 二阶段 worldview 摘要化另起。
+
+## DEC-2026-1205-01 面板拍板：OPEN-1/2+OPEN-7 追认、G1 对账卡执行、资产包延后 G2（2026-12-05）
+
+**拍板（AskUserQuestion 四问，全选推荐项）：**
+① OPEN-1/2 代裁照单追认（三轮=记忆窗口 maxRounds 2；continuity 按蓝图退预装）。
+② G1 硬前置对账卡→现在排卡执行（范围=DEC-2026-1203-01 挂账原文：定时对账任务+快照幂等锚/崩溃窗口容忍；主审亲执；「G1③ 计时自 owner 实跑起」授权条款不变）。
+③ 资产三件（landing-words 删减/感叹号特征标/阿美主档补蒸）→G2 读数完成后动，对照基线保持干净。
+④ OPEN-7 照单追认（worldview_profiles 孤儿清理已并入 L6-A Task-A4 并验收）。
+
+**顺带销陈旧：** 章程 §2 边界句已由 DEC-2026-1203-02 修正文版裁决落地，L1 批记忆中「呈 owner 裁」字样系陈旧；升级挂账①（migrate TOCTOU）已修于 68a4e4d。
+
+**待面板（下批）：** OPEN-6 ⑥层 v2、毛颖迭代路线 P0-P3 处置、deadcode knip 崩溃对策、装机覆盖时机。
+
+**执行留痕（DEC-2026-1205-01② G1 对账卡，12-05 主审亲执）：** 调研坐实定时任务/日锚+节流/reconcile_log 持久化/幂等锚/崩溃窗口容忍/drift 恒 200 查询面均已在场（queue loop tick 驱动），本卡新增=连续零漂移聚合只读端点 GET /api/reconcile/daily（days DESC ≤60 天+consecutiveZeroDriftDays；零漂移判定取 drift_count 字段值，断日破链、最新日漂移即止）+仓储聚合函数。测试：contracts 查询面新四用例先红后绿（红态=路由未建 404），queue 场景五接线钉首跑绿（buildApp 常驻 loop 落 UTC 今日行+合成 run 尾钩子行在场=授权条款 8 的套件内实证）。隔离库演练读数：首跑 inserted→同日双跑 duplicate（幂等锚）/节流窗无落行、连续三天全零 streak=3、最新日漂移即归零。G1③ 计时起点仍=owner 实跑。
+
+## DEC-2026-1205-02 面板拍板第二批：⑥层 v2 延后、毛颖路线销账、deadcode 插空小卡、装机挂发版（2026-12-05）
+
+**拍板（AskUserQuestion 四问，全选推荐项；第一批=DEC-2026-1205-01）：**
+① OPEN-6（简报分层+融合门行级静默记账=⑥层 v2）→G2 读数完成后再动，避免污染归因。
+② 毛颖迭代路线 P0-P3→确认已被重构总蓝图吸收，销账不另执行。
+③ deadcode knip oxc-parser 崩溃→插空小卡排查（诊断能否降配跑通；坐实环境死则转手工抽样门禁）。
+④ 装机覆盖 D:/inkforge→挂到发版后随新安装包自然销，实测载体=dev+隔离库。
+
+**执行队列：** G1 硬前置对账卡（DEC-2026-1205-01②已批，主审亲执）→deadcode 插空小卡；均不碰发版门与资产基线。
