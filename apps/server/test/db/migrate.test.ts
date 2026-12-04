@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../../src/db/open';
 import { migrate } from '../../src/db/migrate';
@@ -26,6 +28,45 @@ describe('migrate', () => {
     db2.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it('三进程真并发首迁（TOCTOU 竞态）→ 全部跑完互不炸，user_version 一致且 schema 完整', async () => {
+    // 回归（2026-12-05 实测第一优先挂账，两执行器独立撞到 duplicate column 'outline'）：
+    // migrate() 的版本门是跨进程 check-then-act——各子进程在任何人提交前都读到旧 user_version，
+    // 然后一起重放文件流；带守卫的文件 no-op 幸存，裸 ALTER（0004 outline）让后到者 fatal。
+    // 修复 = 每文件写锁下重读版本、已应用的跳过。竞态窗口经 GATE_DELAY_MS 测试缝确定性打开。
+    const dir = tmpDir();
+    const dbPath = path.join(dir, 'inkforge.db');
+    openDb(dbPath).close(); // 先建空库（WAL），子进程不再争 journal_mode 写 pragma
+    const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'migrate-child.ts');
+    const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const spawnChild = () =>
+      spawn(process.execPath, ['--import', 'tsx', fixture, dbPath], {
+        cwd: serverRoot,
+        env: { ...process.env, INKFORGE_MIGRATE_GATE_DELAY_MS: '400' },
+        stdio: 'pipe',
+      });
+    const collect = (c: ReturnType<typeof spawnChild>) =>
+      new Promise<{ code: number | null; out: string }>((resolve) => {
+        let out = '';
+        c.stdout?.on('data', (d) => (out += d));
+        c.stderr?.on('data', (d) => (out += d));
+        c.on('exit', (code) => resolve({ code, out }));
+      });
+    const p1 = spawnChild();
+    await new Promise((r) => setTimeout(r, 120));
+    const p2 = spawnChild();
+    await new Promise((r) => setTimeout(r, 120));
+    const p3 = spawnChild();
+    const results = await Promise.all([collect(p1), collect(p2), collect(p3)]);
+    for (const r of results) {
+      expect(r.code, `子进程炸了: ${r.out.trim().split('\n').slice(-3).join(' | ')}`).toBe(0);
+    }
+    const db = openDb(dbPath);
+    expect(db.pragma('user_version', { simple: true })).toBe(23);
+    expect(db.prepare("SELECT name FROM pragma_table_info('books') WHERE name = 'outline'").all()).toHaveLength(1);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 30_000);
 
   it('0003 索引 + 0004 outline 列：user_version=13 且迁移物在场；user_version=2 旧库升级数据 intact', () => {
     const dir = tmpDir();
