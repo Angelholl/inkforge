@@ -26,7 +26,7 @@ export interface LlmProvider {
 export class ProviderError extends Error {
   constructor(
     message: string,
-    public readonly kind: 'timeout' | 'http_500' | 'http_429' | 'http_529' | 'network' | 'other',
+    public readonly kind: 'timeout' | 'http_500' | 'http_429' | 'http_529' | 'network' | 'stream_interrupted' | 'other',
     public readonly status?: number,
   ) {
     super(message);

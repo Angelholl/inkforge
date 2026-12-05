@@ -1,15 +1,16 @@
 import { ProviderError, type CompletionRequest, type CompletionResult, type LlmProvider } from './types';
+import { isFastFailNetworkError, isFastFailStatus, isTransientStatus, withRetry } from './retry';
 import type { ProviderConfig } from '../config';
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-const RETRYABLE = new Set([429, 500, 502, 503, 504, 529]);
-const MAX_RETRIES = 2;
 
 /** stop_reason（Anthropic 词汇）归一为管线判定词汇：max_tokens → length（stitch 回路判定依赖，Card-06）。 */
 function normalizeFinishReason(stopReason: string | null | undefined): string {
   if (stopReason === 'max_tokens') return 'length';
   return stopReason ?? '';
+}
+
+/** redirect:'error' 的 undici 拒绝跟随错误（cause.message='unexpected redirect'，无 cause.code）→ 快速失败。 */
+function isRedirectRejection(e: unknown): boolean {
+  return (e as { cause?: { message?: unknown } } | null | undefined)?.cause?.message === 'unexpected redirect';
 }
 
 /** Strata 直连（Anthropic Messages 协议，DEC-2026-1111-03）。 */
@@ -41,34 +42,53 @@ export function createAnthropicProvider(cfg: ProviderConfig): LlmProvider {
       },
       body: JSON.stringify(body),
       signal,
+      redirect: 'error', // 钉死：拒绝跟随，key 不跨源重放
     });
   }
 
   async function complete(req: CompletionRequest): Promise<CompletionResult> {
     const signal = AbortSignal.any([req.signal ?? AbortSignal.timeout(2 ** 30), AbortSignal.timeout(req.timeoutMs)]);
-    let lastError: Error = new ProviderError('unreachable', 'other');
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      if (signal.aborted) throw makeAbort();
-      try {
-        const resp = await rawRequest(req, signal);
-        if (resp.ok) {
-          return req.onDelta ? await consumeStream(resp, req) : await consumeJson(resp);
+    // S0-B：流式首增量跟踪——首增量已下发再中断，重试=文本重复，改为显式 stream_interrupted 失败
+    let deltaSent = false;
+    const streamReq: CompletionRequest = req.onDelta
+      ? { ...req, onDelta: (t) => { deltaSent = true; req.onDelta!(t); } }
+      : req;
+    try {
+      return await withRetry(async () => {
+        if (signal.aborted) throw makeAbort();
+        try {
+          const resp = await rawRequest(req, signal);
+          if (resp.ok) {
+            return streamReq.onDelta ? await consumeStream(resp, streamReq) : await consumeJson(resp);
+          }
+          if (!isTransientStatus(resp.status)) {
+            const text = await resp.text().catch(() => '');
+            throw new ProviderError(`anthropic http ${resp.status}: ${text.slice(0, 200)}`, 'other', resp.status);
+          }
+          throw new ProviderError(`anthropic http ${resp.status}`, 'http_500', resp.status);
+        } catch (e) {
+          if (e instanceof ProviderError) throw e;
+          if ((e as Error).name === 'AbortError' || (e as Error).name === 'TimeoutError') throw makeAbort(e as Error);
+          throw e;
         }
-        if (!RETRYABLE.has(resp.status)) {
-          const text = await resp.text().catch(() => '');
-          throw new ProviderError(`anthropic http ${resp.status}: ${text.slice(0, 200)}`, 'other', resp.status);
-        }
-        lastError = new ProviderError(`anthropic http ${resp.status}`, 'http_500', resp.status);
-      } catch (e) {
-        if (e instanceof ProviderError && e.kind === 'other') throw e;
-        if ((e as Error).name === 'AbortError' || (e as Error).name === 'TimeoutError') throw makeAbort(e as Error);
-        lastError = e as Error;
-      }
-      if (attempt < MAX_RETRIES) {
-        await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 250));
-      }
+      }, (e) => {
+        if ((e as Error).name === 'AbortError' || (e as Error).name === 'TimeoutError') return false;
+        if (e instanceof ProviderError && e.status !== undefined && isFastFailStatus(e.status)) return false;
+        if (isFastFailNetworkError(e)) return false;
+        if (e instanceof ProviderError && e.kind === 'stream_interrupted') return false;
+        if (deltaSent) return false; // 流式首增量后任何失败都不重试（重试=文本重复）
+        if (isRedirectRejection(e)) return false; // redirect:'error' 拒绝跟随 → 不重试（key 不跨源重放）
+        return true;
+      });
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      if ((e as Error).name === 'AbortError' || (e as Error).name === 'TimeoutError') throw makeAbort(e as Error);
+      if (deltaSent) throw new ProviderError('流式首增量后失败，不自动重试', 'stream_interrupted');
+      // undici 网络层失败只给笼统 "fetch failed"，把底层 cause（如 ECONNREFUSED）并入 message 才可定位（routes /api/settings/test 依赖）
+      const cause = (e as { cause?: { code?: string; message?: string } } | null | undefined)?.cause;
+      const detail = cause?.code ?? cause?.message;
+      throw new ProviderError(`anthropic network error: ${(e as Error).message}${detail ? `（${detail}）` : ''}`, 'network');
     }
-    throw lastError;
   }
 
   return { complete };
@@ -135,6 +155,9 @@ async function consumeStream(resp: Response, req: CompletionRequest): Promise<Co
       const d = JSON.parse(evt.data) as { delta?: { stop_reason?: string }; usage?: { output_tokens?: number } };
       completionTokens = d.usage?.output_tokens ?? completionTokens;
       finishReason = normalizeFinishReason(d.delta?.stop_reason) || finishReason;
+    } else if (evt.event === 'error') {
+      // S0-B：SSE error 事件显式失败（现状被忽略=截断文本可当成功，critic 风险 #8）
+      throw new ProviderError('SSE error 事件：' + evt.data.slice(0, 200), 'stream_interrupted');
     } else if (evt.event === 'message_stop') {
       break;
     }

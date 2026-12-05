@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAnthropicProvider } from '../../src/llm/anthropic';
-import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
+import { ProviderError, type CompletionRequest, type LlmProvider } from '../../src/llm/types';
 import type { ProviderConfig } from '../../src/config';
 
 const cfg: ProviderConfig = {
@@ -206,5 +206,128 @@ describe('anthropic provider', () => {
     const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
     const r = await p.complete(baseReq({ onDelta: () => {} }));
     expect(r.finishReason).toBe('length');
+  });
+
+  // ===== S0-B：协议无关重试/错误分类 + 流式失败语义 + redirect 策略 =====
+
+  it('S0-B retry：401 → 不重试，一次请求即抛 ProviderError status 401', async () => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.statusCode = 401;
+      res.end('unauthorized');
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toMatchObject({ name: 'ProviderError', status: 401 });
+    expect(count).toBe(1);
+  });
+
+  it('S0-B retry：403 → 不重试', async () => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.statusCode = 403;
+      res.end('forbidden');
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toMatchObject({ name: 'ProviderError', status: 403 });
+    expect(count).toBe(1);
+  });
+
+  it('S0-B retry：连接拒绝（server 未启动端口）→ 不重试，ProviderError kind network', async () => {
+    // 起一个 server 拿到端口后立即关闭 → 该端口无监听（连接拒绝）
+    const dead = await startServer(() => {});
+    await new Promise<void>((r) => servers[0]!.close(() => r()));
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${dead}/v1` });
+    await expect(p.complete(baseReq())).rejects.toSatisfy((e: ProviderError) => {
+      expect(e).toBeInstanceOf(ProviderError);
+      expect(e.kind).toBe('network');
+      return true;
+    });
+  });
+
+  it.each([429, 500, 502, 503, 504, 529])('S0-B retry：%i → 重试至 3 次后抛', async (status) => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.statusCode = status;
+      res.end('err');
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toBeInstanceOf(ProviderError);
+    expect(count).toBe(3);
+  });
+
+  it('S0-B 流式：首个 delta 下发后连接中断 → 不重试，ProviderError kind stream_interrupted', async () => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.setHeader('content-type', 'text/event-stream');
+      res.write('event: message_start\ndata: {"type":"message_start","message":{"id":"m","role":"assistant","usage":{"input_tokens":1}}}\n\n');
+      res.write('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你"}}\n\n');
+      setTimeout(() => res.destroy(), 20);
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq({ onDelta: () => {} }))).rejects.toSatisfy((e: ProviderError) => {
+      expect(e).toBeInstanceOf(ProviderError);
+      expect(e.kind).toBe('stream_interrupted');
+      return true;
+    });
+    expect(count).toBe(1);
+  });
+
+  it('S0-B 流式：SSE error 事件 → 显式失败 kind stream_interrupted（message 含 overloaded）', async () => {
+    const port = await startServer((_req, res) => {
+      res.setHeader('content-type', 'text/event-stream');
+      res.write('event: message_start\ndata: {"type":"message_start","message":{"id":"m","role":"assistant","usage":{"input_tokens":1}}}\n\n');
+      res.write('event: error\ndata: {"type":"error","error":{"message":"overloaded"}}\n\n');
+      res.end();
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq({ onDelta: () => {} }))).rejects.toSatisfy((e: ProviderError) => {
+      expect(e).toBeInstanceOf(ProviderError);
+      expect(e.kind).toBe('stream_interrupted');
+      expect(e.message).toContain('overloaded');
+      return true;
+    });
+  });
+
+  it('S0-B 流式：首增量前失败（无 delta）→ 沿旧语义整次重试，count===2 成功', async () => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      if (count === 1) {
+        res.destroy();
+        return;
+      }
+      res.setHeader('content-type', 'text/event-stream');
+      res.write('event: message_start\ndata: {"type":"message_start","message":{"id":"m","role":"assistant","usage":{"input_tokens":1}}}\n\n');
+      res.write('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好"}}\n\n');
+      res.write('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}\n\n');
+      res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      res.end();
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    const r = await p.complete(baseReq({ onDelta: () => {} }));
+    expect(r.text).toBe('好');
+    expect(count).toBe(2);
+  });
+
+  it('S0-B redirect：非流式 302 → fetch 拒绝跟随，请求计数===1', async () => {
+    let count = 0;
+    const port = await startServer((req, res) => {
+      count++;
+      if (count === 1) {
+        res.statusCode = 302;
+        res.setHeader('location', `http://127.0.0.1:${(req.socket.localPort)}${req.url}`);
+        res.end();
+      } else {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(CANNED));
+      }
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toBeInstanceOf(ProviderError);
+    expect(count).toBe(1);
   });
 });
