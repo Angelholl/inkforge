@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { StepName } from '@inkforge/shared';
 import { readSettingsFile } from './settings';
+import { readProvidersFile, migrateLegacyToProviders, deriveLegacyProviders } from './llm/providers-file';
+import type { ProvidersFile } from './llm/providers-file';
 
 export type RoleName = 'planner' | 'drafter' | 'qc' | 'rewriter' | 'summarizer' | 'refiner';
 
@@ -92,6 +94,8 @@ export interface AppConfig {
   mock: boolean;
   providers: { local: ProviderConfig; cloud?: ProviderConfig };
   roles: Record<RoleName, { provider: 'local' | 'cloud'; model: string }>;
+  /** S1-A：profile 真值源（providers.json 解析/迁移产物）；providers/roles 为其兼容桥投影。 */
+  llm: ProvidersFile;
   budgets: {
     draft: DraftBudgets;
     draftDigest: DraftBudgets; // L1 二阶段 #1（WDIGEST）摘要重排档：仅 worldview/task/blueprint 三键改动
@@ -123,15 +127,16 @@ export interface AppConfig {
 }
 
 const envSchema = z.object({
-  STRATA_BASE_URL: z.string().min(1),
-  STRATA_API_KEY: z.string().min(1),
-  STRATA_MODEL: z.string().min(1),
+  // S1-A：STRATA_*/CLOUD_* 改 optional——缺值不再抛错（零 profile 可启动）；env 兜底仅活在 providers.json 迁移瞬间
+  STRATA_BASE_URL: z.string().min(1).optional(),
+  STRATA_API_KEY: z.string().min(1).optional(),
+  STRATA_MODEL: z.string().min(1).optional(),
   INKFORGE_PORT: z.coerce.number().int().positive().default(8787),
   INKFORGE_DATA_DIR: z.string().default('data'),
   INKFORGE_MOCK: z.string().default('0'),
-  INKFORGE_CLOUD_BASE_URL: z.string().default(''),
-  INKFORGE_CLOUD_API_KEY: z.string().default(''),
-  INKFORGE_CLOUD_MODEL: z.string().default(''),
+  INKFORGE_CLOUD_BASE_URL: z.string().optional(),
+  INKFORGE_CLOUD_API_KEY: z.string().optional(),
+  INKFORGE_CLOUD_MODEL: z.string().optional(),
   INKFORGE_ROLE_PLANNER: z.enum(['local', 'cloud']).default('local'),
   INKFORGE_ROLE_DRAFTER: z.enum(['local', 'cloud']).default('local'),
   INKFORGE_ROLE_QC: z.enum(['local', 'cloud']).default('local'),
@@ -241,19 +246,24 @@ export function pickBudgetProfile(contextWindow: number): 'draft' | 'draft8k' {
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   const merged = { ...env, ...readSettingsFile() };
   const e = envSchema.parse(merged);
-  const local: ProviderConfig = {
+  // S1-A：providers.json 为解析新真值（文件压过 env，DEC-2026-1112-02）；缺失时迁移一次（env STRATA_* 兜底仅活在迁移瞬间）
+  const existingPf = readProvidersFile();
+  const pf = existingPf ?? migrateLegacyToProviders(env).file;
+  const migrationMoment = existingPf === null;
+  // 旧 env 投影（迁移瞬间兜底窗口 + INKFORGE_LLM_THINKING 沿用，Card-07 机制不动）
+  const legacyLocal: ProviderConfig = {
     name: 'local',
-    baseURL: e.STRATA_BASE_URL,
-    apiKey: e.STRATA_API_KEY,
-    model: e.STRATA_MODEL,
+    baseURL: e.STRATA_BASE_URL ?? '',
+    apiKey: e.STRATA_API_KEY ?? '',
+    model: e.STRATA_MODEL ?? '',
     contextWindow: 524288,
     maxOutput: 8192,
     supportsJsonSchema: false,
     ...(e.INKFORGE_LLM_THINKING ? { thinking: e.INKFORGE_LLM_THINKING } : {}),
   };
-  let cloud: ProviderConfig | undefined;
+  let legacyCloud: ProviderConfig | undefined;
   if (e.INKFORGE_CLOUD_BASE_URL && e.INKFORGE_CLOUD_API_KEY && e.INKFORGE_CLOUD_MODEL) {
-    cloud = {
+    legacyCloud = {
       name: 'cloud',
       baseURL: e.INKFORGE_CLOUD_BASE_URL,
       apiKey: e.INKFORGE_CLOUD_API_KEY,
@@ -264,24 +274,38 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       ...(e.INKFORGE_LLM_THINKING ? { thinking: e.INKFORGE_LLM_THINKING } : {}),
     };
   }
-  const roleRoute = (route: 'local' | 'cloud') => ({
-    provider: route,
-    model: route === 'cloud' && cloud ? cloud.model : e.STRATA_MODEL,
-  });
-  const roles = {
-    planner: roleRoute(e.INKFORGE_ROLE_PLANNER),
-    drafter: roleRoute(e.INKFORGE_ROLE_DRAFTER),
-    qc: roleRoute(e.INKFORGE_ROLE_QC),
-    rewriter: roleRoute(e.INKFORGE_ROLE_REWRITER),
-    summarizer: roleRoute(e.INKFORGE_ROLE_SUMMARIZER),
-    refiner: roleRoute(e.INKFORGE_ROLE_REFINER),
-  } as Record<RoleName, { provider: 'local' | 'cloud'; model: string }>;
+  // 兼容桥：profile 真值 → 旧 providers/roles 形状（S0 消费面零改动）
+  const derived = deriveLegacyProviders(pf, { local: legacyLocal, cloud: legacyCloud, thinking: e.INKFORGE_LLM_THINKING });
+  const local = derived.local;
+  let cloud = derived.cloud;
+  if (!cloud && migrationMoment) cloud = legacyCloud; // env 兜底仅活在迁移瞬间
+  // roles：文件 override 优先；无 override 沿用 INKFORGE_ROLE_* env 路由（S0 兼容红线，语义同旧 roleRoute）
+  const ROLE_NAMES = ['planner', 'drafter', 'qc', 'rewriter', 'summarizer', 'refiner'] as const;
+  const roleEnv = {
+    planner: e.INKFORGE_ROLE_PLANNER,
+    drafter: e.INKFORGE_ROLE_DRAFTER,
+    qc: e.INKFORGE_ROLE_QC,
+    rewriter: e.INKFORGE_ROLE_REWRITER,
+    summarizer: e.INKFORGE_ROLE_SUMMARIZER,
+    refiner: e.INKFORGE_ROLE_REFINER,
+  };
+  const roles = {} as Record<RoleName, { provider: 'local' | 'cloud'; model: string }>;
+  for (const role of ROLE_NAMES) {
+    const ov = pf.roles.overrides?.[role];
+    if (ov) {
+      roles[role] = derived.roles[role];
+      continue;
+    }
+    const route = roleEnv[role];
+    roles[role] = { provider: route, model: route === 'cloud' && cloud ? cloud.model : local.model };
+  }
   return {
     port: e.INKFORGE_PORT,
     dataDir: e.INKFORGE_DATA_DIR,
     mock: e.INKFORGE_MOCK === '1',
     providers: { local, ...(cloud ? { cloud } : {}) },
     roles,
+    llm: pf,
     budgets: {
       draft: BUDGETS_DRAFT,
       draftDigest: BUDGETS_DRAFT_DIGEST,

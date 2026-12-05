@@ -14,7 +14,7 @@ let supervisor: SupervisorHandle | null = null;
 let lock: { release(): void } | null = null;
 
 async function main(): Promise<void> {
-  const config = loadConfig(process.env); // 缺值抛错 → 退出码 1
+  const config = loadConfig(process.env); // 缺值不再抛错：零 profile 可启动（providers.json 迁移/兜底，见 llm/providers-file.ts）
   try {
     lock = acquireLock(config.dataDir);
   } catch (e) {

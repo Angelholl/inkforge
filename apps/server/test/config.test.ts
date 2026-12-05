@@ -1,7 +1,11 @@
 import fs from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, pickBudgetProfile } from '../src/config';
 import { readSettingsFile } from '../src/settings';
+import { writeProvidersFileAtomic } from '../src/llm/providers-file';
+import type { ProvidersFile } from '../src/llm/providers-file';
 
 const LEGAL_ENV = {
   STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
@@ -92,14 +96,20 @@ describe('loadConfig', () => {
     expect(c.budgets.draft.prevTail).toBe(c.budgets.planner.prevTail);
   });
 
-  it('缺 STRATA_API_KEY → ZodError', () => {
+  // S1-A 改写（原「缺值抛错」）：STRATA_* 改 optional，缺值→零 profile 可启动（卡面用例 9 语义，index.ts 退出码 1 消除）
+  it('缺 STRATA_API_KEY → 不抛，零 profile 可启动', () => {
     const env = { STRATA_BASE_URL: 'http://x', STRATA_MODEL: 'm' };
-    expect(() => loadConfig(env)).toThrowError(expect.objectContaining({ name: 'ZodError' }));
+    const c = loadConfig(env);
+    expect(c.llm.profiles).toEqual([]);
+    expect(c.providers.local.baseURL).toBe('');
+    expect(c.roles.qc).toEqual({ provider: 'local', model: '' });
   });
 
-  it('缺 STRATA_BASE_URL → ZodError', () => {
+  it('缺 STRATA_BASE_URL → 不抛，零 profile 可启动', () => {
     const env = { STRATA_API_KEY: 'k', STRATA_MODEL: 'm' };
-    expect(() => loadConfig(env)).toThrowError(expect.objectContaining({ name: 'ZodError' }));
+    const c = loadConfig(env);
+    expect(c.llm.profiles).toEqual([]);
+    expect(c.providers.local.baseURL).toBe('');
   });
 
   it('INKFORGE_MOCK=1 → mock true；cloud 三 env 齐备 → cloud provider 出现', () => {
@@ -356,5 +366,95 @@ describe('L5_TRIAGE 双 flag（重构⑤分诊，缺省 off=零行为变化）',
 
   it('INKFORGE_REFACTOR_L5_TRIAGE 非法值 → ZodError(/INKFORGE_REFACTOR_L5_TRIAGE/)', () => {
     expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L5_TRIAGE: 'maybe' })).toThrow(/INKFORGE_REFACTOR_L5_TRIAGE/);
+  });
+});
+
+// S1-A：providers.json 接线回归（卡面用例 9/10/12；13 在 providers-file.test.ts）
+describe('S1-A providers.json 接线（loadConfig 真值切换）', () => {
+  let tmpDir: string;
+  let savedProvidersFile: string | undefined;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-cfg-pf-'));
+    savedProvidersFile = process.env.INKFORGE_PROVIDERS_FILE;
+    process.env.INKFORGE_PROVIDERS_FILE = path.join(tmpDir, 'providers.json');
+    try {
+      fs.unlinkSync(process.env.INKFORGE_CONFIG_FILE!);
+    } catch {
+      /* 本就缺失 */
+    }
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (savedProvidersFile === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+    else process.env.INKFORGE_PROVIDERS_FILE = savedProvidersFile;
+  });
+
+  function writeProvidersFile(profiles: ProvidersFile['profiles'], overrides?: ProvidersFile['roles']['overrides']): void {
+    const f: ProvidersFile = {
+      schemaVersion: 1,
+      configVersion: 1,
+      profiles,
+      roles: { defaultProfileId: profiles[0]?.id ?? '', ...(overrides ? { overrides } : {}) },
+    };
+    writeProvidersFileAtomic(f);
+  }
+
+  it('用例 9 零 profile 可启动：env 无 STRATA_*、无 config.json、无 providers.json → loadConfig 不抛，profiles=[]，local.baseURL=""', () => {
+    const c = loadConfig({});
+    expect(c.llm.profiles).toEqual([]);
+    expect(c.providers.local.baseURL).toBe('');
+    expect(c.providers.local.model).toBe('');
+    expect(c.roles.planner).toEqual({ provider: 'local', model: '' });
+    expect(fs.existsSync(process.env.INKFORGE_PROVIDERS_FILE!)).toBe(true); // 迁移落盘空文件（幂等 presence check）
+  });
+
+  it('用例 10 派生兼容桥：双 profile default=local → local 投影 + cloud 在场 + roles 默认全 local；override qc→cloud → qc provider=cloud', () => {
+    const localProfile = {
+      id: 'p_local1',
+      presetId: 'strata',
+      label: 'L',
+      protocol: 'anthropic' as const,
+      baseUrl: 'http://local:1/v1',
+      keyRef: 'k1',
+      model: 'local-model',
+      overrides: { contextWindow: 524288, maxOutput: 8192 },
+    };
+    const cloudProfile = { ...localProfile, id: 'p_cloud1', presetId: 'custom', baseUrl: 'http://cloud:1/v1', keyRef: 'k2', model: 'cloud-model', overrides: { contextWindow: 200000, maxOutput: 8192 } };
+    writeProvidersFile([localProfile, cloudProfile]);
+    const c = loadConfig({});
+    expect(c.providers.local.model).toBe('local-model');
+    expect(c.providers.local.baseURL).toBe('http://local:1/v1');
+    expect(c.providers.cloud).toBeDefined();
+    expect(c.providers.cloud!.model).toBe('cloud-model');
+    expect(c.roles.qc.model).toBe('local-model');
+    expect(c.roles.qc.provider).toBe('local');
+    // override 场景
+    writeProvidersFile([localProfile, cloudProfile], { qc: { profileId: 'p_cloud1' } });
+    const c2 = loadConfig({});
+    expect(c2.roles.qc.provider).toBe('cloud');
+    expect(c2.roles.qc.model).toBe('cloud-model');
+    expect(c2.roles.drafter.provider).toBe('local');
+  });
+
+  it('用例 12 文件压过 env：providers.json 与 env STRATA_* 并存 → 解析取 providers.json', () => {
+    writeProvidersFile([
+      {
+        id: 'p_truth',
+        presetId: 'strata',
+        label: 'T',
+        protocol: 'anthropic',
+        baseUrl: 'http://file-truth:1/v1',
+        keyRef: 'file-key',
+        model: 'file-model',
+        overrides: { contextWindow: 524288, maxOutput: 8192 },
+      },
+    ]);
+    const c = loadConfig(LEGAL_ENV);
+    expect(c.providers.local.baseURL).toBe('http://file-truth:1/v1');
+    expect(c.providers.local.apiKey).toBe('file-key');
+    expect(c.providers.local.model).toBe('file-model');
+    expect(c.roles.drafter.model).toBe('file-model');
   });
 });
