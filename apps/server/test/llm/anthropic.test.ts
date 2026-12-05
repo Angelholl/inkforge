@@ -234,6 +234,18 @@ describe('anthropic provider', () => {
     expect(count).toBe(1);
   });
 
+  it.each([400, 404])('S0-B 验收修正：%i 非瞬态 HTTP 状态 → 不重试，一次请求即抛（沿旧 kind other 立抛行为）', async (status) => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.statusCode = status;
+      res.end('client error');
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toMatchObject({ name: 'ProviderError', status });
+    expect(count).toBe(1);
+  });
+
   it('S0-B retry：连接拒绝（server 未启动端口）→ 不重试，ProviderError kind network', async () => {
     // 起一个 server 拿到端口后立即关闭 → 该端口无监听（连接拒绝）
     const dead = await startServer(() => {});

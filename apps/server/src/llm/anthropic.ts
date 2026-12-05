@@ -74,6 +74,7 @@ export function createAnthropicProvider(cfg: ProviderConfig): LlmProvider {
       }, (e) => {
         if ((e as Error).name === 'AbortError' || (e as Error).name === 'TimeoutError') return false;
         if (e instanceof ProviderError && e.status !== undefined && isFastFailStatus(e.status)) return false;
+        if (e instanceof ProviderError && e.status !== undefined && !isTransientStatus(e.status)) return false; // 非瞬态 HTTP 状态（400/404 等）不重试——沿旧 kind 'other' 立抛行为（S0-B 验收修正）
         if (isFastFailNetworkError(e)) return false;
         if (e instanceof ProviderError && e.kind === 'stream_interrupted') return false;
         if (deltaSent) return false; // 流式首增量后任何失败都不重试（重试=文本重复）
