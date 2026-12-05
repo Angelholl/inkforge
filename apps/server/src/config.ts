@@ -264,13 +264,17 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       ...(e.INKFORGE_LLM_THINKING ? { thinking: e.INKFORGE_LLM_THINKING } : {}),
     };
   }
+  const roleRoute = (route: 'local' | 'cloud') => ({
+    provider: route,
+    model: route === 'cloud' && cloud ? cloud.model : e.STRATA_MODEL,
+  });
   const roles = {
-    planner: { provider: e.INKFORGE_ROLE_PLANNER, model: e.STRATA_MODEL },
-    drafter: { provider: e.INKFORGE_ROLE_DRAFTER, model: e.STRATA_MODEL },
-    qc: { provider: e.INKFORGE_ROLE_QC, model: e.STRATA_MODEL },
-    rewriter: { provider: e.INKFORGE_ROLE_REWRITER, model: e.STRATA_MODEL },
-    summarizer: { provider: e.INKFORGE_ROLE_SUMMARIZER, model: e.STRATA_MODEL },
-    refiner: { provider: e.INKFORGE_ROLE_REFINER, model: e.STRATA_MODEL },
+    planner: roleRoute(e.INKFORGE_ROLE_PLANNER),
+    drafter: roleRoute(e.INKFORGE_ROLE_DRAFTER),
+    qc: roleRoute(e.INKFORGE_ROLE_QC),
+    rewriter: roleRoute(e.INKFORGE_ROLE_REWRITER),
+    summarizer: roleRoute(e.INKFORGE_ROLE_SUMMARIZER),
+    refiner: roleRoute(e.INKFORGE_ROLE_REFINER),
   } as Record<RoleName, { provider: 'local' | 'cloud'; model: string }>;
   return {
     port: e.INKFORGE_PORT,
