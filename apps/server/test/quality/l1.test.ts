@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
 import { runL1Qc, verifyQuote } from '../../src/quality/l1';
 import { createMockProvider } from '../../src/llm/mock';
+import type { LlmProvider } from '../../src/llm/types';
 
 const config = loadConfig({
   STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
@@ -96,5 +97,47 @@ describe('runL1Qc', () => {
     const wrapper = { complete: async (req: Parameters<typeof p.complete>[0]) => { seen.push(req.user); return p.complete(req); } };
     await runL1Qc({ provider: wrapper, config }, { draft: DRAFT, blueprintText: '目标', continuityText: '', round: 0 });
     expect(seen[1]).toContain('OVERALL');
+  });
+
+  it('S0-C 用例2（bug③）：qc=cloud → 装配窗口/输出预算取 cloud 档（200000-8192-500 上限不超额、maxOutput 取 cloud）', async () => {
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
+      STRATA_API_KEY: 'strata',
+      STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
+      INKFORGE_CLOUD_API_KEY: 'ck',
+      INKFORGE_CLOUD_MODEL: 'cloud-m',
+      INKFORGE_ROLE_QC: 'cloud',
+    });
+    cloudConfig.providers.cloud!.maxOutput = 4096; // 手工钉异值区分 local 8192（红：旧行为恒 8192）
+    const reqs: Array<Parameters<LlmProvider['complete']>[0]> = [];
+    const p = createMockProvider({ qc: { text: GOOD_QC } });
+    const wrapper = { complete: async (req: Parameters<typeof p.complete>[0]) => { reqs.push(req); return p.complete(req); } };
+    const bigDraft = '他推开门。'.repeat(34000); // 306000 字：超 cloud 装配上限，触发截断
+    await runL1Qc({ provider: wrapper, config: cloudConfig }, { draft: bigDraft, blueprintText: '目标', continuityText: '', round: 0 });
+    expect(reqs[0].maxOutputTokens).toBe(4096);
+    // 注：qc 各槽 budgetChars（400/6000/500/500）先于总预算截断，200000 窗下 qc 档位与 local 相同，
+    // 装配窗口上限差异不可观——窗口可观测分档由用例5（8k→qc8k）钉死；本用例钉 maxOutput 按角色解析。
+  });
+
+  it('S0-C 用例5（bug③）：qc=cloud 8k 档（contextWindow 8000）→ qc8k 预算分档且 maxOutput 取 cloud', async () => {
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
+      STRATA_API_KEY: 'strata',
+      STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
+      INKFORGE_CLOUD_API_KEY: 'ck',
+      INKFORGE_CLOUD_MODEL: 'cloud-m',
+      INKFORGE_ROLE_QC: 'cloud',
+    });
+    cloudConfig.providers.cloud!.contextWindow = 8000;
+    cloudConfig.providers.cloud!.maxOutput = 2000;
+    const reqs: Array<Parameters<LlmProvider['complete']>[0]> = [];
+    const p = createMockProvider({ qc: { text: GOOD_QC } });
+    const wrapper = { complete: async (req: Parameters<typeof p.complete>[0]) => { reqs.push(req); return p.complete(req); } };
+    const longDraft = '他推开门。'.repeat(1200); // 6000 字：qc 档 draft 槽 6000 可全收；qc8k 档 draft 槽 3000 → 截半
+    await runL1Qc({ provider: wrapper, config: cloudConfig }, { draft: longDraft, blueprintText: '目标', continuityText: '', round: 0 });
+    expect(reqs[0].maxOutputTokens).toBe(2000); // 旧行为恒 local 8192（红）
+    expect(reqs[0].system.length + reqs[0].user.length).toBeLessThanOrEqual(8000 - 2000 - 500); // 8k 装配上限（红：旧行为按 507596）
   });
 });

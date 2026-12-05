@@ -35,6 +35,7 @@ import { buildRewriteSlots, chooseRewriteMode } from './rewrite';
 import { parseTriageVerdict, resolveTriageOutcome, triageAction, triageFallbackFromError, type TriageOutcome, type TriageVerdictKind } from './triage';
 import { createPartialFlusher } from './partial';
 import { estimateOutputBudget, sumSlotBudget } from './budget';
+import { resolveRole } from '../llm/resolve';
 import { stitchSegments } from './stitch';
 import { PipelineSupplyGuard } from './qcsupply';
 import { filterRosterForChapter } from './roster';
@@ -78,9 +79,9 @@ export interface RunOutcome {
   degraded?: { reason: string; reasons: string[]; overall: number | null; roundsUsed: number; ts: string };
 }
 
-type PipelineRole = 'drafter' | 'qc' | 'rewriter' | 'summarizer';
+export type PipelineRole = 'drafter' | 'qc' | 'rewriter' | 'summarizer';
 
-interface RoleProviders {
+export interface RoleProviders {
   drafter: LlmProvider;
   qc: LlmProvider;
   rewriter: LlmProvider;
@@ -154,7 +155,11 @@ export async function runChapterPipeline(
   const targetChars = chapter.targetChars;
   const cliches = loadCliches(CLIQUES_PATH);
   const landingWords = loadLandingWords(resolveLandingWordsPath());
-  const model = config.providers.local.model;
+  // S0-C（bug②③）：管线级按角色解析一次（config 章内不变）——预算/门控/模型名一律按 resolveRole 结果，
+  // 默认全 local 配置下与旧 config.providers.local 直读逐值等价（零行为变化）
+  const drafterCap = resolveRole(config, 'drafter');
+  const rewriterCap = resolveRole(config, 'rewriter');
+  const model = drafterCap.model;
   const runRow = runsRepo.getRun(db, args.runId);
   const runMode = runRow?.mode ?? 'generate';
   const maxRounds = runRow?.maxRounds ?? config.quality.maxRounds;
@@ -207,7 +212,7 @@ export async function runChapterPipeline(
   emit({ type: 'run.status', runId: args.runId, status: 'running', ts: now() });
   chaptersRepo.setChapterStatus(db, chapter.id, 'drafting');
 
-  const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+  const totalBudget = drafterCap.contextWindow - drafterCap.maxOutput - 500;
   const priorSteps = runsRepo.listSteps(db, args.runId).filter((s) => s.chapterId === chapter.id);
   const resumeFrom = args.resumeFrom ?? null;
   const doneCount = (step: StepName) => priorSteps.filter((s) => s.step === step && s.status === 'done').length;
@@ -308,7 +313,7 @@ export async function runChapterPipeline(
     // ②层指导编译器（flag INKFORGE_REFACTOR_L2_OPERATOR，缺省 off=零行为变化；docs/plans/2026-12-03-l2-operators.md）。
     // 消费已落库契约钉版（依赖序 ①→②）：run.contract_hash → contract_versions.body_json；缺席三态显式 skip + notice（禁静默默认）。
     const guidanceOutcome = resolveChapterGuidance(db, config, { runRow, chapterNo: args.chapterNo });
-    const guidanceActive = guidanceOutcome.kind === 'compiled' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+    const guidanceActive = guidanceOutcome.kind === 'compiled' && pickBudgetProfile(drafterCap.contextWindow) === 'draft';
     if (guidanceOutcome.kind === 'skipped') {
       emit({ type: 'run.notice', runId: args.runId, code: 'guidance_skipped', message: `指导编译器跳过：${guidanceOutcome.reason}`, ts: now() });
     } else if (guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'fallback') {
@@ -326,7 +331,7 @@ export async function runChapterPipeline(
     } else if (supplyOutcome.kind === 'shadow') {
       emit({ type: 'run.notice', runId: args.runId, code: 'supply_shadow', message: '供给收缩影子：compact 槽集已计算（读数入 draft outputJson.supplyShadow）', ts: now() });
     }
-    const compactActive = supplyOutcome.kind === 'compiled' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+    const compactActive = supplyOutcome.kind === 'compiled' && pickBudgetProfile(drafterCap.contextWindow) === 'draft';
 
     // ④层门参数契约绑定（flag INKFORGE_REFACTOR_L4_GATEBIND，缺省 off=零行为变化）：机制留代码、参数从契约绑定（蓝图 :62）。
     // 仅派生自契约四项；独立红线四项禁消费（defaults.ts notation）；scoreThreshold/minGain/maxRounds 不入绑定面=人裁决。
@@ -363,7 +368,7 @@ export async function runChapterPipeline(
         config.wdigest &&
         digestProfile !== undefined &&
         digestProfile.sourceHash === createHash('sha256').update(book.description).digest('hex') &&
-        pickBudgetProfile(config.providers.local.contextWindow) === 'draft';
+        pickBudgetProfile(drafterCap.contextWindow) === 'draft';
       const worldviewText = useDigest ? digestProfile!.digest : book.description;
       const draftBudgets = useDigest ? config.budgets.draftDigest : config.budgets.draft; // 摘要档重排：worldview 3000 / task 3000 / blueprint 3000（首轮灰度候选值）
       // R2 修正（critic MATERIAL_CONFLICT 级）：预算覆写基座=现行 draftBudgets（W-B/WDIGEST 产出，可能为 digest 档），禁 config.budgets.draft——
@@ -421,8 +426,8 @@ export async function runChapterPipeline(
           topP: 0.9,
           // ③层供给收缩：compact 档输出预算分流（compactTotalBudget=9800；off/未激活=sumSlotBudget 旧路径逐字节不变）
           maxOutputTokens: compactAssembled
-            ? estimateOutputBudget(targetChars, compactTotalBudget(config.budgets.draftCompact), config.providers.local)
-            : estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), config.providers.local),
+            ? estimateOutputBudget(targetChars, compactTotalBudget(config.budgets.draftCompact), drafterCap.provider)
+            : estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), drafterCap.provider),
           timeoutMs: config.timeouts.draft,
           meta: { step: 'draft', chapterNo: args.chapterNo },
           signal,
@@ -462,7 +467,7 @@ export async function runChapterPipeline(
       // ③层供给影子读数（flag INKFORGE_REFACTOR_L3_SUPPLY_SHADOW，只算不注入）：缺席=零键，off 形状零变化。
       // shadow 且契约缺席：contractPrefix='' 记账，读数仍出（影子读数非条件真值消费，resolveChapterGuidance shadow 占位先例同构）。
       const supplyShadowJson =
-        supplyOutcome.kind === 'shadow' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft'
+        supplyOutcome.kind === 'shadow' && pickBudgetProfile(drafterCap.contextWindow) === 'draft'
           ? { supplyShadow: computeCompactShadow({ hardRules, contractPrefix: supplyOutcome.body ? renderContractPrefix(supplyOutcome.body) : '', task: draftTask, prevTail: prevTexts.length > 0 ? prevTexts[0] : '', prev2Tail: prevTexts.length > 1 ? prevTexts[1] : '', operator: guidanceActive && guidanceOutcome.kind === 'compiled' ? guidanceOutcome.outcome.block : undefined }, config.budgets.draftCompact, totalBudget) }
           : {};
       finishStep('draft', 1, {
@@ -672,13 +677,13 @@ export async function runChapterPipeline(
               },
               config.budgets.rewrite,
             );
-      const rwAssembled = assembleContext(rwSlots, totalBudget);
+      const rwAssembled = assembleContext(rwSlots, rewriterCap.contextWindow - rewriterCap.maxOutput - 500);
       // ④层影子读数（flag INKFORGE_REFACTOR_L4_MEM_SHADOW，只算不注入）：memShadow 记忆块读数；
       // 8k 档（critic OPEN-3 条件）追加 originalShrink=memory 注入前后 original 槽 usedChars 降幅（观测留痕供 G2 裁 8k 是否禁用 memory）。
       const memShadowJson = (() => {
         if (!(config.l4MemShadow && memOutcome.kind === 'built')) return {};
         const reading: { totalChars: number; sections: { task: boolean; draft: boolean; findings: number }; originalShrink?: number } = { ...memOutcome.reading };
-        if (mode === 'targeted' && pickBudgetProfile(config.providers.local.contextWindow) === 'draft8k') {
+        if (mode === 'targeted' && pickBudgetProfile(rewriterCap.contextWindow) === 'draft8k') {
           const noMemAssembled = assembleContext(buildRewriteSlots({ ...targetedInput, memory: undefined }, config.budgets.rewrite), totalBudget);
           const originalWith = rwAssembled.slotReport.find((r) => r.name === 'original')!.usedChars;
           const originalWithout = noMemAssembled.slotReport.find((r) => r.name === 'original')!.usedChars;
@@ -692,7 +697,7 @@ export async function runChapterPipeline(
           user,
           temperature: 0.7,
           topP: 0.9,
-          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...config.budgets.rewrite }), config.providers.local),
+          maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...config.budgets.rewrite }), rewriterCap.provider),
           timeoutMs: config.timeouts.rewrite,
           meta: { step: 'rewrite', chapterNo: args.chapterNo, round: rounds },
           signal,
@@ -711,7 +716,7 @@ export async function runChapterPipeline(
         content: rwStitched.text,
         runId: args.runId,
         promptHash: hashPrompt(rwAssembled.system, rwAssembled.user),
-        model,
+        model: rewriterCap.model,
         parentVersionId: currentVersion.id,
         params: { usage: rwFirst.usage, round: rounds, provider: roleLabel('rewriter'), finishReason: rwStitched.finishReason, ...rwStitchJson },
       });

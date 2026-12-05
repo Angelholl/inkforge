@@ -8,8 +8,9 @@ import { openDb, type Database } from '../../src/db/open';
 import { appendCharacterAlias, createBook, createCharacter } from '../../src/db/repositories/books';
 import { upsertBlueprint } from '../../src/db/repositories/chapters';
 import { getContinuitySnapshot, listForeshadowings, getRecentSummaries } from '../../src/db/repositories/continuity';
-import { collectSummarizeContext, runSummarizeStep } from '../../src/pipeline/summarize';
+import { collectSummarizeContext, runSummarizeStep, generateSummarize } from '../../src/pipeline/summarize';
 import { createMockProvider } from '../../src/llm/mock';
+import type { CompletionRequest } from '../../src/llm/types';
 
 const config = loadConfig({ STRATA_BASE_URL: 'http://x', STRATA_API_KEY: 'k', STRATA_MODEL: 'm' });
 
@@ -121,6 +122,27 @@ describe('runSummarizeStep', () => {
 });
 
 describe('collectSummarizeContext 名册展平别名', () => {
+  it('S0-C 用例4（bug③）：summarizer=cloud → generateSummarize maxOutputTokens 取 cloud.maxOutput', async () => {
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://x',
+      STRATA_API_KEY: 'k',
+      STRATA_MODEL: 'm',
+      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
+      INKFORGE_CLOUD_API_KEY: 'ck',
+      INKFORGE_CLOUD_MODEL: 'cloud-m',
+      INKFORGE_ROLE_SUMMARIZER: 'cloud',
+    });
+    cloudConfig.providers.cloud!.maxOutput = 4096; // 手工钉异值区分 local 8192（红：旧行为恒 8192）
+    const reqs: CompletionRequest[] = [];
+    const p = createMockProvider({ summarize: { text: SUMMARY_TEXT } });
+    const wrapper = { complete: async (req: CompletionRequest) => { reqs.push(req); return p.complete(req); } };
+    await generateSummarize(
+      { provider: wrapper, config: cloudConfig },
+      { chapterNo: 1, finalContent: '正文', roster: [], rosterTruncated: false, foreshadowTitles: [], foreshadowTruncated: false },
+    );
+    expect(reqs[0].maxOutputTokens).toBe(4096);
+  });
+
   it('有别名人物为 name（别名：…），无别名为裸名，多别名顿号分隔', () => {
     const book = createBook(db, { title: '名册别名测试书' });
     const zhao = createCharacter(db, book.id, { name: '赵九' });

@@ -5,12 +5,12 @@ import type { RunEvent } from '@inkforge/shared';
 import { claimNextStep, heartbeatStep, resumePoint } from '../db/repositories/runs';
 import { getRun } from '../db/repositories/runs';
 import { getChapterById } from '../db/repositories/chapters';
-import { runChapterPipeline } from '../pipeline/chapter';
+import { runChapterPipeline, type RoleProviders } from '../pipeline/chapter';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** worker 主循环：claim → 心跳 interval → 执行管线剩余步；无任务 sleep 500ms。 */
-export async function workerLoop(deps: { db: Database; provider: LlmProvider; config: AppConfig; workerId: string; emit: (e: RunEvent) => void; signal?: AbortSignal }): Promise<void> {
+export async function workerLoop(deps: { db: Database; provider: LlmProvider; providers?: RoleProviders; config: AppConfig; workerId: string; emit: (e: RunEvent) => void; signal?: AbortSignal }): Promise<void> {
   const { db, workerId, signal } = deps;
   const heartbeatMs = Number(process.env.INKFORGE_TEST_HEARTBEAT_MS ?? 10000);
   for (;;) {

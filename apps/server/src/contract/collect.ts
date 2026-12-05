@@ -1,4 +1,5 @@
 import { pickBudgetProfile, type AppConfig } from '../config';
+import { resolveRole } from '../llm/resolve';
 import { loadLandingWords } from '../quality/l0';
 import { resolveLandingWordsPath } from '../quality/landing-words';
 import { loadStyleBundle, mergeStyleProfiles } from '../style/merge';
@@ -45,8 +46,10 @@ export function collectContractSources(db: Database, bookId: string, config: App
   // 6. 落地分级词表（l0.ts:61、landing-words.ts:101 同链）
   const landingWords = loadLandingWords(resolveLandingWordsPath());
   if (landingWords.h.length + landingWords.l.length === 0) throw new ContractSourceError('landingWords');
-  // 7. 门参数：默认值镜像 + 预算档位映射
-  const gateParams = { ...L1_GATE_PARAM_DEFAULTS, budgetProfile: pickBudgetProfile(config.providers.local.contextWindow) };
+  // 7. 门参数：默认值镜像 + 预算档位映射（S0-C bug③：按 drafter 角色解析；
+  //    手工构造的 config 缺 roles 路由表（既有测试形态）→ 回落 local，行为与旧直读等价）
+  const drafterContextWindow = config.roles ? resolveRole(config, 'drafter').contextWindow : config.providers.local.contextWindow;
+  const gateParams = { ...L1_GATE_PARAM_DEFAULTS, budgetProfile: pickBudgetProfile(drafterContextWindow) };
 
   return {
     bookId,

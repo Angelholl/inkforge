@@ -73,6 +73,23 @@ describe('collectContractSources 六源聚合器', () => {
     expect(sources.gateParams.budgetProfile).toBe('draft8k');
   });
 
+  it('S0-C 用例7（bug③）：INKFORGE_ROLE_DRAFTER=cloud（contextWindow 8000）→ gateParams.budgetProfile 跟随 drafter 解析=draft8k', () => {
+    insertProfileRow('p1');
+    booksRepo.setBookStyleProfile(db, bookId, 'p1');
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
+      STRATA_API_KEY: 'strata',
+      STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
+      INKFORGE_CLOUD_API_KEY: 'ck',
+      INKFORGE_CLOUD_MODEL: 'cloud-m',
+      INKFORGE_ROLE_DRAFTER: 'cloud',
+    });
+    config.providers.cloud!.contextWindow = 8000; // 手工钉 8k 档
+    const sources = collectContractSources(db, bookId, config, 1);
+    expect(sources.gateParams.budgetProfile).toBe('draft8k'); // 旧行为按 local 524288 → 'draft'（红）
+  });
+
   it('description 空 → 抛 source=description', () => {
     db.prepare('UPDATE books SET description = ? WHERE id = ?').run('', bookId);
     booksRepo.setBookStyleProfile(db, bookId, 'p1');

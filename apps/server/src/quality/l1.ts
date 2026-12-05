@@ -1,6 +1,7 @@
 import { assembleContext, type ContextSlot } from '../context/assembler';
 import { renderQcTask } from '../prompts/render';
 import { pickBudgetProfile, type AppConfig } from '../config';
+import { resolveRole } from '../llm/resolve';
 import { parseFindings } from '../llm/plainproto';
 import type { LlmProvider, CompletionRequest } from '../llm/types';
 import type { L1Report } from './gate';
@@ -26,7 +27,8 @@ export async function runL1Qc(
   input: { draft: string; blueprintText: string; continuityText: string; round: number; chapterNo?: number; signal?: AbortSignal; positiveItems?: Array<{ key: string; text: string }> },
 ): Promise<L1Report> {
   const { config, provider } = deps;
-  const profile = pickBudgetProfile(config.providers.local.contextWindow);
+  const qcCap = resolveRole(config, 'qc'); // S0-C（bug③）：qc 预算/门控按角色解析
+  const profile = pickBudgetProfile(qcCap.contextWindow);
   const b = profile === 'draft8k' ? config.budgets.qc8k : config.budgets.qc;
   const slots = qcSlots({
     draft: input.draft,
@@ -38,13 +40,13 @@ export async function runL1Qc(
   slots[1].budgetChars = b.draft;
   slots[2].budgetChars = b.blueprint;
   slots[3].budgetChars = b.continuity;
-  const assembled = assembleContext(slots, config.providers.local.contextWindow - config.providers.local.maxOutput - 500);
+  const assembled = assembleContext(slots, qcCap.contextWindow - qcCap.maxOutput - 500);
   const baseReq = (user: string): CompletionRequest => ({
     system: assembled.system,
     user,
     temperature: 0.2,
     topP: 0.9,
-    maxOutputTokens: config.providers.local.maxOutput,
+    maxOutputTokens: qcCap.maxOutput,
     timeoutMs: config.timeouts.qc,
     meta: { step: 'qc', chapterNo: input.chapterNo, round: input.round },
     signal: input.signal,

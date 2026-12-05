@@ -4,7 +4,7 @@ import type { LlmProvider } from '../llm/types';
 import { backupBook } from '../db/backup';
 import { getRun, resumePoint, updateRunStatus, takeoverStaleSteps } from '../db/repositories/runs';
 import { getChapter, setChapterStatus } from '../db/repositories/chapters';
-import { runChapterPipeline } from '../pipeline/chapter';
+import { runChapterPipeline, type RoleProviders } from '../pipeline/chapter';
 import { maybeRunDailyReconcile } from '../contract/reconcile';
 import { ensureMandateBeat } from '../pipeline/mandate';
 import { runPolishChapter } from '../pipeline/polish';
@@ -15,6 +15,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export interface QueueDeps {
   db: Database;
   provider: LlmProvider;
+  /** S0-C 角色路由透传（缺省=管线内全角色回落 provider，向后兼容） */
+  providers?: RoleProviders;
   config: AppConfig;
   emit: (e: never) => void;
 }
@@ -65,7 +67,7 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
       if (run.kind === 'polish') {
         // 批量校对（B10）：按 kind 分支，无 resumePoint 概念（本章一遍三 pass）
         try {
-          await runPolishChapter({ db, provider, config, emit: () => {} }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal });
+          await runPolishChapter({ db, provider, config, emit: () => {}, ...(deps.providers ? { providers: deps.providers } : {}) }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal });
         } catch (e) {
           const aborted = ac.signal.aborted || (e as Error).name === 'AbortError';
           if (aborted) break;
@@ -83,7 +85,7 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
       ensureMandateBeat(db, run.bookId, no); // polish run 已在上方按 kind 分支 continue，此处仅 pipeline 路径到达（DEC-2026-1122-01）
       let outcome: Awaited<ReturnType<typeof runChapterPipeline>> | undefined;
       try {
-        outcome = await runChapterPipeline({ db, provider, config, emit: () => {} }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal, resumeFrom: resume });
+        outcome = await runChapterPipeline({ db, provider, providers: deps.providers, config, emit: () => {} }, { runId, bookId: run.bookId, chapterNo: no, signal: ac.signal, resumeFrom: resume });
       } catch (e) {
         const aborted = ac.signal.aborted || (e as Error).name === 'AbortError';
         if (aborted) break;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { resolveRole } from '../llm/resolve';
 import { parseSummary } from '../llm/plainproto';
 import { renderSummarize } from '../prompts/render';
 import type { Database } from '../db/open';
@@ -69,7 +70,7 @@ export async function generateSummarize(
     }),
     temperature: 0.3,
     topP: 0.9,
-    maxOutputTokens: config.providers.local.maxOutput,
+    maxOutputTokens: resolveRole(config, 'summarizer').maxOutput,
     timeoutMs: config.timeouts.summarize,
     meta: { step: 'summarize', chapterNo: input.chapterNo },
     signal: input.signal,
