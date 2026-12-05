@@ -1292,3 +1292,45 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **执行队列：** G1 硬前置对账卡（DEC-2026-1205-01②已批，主审亲执）→deadcode 插空小卡；均不碰发版门与资产基线。
 
 **执行留痕（③ deadcode 插空小卡，12-05 即裁即行）：** 全量配置静默机器直跑通过零 OOM——12-03「跨四卡复现崩溃」系当时环境内存压力非工具死，无需降配/转手工抽样，门禁恢复常开。本卡自带新发现 migrate-child.ts（测试 fixture 进程 spawn 无静态 import）按 worker-plain.mjs 先例登记 knip.json entry；复跑确认误报清除、存量报告面不变。挂账②销。
+
+## DEC-2026-1206-01 [PROXY-DECISION] API 接入层重设计四项代决：S0-S3 放行、S4/fallback 挂起、同运行时多模型附告警（2026-12-06）
+
+**背景：** owner 缺位（AskUserQuestion 已呈报、owner 未应答）。API 接入层重设计方案经 decision-critic 有条件支持；唯一 `[HIGH_RISK_OBJECTION]`（迁移不可逆——回滚旧版会静默抹掉新配置与明文 key）已按「新格式落新文件、旧 config.json 迁移后只读不写、迁移测试+回滚演练」处置闭环。修正切片：S0 修存量 bug+能力按角色解析 → S1 profile 模型+迁移+设置 API/UI → S2 模型发现+连接测试 → S3 热切换 → S4 openai.ts（需求触发）。四门核验：门1 对 Q1/Q3/Q4 成立，Q2 为 owner 已表态点（`[OWNER-PRESENT]`）；门2 就代决范围成立；门3 成立（Q4 范围项无书面计划，`[LIMITED_INPUT]`）；门4 成立（高风险迁移项评议在案且异议闭环；Q1 需求、Q4 可搬迁需求属 owner 独占，留悬置）。
+
+**裁决：**
+1. **Q1 S4/openai.ts：本轮不排期 `[PROXY-DECISION]`。** 架构预留 `protocol` 字段与 factory 分支槽位，需求出现再排期。**「是否存在 OpenAI 接入需求」属需求澄清（owner 独占），留悬置待 owner**；悬置期默认=S4 零开工、槽位保留、不接 OpenAI 流量。依据：现网 Strata/LM Studio 全走 Anthropic（`apps/server/src/llm/factory.ts` 仅 createAnthropicProvider，无 openai.ts；`apps/server/src/config.ts` providers 仅 local/cloud），材料无 owner 需求证据；留槽为 DEC-2026-1111-03「统一 Anthropic client，内部保留角色路由」的扩展而非推翻。
+2. **Q2 provider 失败策略：不代决（`[OWNER-PRESENT]`）。** owner 2026-12-01 已拍板「失败即停链、不降质续跑」；SubTrans 式自动 fallback 属同一决策点的反向选择，只能由 owner 新拍板。本条仅确认：本轮不排 fallback 任何工作；悬置期默认行为=堵死一律停（章失败→needs_human→run failed→停止续跑后续章；skipFailures 不再消费；证据 `apps/server/src/worker/queue.ts:26`、`docs/plans/2026-12-01-continuation-quality.md:99/:104`）。critic 的 `[DEPENDENCY-IMPACT]`「排期前需 owner 裁决」在本轮不排期下不触发。
+3. **Q3 同一本地运行时多模型分流：允许 + UI 显著警示 `[PROXY-DECISION]`。** 文案=「同一运行时多模型，切换可能中断其他任务」。**放行前置条件：** ① 绑定/切换入口显著告警；② 上线前在目标 LM Studio 实机实测「同运行时切换模型是否中断其他通道/任务」并留痕，GUI 变更按项目规则黑盒验证；③ 实测确认中断时文案明示「会中断」，保留后续加同运行时校验/禁止多绑的退路。依据：critic 风险表 #5（概率中/影响高）+ DEC-2026-1202-07 切档类操作曾致共用运行时上的其他通道死（ZCode 本地 agent 通道实证；app 内多任务间是否同样中断未实测→由条件②闭环）；现有 `roles[role].model` 结构（`apps/server/src/config.ts:94`）本就按角色分模型，禁止多绑属新增限制、可能误伤合法用例。
+4. **Q4 本轮批次范围：S0→S3 放行，四切片各自独立验收 `[PROXY-DECISION]`。** 按 S0→S1→S2→S3 依赖序推进；S4（Q1）与 fallback（Q2）挂起；key 加密属批 2 挂账。**「装机数据根是否要求可搬迁」属需求澄清（owner 独占），留悬置待 owner**；悬置期默认=本轮不做 key 加密、key 沿现状明文落新 provider 配置文件、数据根策略不变（DEC-2026-1123-01）。**附加条件：** ① S1 迁移卡须含迁移测试+回滚演练（新文件可删、旧 config.json 只读不写）；② 设置 API/UI 的 key 读取面不得回传明文（掩码/只写），新配置文件权限不低于现 config.json，备份/导出面不得新增明文 key 暴露，未涵盖则派卡前补入卡面；③ 不新增 mock 文件开关（DEC-2026-1117-03）、新配置读取顺序沿用文件压过 env（DEC-2026-1112-02）、新文件落数据根（安装目录，DEC-2026-1123-01）；④ 发版门不触碰，最终验收放行仍归 owner（DEC-2026-1203-06）。**范围项 `[LIMITED_INPUT]`：** 本批切片尚无 `docs/plans` 书面计划（仓库最新计划至 2026-12-03），依据=会话切片+现有方向证据；建议派卡前落计划文档留痕。
+
+**一致推荐名单（门2）：** 主模型（四项均推荐；Q2 为维持既有 owner 拍板）；decision-critic（Q1 明确「S4 需求触发，材料无 owner 接入证据」；Q3 风险表 #5 判「概率中/影响高」并给「启用前实测+UI 告警」；整体计划有条件支持，唯一 `[HIGH_RISK_OBJECTION]` 已按新文件/旧只读/迁移测试/回滚演练闭环；Q2 标 `[DEPENDENCY-IMPACT]`「排期前需 owner 裁决」，本轮不排期故不触发）。Q2 不属代决事项，不纳入一致推荐票；Q1 需求、Q4 可搬迁需求属 owner 独占，不在代决范围。
+
+**方向依据（门3）：** DEC-2026-1111-03（统一 Anthropic client、角色路由保留）；DEC-2026-1112-02（文件压过 env）；DEC-2026-1117-03（mock 仅认环境变量）；DEC-2026-1123-01（数据根在安装目录）；2026-12-01 owner 拍板「堵死一律停」（`queue.ts:26`、continuation-quality 计划 `:99/:104`）；DEC-2026-1202-07（切档中断共用通道）；DEC-2026-1203-06（发版门）；git HEAD `d6c4e96`（12-05 后无相关代码改动）。Q4 范围项无书面计划，`[LIMITED_INPUT]`。
+
+**权限边界（门4）：** 无 owner 保留项被代决（Q1 需求、Q4 可搬迁需求留悬置；Q2 owner 已表态）；高风险迁移项 critic 已评议，唯一 `[HIGH_RISK_OBJECTION]` 处置闭环，未以「大家一致」替代评议；Q3 中高风险附条件闭环。
+
+**主要风险与回退：** Q1 需求延迟→槽位预留、需求出现即排；Q2 单 provider 失败即停→质量优先的既有取舍，owner 可改判；Q3 同运行时切换可能中断其他任务→告警+实机实测，残余风险由用户知情选择，严重时可退到禁止多绑；Q4 迁移不可逆→新文件/旧只读/测试/演练已消除，切片独立验收保证可按卡回退；key 明文面→读取掩码/只写+权限条件；无书面计划→`[LIMITED_INPUT]`，派卡前补计划。
+
+**驳回回滚清单：** 本裁决尚无已执行代码，当前无可回滚项。owner 若在落地后驳回：①Q1 改判有需求→直接排 S4，无回滚；②Q2 改判 fallback→属 owner 新决策（非回滚），已落地的停链逻辑不动即可；③Q3 驳回→移除多模型绑定入口/加同运行时校验（小改，约一卡）；④Q4 驳回→按 S0/S1/S2/S3 边界 git revert 对应提交，删除新 provider 配置文件（旧 config.json 从未被写，回退成本≈重配一次）；⑤key 加密若 owner 要求提前→批 2 提前，不构成回滚。不可逆部分：无（迁移已设计为可回退）。
+
+**留悬置待 owner（逐字回答即可）：** ① 是否需要接入 OpenAI 协议 provider？若要，目标端点/模型/时间窗？② 是否维持 2026-12-01「provider 失败即停链、不降质续跑」不变？（默认维持；若要 fallback 请明确）③ 装机数据根是否要求可搬迁（换目录/换机后配置与 key 仍需有效）？（默认本轮不加密，批 2 再议）
+
+**owner 驳回方式：** owner 任何后续表态（含对三项留悬置问题的回答）即覆盖本裁决并触发复议；高风险部分复议须重派 decision-critic 评议。
+
+## DEC-2026-1206-02 owner 终决：API 接入层重设计四项（覆盖 DEC-2026-1206-01 代决）（2026-12-06）
+
+**背景：** DEC-2026-1206-01 系 owner 缺位时的 [PROXY-DECISION]。owner 现已到场，经 AskUserQuestion 四项终决，按纪律 owner 表态覆盖代决并触发复议。逐项对照：Q2/Q4 与代决一致；Q1 明确需求（要接 OpenAI 协议，S4 排核心之后）；Q3 收紧（从"允许+警示"改为"禁止+不添加此功能"）。四项均为需求澄清或设计收紧，**无高风险翻案**（未推翻 2026-12-01「堵死一律停」拍板、未改迁移策略、原 [HIGH_RISK_OBJECTION] 迁移不可逆仍按新文件/旧只读/测试+演练闭环），故**无须重派 decision-critic 复议**，直接归档 owner 拍板。
+
+**终决（owner，覆盖 DEC-2026-1206-01）：**
+1. **Q1 OpenAI 协议（openai.ts/S4）：要接，排核心切片之后。** S4 进排期（S0→S3 之后），不再"无限期挂起"；架构保留 protocol 字段与 factory 分支槽位不变。需求确认：owner 明确「要接」，面向 OpenAI 协议提供商（DeepSeek/Ollama/SiliconFlow 等）；具体端点/模型/时间窗在 S4 开工前细化（S4 本轮零开工）。
+2. **Q2 provider 失败策略：维持「堵死一律停」（=owner 2026-12-01 拍板）。** SubTrans 式自动 fallback 零工作；queue.ts 停链逻辑零触碰。
+3. **Q3 同一本地运行时多模型分流：禁止，且项目不添加此功能。** 覆盖代决「允许+UI 警示」。设计落点：禁止多角色绑定到同一运行时（同一 baseUrl）的不同模型；S1 profile/角色绑定加校验——同 baseUrl 绑不同模型即拦截（400/409）。删除代决的「UI 警示文案」与「LM Studio 实机实测」两项放行前置（功能禁止，无实测必要）。依据：DEC-2026-1202-07 切档中断风险在配置层根除。
+4. **Q4 批次范围：S0→S3 全做，四切片各自独立验收**（与代决一致）。S4（Q1）排 S0→S3 之后；key 加密仍批 2 挂账（待 owner 答数据根可搬迁性）。
+
+**不变量（沿 DEC-2026-1206-01）：** 文件压过 env（DEC-2026-1112-02）；mock 仅认 env（DEC-2026-1117-03）；数据根在安装目录（DEC-2026-1123-01）；新文件隔离/旧 config.json 只读不写/迁移测试+回滚演练；发版门不触碰、最终验收放行归 owner（DEC-2026-1203-06）；回归基线只增不减。
+
+**覆盖关系：** DEC-2026-1206-01 [PROXY-DECISION] 被本条整体覆盖（owner 决定优先）；其中 Q1/Q3 作废，Q2/Q4 结论与本条一致。迁移处置（HIGH_RISK_OBJECTION 闭环）不变。
+
+**留悬置待 owner（不阻塞 S0-S3）：** 装机数据根是否要求可搬迁（批 2 key 加密前提）。
+
+**执行影响：** code-planner 正按 1206-01 规格写 docs/plans/2026-12-06-api-redesign.md；Q3 改「禁止同运行时多绑」、Q1 改「S4 排期核心后」须同步——已发 SendMessage 通知，S1 卡面加「禁止同 baseUrl 绑多模型」校验任务，计划补 S4 占位节（核心后、本轮不开工）。
