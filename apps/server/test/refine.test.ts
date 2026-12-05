@@ -312,3 +312,22 @@ describe('normalizeDescriptionDraft 归一纯函数（DEC-2026-1130-01 C 卡）'
     expect(normalizeDescriptionDraft('')).toBe('');
   });
 });
+
+// S0-D（bug③）：refiner=cloud 时 maxOutputTokens 必须取 deps.providerConfig.maxOutput，
+// 而非 deps.config.providers.local.maxOutput。两者刻意错位（999 vs 8192）钉行为差异。
+describe('refine providerConfig 能力解析（S0-D）', () => {
+  it('refiner=cloud：providerConfig.maxOutput=8192 / contextWindow=200000 → 不分块且 maxOutputTokens=8192', async () => {
+    const divergentConfig = {
+      timeouts: { refine: TIMEOUT },
+      providers: { local: { maxOutput: 999 } },
+    } as unknown as AppConfig;
+    const { provider, calls } = makeProvider(() => ok('摘'.repeat(10)));
+    const result = await refineDescriptionWithLlm(
+      { provider, config: divergentConfig, providerConfig: makeProviderConfig(200000) },
+      { raw: '甲'.repeat(12000), budgetChars: 20000 },
+    );
+    expect(calls.length).toBe(1); // contextWindow 200000 ≥ 80000 → 单次路径
+    expect(calls[0].maxOutputTokens).toBe(LOCAL_MAX_OUTPUT); // 错位红点：直读 config.providers.local 会得 999
+    expect(result.description).toContain('摘');
+  });
+});

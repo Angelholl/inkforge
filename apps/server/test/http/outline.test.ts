@@ -7,7 +7,7 @@ import { buildApp } from '../../src/app';
 import { createMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
 import type { LlmProvider } from '../../src/llm/types';
-import { buildCapturingApp, capturedRequests as calls } from '../fixtures/plannerHarness';
+import { blueprintText, buildCapturingApp, capturedRequests as calls } from '../fixtures/plannerHarness';
 
 const OUTLINE_TEXT = [
   '# 1',
@@ -86,7 +86,7 @@ describe('POST /api/books/:bookId/outline-suggest', () => {
     const capturingPlanner: LlmProvider = {
       complete: async (req) => {
         captured.push({ system: req.system, user: req.user });
-        return { text: OUTLINE_TEXT, usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+        return { text: blueprintText(200), usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
       },
     };
     const app2 = await buildApp({
@@ -161,6 +161,53 @@ describe('DEC-2026-1130-02：上限 200 与预算/超时接线', () => {
       expect(req.meta.step).toBe('summarize');
     } finally {
       await capturingApp.close();
+    }
+  });
+});
+
+// S0-D（bug③）：planner=cloud 时 outline-suggest 预算按 resolveRole(config,'planner') 解析。
+// 两档 maxOutput 同值且 200 章输出预算远小于窗口 clamp，数值面同值；错位观察面钉在 routes 装配段源头。
+describe('outline-suggest planner=cloud 错位面（S0-D）', () => {
+  it('max_tokens===outputBudget（58048）且 routes 装配段零 config.providers.local 残留', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-outline-cloud-'));
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: dir,
+      INKFORGE_ROLE_PLANNER: 'cloud',
+      INKFORGE_CLOUD_BASE_URL: 'http://127.0.0.1:9/v1',
+      INKFORGE_CLOUD_API_KEY: 'cloud-key',
+      INKFORGE_CLOUD_MODEL: 'cloud-model',
+    });
+    const cloudCalls: Array<{ maxOutputTokens: number }> = [];
+    const plannerProvider: LlmProvider = {
+      complete: async (req) => {
+        cloudCalls.push({ maxOutputTokens: req.maxOutputTokens });
+        return { text: blueprintText(200), usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+      },
+    };
+    const cloudDb = openDb(path.join(config.dataDir, 'inkforge.db'));
+    const app = await buildApp({
+      config,
+      provider: createMockProvider({ summarize: { text: OUTLINE_TEXT } }),
+      summarizerProvider: createMockProvider({ summarize: { text: OUTLINE_TEXT } }),
+      plannerProvider,
+      db: cloudDb,
+      inlineQueue: true,
+    });
+    try {
+      const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '大纲云档测书', description: '修真大陆，少年逆天改命。' } });
+      const bookId = (created.json() as { id: string }).id;
+      const r = await app.inject({ method: 'POST', url: `/api/books/${bookId}/outline-suggest`, payload: { chapterCount: 200 } });
+      expect(r.statusCode).toBe(200);
+      expect(cloudCalls.at(-1)!.maxOutputTokens).toBe(58048);
+      const src = fs.readFileSync(new URL('../../src/http/routes.ts', import.meta.url), 'utf8');
+      const cut = src.indexOf('const assembled = assembleContext(slots, config.providers.local');
+      expect(cut).toBeGreaterThan(0); // 选段重写豁免点锚在（S1-B 收编前保留）
+      expect(src.slice(0, cut)).not.toContain('config.providers.local');
+    } finally {
+      await app.close();
+      try { cloudDb.close(); } catch { /* ignore */ }
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows 锁瞬态 */ }
     }
   });
 });

@@ -53,7 +53,7 @@ export async function refineDescriptionWithLlm(
     system: '你是设定集精炼助手。严格按输出格式作答。',
     temperature: 0.3,
     topP: 0.9,
-    maxOutputTokens: config.providers.local.maxOutput,
+    maxOutputTokens: providerConfig.maxOutput, // S0-D（bug③）：能力按角色解析的 providerConfig，不再直读 local 档
     timeoutMs: config.timeouts.refine,
     meta: { step: 'refine' as const },
     signal,

@@ -196,3 +196,43 @@ describe('拆解仿写路由', () => {
     }
   });
 });
+
+// S0-D（bug③）：summarizer=cloud 时 imitation analyze 的 providerConfig 必须按
+// resolveRole(config,'summarizer') 解析。观察面钉在 routes 装配段源头（providerConfig 仅入
+// estimateOutputBudget clamp，两档 maxOutput 同值、CHAPTER_COUNT_CAP=200 下 clamp 不可达，无数值观察面）。
+describe('imitation analyze summarizer=cloud 错位面（S0-D）', () => {
+  it('cloud 档 analyze 200 且 routes 装配段零 config.providers.local 残留', async () => {
+    const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-imitation-cloud-'));
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: cloudDir,
+      INKFORGE_ROLE_SUMMARIZER: 'cloud',
+      INKFORGE_CLOUD_BASE_URL: 'http://127.0.0.1:9/v1',
+      INKFORGE_CLOUD_API_KEY: 'cloud-key',
+      INKFORGE_CLOUD_MODEL: 'cloud-model',
+    });
+    const cloudDb = openDb(path.join(cloudConfig.dataDir, 'inkforge.db'));
+    const cloudApp = await buildApp({
+      config: cloudConfig,
+      provider: createMockProvider({ summarize: { text: STRUCTURE_TEXT } }),
+      summarizerProvider: createMockProvider({
+        summarize: { sequence: [{ text: STRUCTURE_TEXT }, { text: RULES_TEXT }, { text: blueprintText(3) }] },
+      }),
+      db: cloudDb,
+      inlineQueue: true,
+    });
+    try {
+      const r = await cloudApp.inject({ method: 'POST', url: '/api/imitation-profiles/analyze', payload: { name: '仿写云档', text: SAMPLE, chapterCount: 3 } });
+      expect(r.statusCode).toBe(200);
+      expect((r.json() as { draft: { blueprint: unknown[] } }).draft.blueprint).toHaveLength(3);
+      const src = fs.readFileSync(new URL('../../src/http/routes.ts', import.meta.url), 'utf8');
+      const cut = src.indexOf('const assembled = assembleContext(slots, config.providers.local');
+      expect(cut).toBeGreaterThan(0); // 选段重写豁免点锚在（S1-B 收编前保留）
+      expect(src.slice(0, cut)).not.toContain('config.providers.local');
+    } finally {
+      await cloudApp.close();
+      try { cloudDb.close(); } catch { /* ignore */ }
+      try { fs.rmSync(cloudDir, { recursive: true, force: true }); } catch { /* Windows 锁瞬态 */ }
+    }
+  });
+});

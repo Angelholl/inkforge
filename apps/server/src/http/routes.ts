@@ -58,8 +58,9 @@ import { estimateOutputBudget, estimateRequestTimeoutMs } from '../pipeline/budg
 import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
 import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
 import { createAnthropicProvider } from '../llm/anthropic';
-import { createRoleProvider, pickProviderForRole } from '../llm/factory';
+import { createRoleProvider } from '../llm/factory';
 import { parseBlueprint, parseOutline, parseOutlineTree, type ParsedBlueprint } from '../llm/plainproto';
+import { resolveRole } from '../llm/resolve';
 import { repairPrompt } from '../quality/l1';
 import { renderBlueprintTask, renderCharacterCards, renderDescriptionSuggestTask, renderOutlineCardSchedule, renderOutlineCheckTask, renderOutlineTask, renderOutlineTreeBrief, renderOutlineTreeTask, renderPlannerCharacterBrief } from '../prompts/render';
 import type { AppConfig, ProviderConfig } from '../config';
@@ -434,7 +435,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     const provider = state.refinerProvider ?? createRoleProvider(config, 'refiner');
     try {
       const result = await refineDescriptionWithLlm(
-        { provider, config, providerConfig: pickProviderForRole(config, 'refiner') },
+        { provider, config, providerConfig: resolveRole(config, 'refiner').provider }, // S0-D（bug③）
         { raw: body.content, budgetChars: 20000, signal: ac.signal },
       );
       reply.send(result);
@@ -577,7 +578,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       { name: 'characters', content: charactersText, budgetChars: 1500, stable: false, keep: 'head' as const },
       { name: 'task', content: taskText, budgetChars: 800, stable: false, keep: 'head' as const },
     ].filter((s) => s.content !== '');
-    const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const totalBudget = plannerCap.contextWindow - plannerCap.maxOutput - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -586,7 +588,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       user: assembled.user,
       temperature: 0.3,
       topP: 0.9,
-      maxOutputTokens: config.providers.local.maxOutput,
+      maxOutputTokens: plannerCap.maxOutput,
       timeoutMs: 180000,
       meta: { step: 'summarize' as const },
     });
@@ -650,7 +652,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       ...(seedBrief ? [{ name: 'seedText', content: seedBrief, budgetChars: 3000, stable: false, keep: 'head' as const }] : []),
       { name: 'task', content: taskText, budgetChars: b.task, stable: false, keep: 'head' as const },
     ];
-    const totalBudget = config.providers.local.contextWindow - config.providers.local.maxOutput - 500;
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const totalBudget = plannerCap.contextWindow - plannerCap.maxOutput - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -659,7 +662,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       user,
       temperature: 0.3,
       topP: 0.9,
-      maxOutputTokens: config.providers.local.maxOutput,
+      maxOutputTokens: plannerCap.maxOutput,
       timeoutMs: 180000,
       meta: { step: 'summarize' as const, chapterNo },
     });
@@ -746,12 +749,13 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       { name: 'task', content: renderOutlineTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
     // DEC-2026-1130-02：输出预算随章数放大，prompt 预算反向让位（沿 chapter.ts 槽位合计口径）。
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
     const outputBudget = estimateOutputBudget(
       chapterCount * 70,
       slots.reduce((sum, s) => sum + s.budgetChars, 0),
-      config.providers.local,
+      plannerCap.provider,
     );
-    const totalBudget = config.providers.local.contextWindow - outputBudget - 500;
+    const totalBudget = plannerCap.contextWindow - outputBudget - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -807,12 +811,13 @@ ${repairPrompt(first.errors)}`))).text,
       { name: 'task', content: renderOutlineTreeTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
     // DEC-2026-1130-02：树固定 600s，系数 25（N=200→22048 token，实测贴边可行）。
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
     const outputBudget = estimateOutputBudget(
       chapterCount * 25,
       slots.reduce((sum, s) => sum + s.budgetChars, 0),
-      config.providers.local,
+      plannerCap.provider,
     );
-    const totalBudget = config.providers.local.contextWindow - outputBudget - 500;
+    const totalBudget = plannerCap.contextWindow - outputBudget - 500;
     const assembled = assembleContext(slots, totalBudget);
 
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
@@ -874,13 +879,14 @@ ${repairPrompt(first.errors)}`))).text,
     const cardsText = renderOutlineCardSchedule(cards);
     if (cardsText === '') return reply.code(400).send({ error: '大纲树中无可比对的卡安排' });
 
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
     const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
     const res = await plannerProvider.complete({
       system: OUTLINE_CHECK_HARD_RULES,
       user: renderOutlineCheckTask({ summariesText, cardsText }),
       temperature: 0.2,
       topP: 0.9,
-      maxOutputTokens: config.providers.local.maxOutput,
+      maxOutputTokens: plannerCap.maxOutput,
       timeoutMs: config.timeouts.summarize,
       meta: { step: 'summarize' as const, chapterNo: upTo },
     });
@@ -1440,7 +1446,7 @@ ${repairPrompt(first.errors)}`))).text,
     abortOnDisconnect(reply, ac);
     const provider = state.summarizerProvider ?? createRoleProvider(config, 'summarizer');
     try {
-      const draft = await analyzeImitation({ db, provider, providerConfig: config.providers.local, signal: ac.signal }, body);
+      const draft = await analyzeImitation({ db, provider, providerConfig: resolveRole(config, 'summarizer').provider, signal: ac.signal }, body); // S0-D（bug③）
       reply.send({ draft });
     } catch (e) {
       reply.code(502).send({ error: (e as Error).message });
@@ -1693,6 +1699,7 @@ ${repairPrompt(first.errors)}`))).text,
       candidateStyles,
       candidatePlanner,
     });
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
     const analyzer = state.plannerProvider ?? createRoleProvider(config, 'planner');
     try {
       // summarize 步缝（同 routes.ts:458 planner 缝形态）；超时/抛错在下方 catch 统一降级
@@ -1701,7 +1708,7 @@ ${repairPrompt(first.errors)}`))).text,
         user: prompt,
         temperature: 0.3,
         topP: 0.9,
-        maxOutputTokens: config.providers.local.maxOutput,
+        maxOutputTokens: plannerCap.maxOutput,
         timeoutMs: 120000,
         meta: { step: 'summarize' },
       });

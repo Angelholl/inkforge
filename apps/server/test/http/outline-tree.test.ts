@@ -8,6 +8,7 @@ import { createMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
 import * as continuityRepo from '../../src/db/repositories/continuity';
 import type { OutlineTreeDto } from '@inkforge/shared';
+import type { LlmProvider } from '../../src/llm/types';
 import { makeCapturing } from '../fixtures/plannerHarness';
 
 const TREE_TEXT = `VOLUME: 第一卷 草原崛起
@@ -258,6 +259,114 @@ describe('DEC-2026-1130-02：上限 200 与预算/超时接线', () => {
       expect(req.signal instanceof AbortSignal).toBe(true);
     } finally {
       await capturingApp.close();
+    }
+  });
+});
+
+// S0-D（bug③）：planner=cloud 时 outline-tree-suggest / outline-check 按 resolveRole(config,'planner') 解析。
+// 两档 maxOutput 同值 8192、输出预算远小于窗口 clamp，数值面同值；错位观察面钉在 routes 装配段源头。
+describe('outline-tree / outline-check planner=cloud 错位面（S0-D）', () => {
+  const CLOUD_ENV = {
+    INKFORGE_ROLE_PLANNER: 'cloud',
+    INKFORGE_CLOUD_BASE_URL: 'http://127.0.0.1:9/v1',
+    INKFORGE_CLOUD_API_KEY: 'cloud-key',
+    INKFORGE_CLOUD_MODEL: 'cloud-model',
+  };
+
+  const CHECK_TREE: OutlineTreeDto = {
+    volumes: [
+      {
+        title: '卷一', body: '', seq: 1,
+        stages: [
+          {
+            title: '阶段一', body: '', seq: 1,
+            cards: [
+              { title: '出发', body: '告别村落。', seq: 1, chapterFrom: 1, chapterTo: 2 },
+              { title: '边城', body: '守卫盘查。', seq: 2, chapterFrom: 3, chapterTo: 4 },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  it('outline-tree-suggest：maxOutputTokens=22048（cloud 档 clamp 后同值）且 routes 装配段零 config.providers.local 残留', async () => {
+    const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-tree-cloud-'));
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: cloudDir,
+      ...CLOUD_ENV,
+    });
+    const cloudCalls: Array<{ maxOutputTokens: number }> = [];
+    const plannerProvider: LlmProvider = {
+      complete: async (req) => {
+        cloudCalls.push({ maxOutputTokens: req.maxOutputTokens });
+        return { text: TREE_TEXT, usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+      },
+    };
+    const cloudDb = openDb(path.join(cloudConfig.dataDir, 'inkforge.db'));
+    const cloudApp = await buildApp({
+      config: cloudConfig,
+      provider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+      summarizerProvider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+      plannerProvider,
+      db: cloudDb,
+      inlineQueue: true,
+    });
+    try {
+      const created = await cloudApp.inject({ method: 'POST', url: '/api/books', payload: { title: '树云档测书' } });
+      const bookId = (created.json() as { id: string }).id;
+      const r = await cloudApp.inject({ method: 'POST', url: `/api/books/${bookId}/outline-tree-suggest`, payload: { chapterCount: 200 } });
+      expect(r.statusCode).toBe(200);
+      expect(cloudCalls.at(-1)!.maxOutputTokens).toBe(22048);
+      const src = fs.readFileSync(new URL('../../src/http/routes.ts', import.meta.url), 'utf8');
+      const cut = src.indexOf('const assembled = assembleContext(slots, config.providers.local');
+      expect(cut).toBeGreaterThan(0); // 选段重写豁免点锚在（S1-B 收编前保留）
+      expect(src.slice(0, cut)).not.toContain('config.providers.local');
+    } finally {
+      await cloudApp.close();
+      try { cloudDb.close(); } catch { /* ignore */ }
+      try { fs.rmSync(cloudDir, { recursive: true, force: true }); } catch { /* Windows 锁瞬态 */ }
+    }
+  });
+
+  it('outline-check：maxOutputTokens=8192（mock 捕获 planner 请求）', async () => {
+    const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-check-cloud-'));
+    const cloudConfig = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: cloudDir,
+      ...CLOUD_ENV,
+    });
+    const checkCalls: Array<{ maxOutputTokens: number }> = [];
+    const plannerProvider: LlmProvider = {
+      complete: async (req) => {
+        checkCalls.push({ maxOutputTokens: req.maxOutputTokens });
+        return { text: REPORT_TEXT, usage: { promptTokens: 0, completionTokens: 0 }, finishReason: 'stop' };
+      },
+    };
+    const cloudDb = openDb(path.join(cloudConfig.dataDir, 'inkforge.db'));
+    const cloudApp = await buildApp({
+      config: cloudConfig,
+      provider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+      summarizerProvider: createMockProvider({ summarize: { text: TREE_TEXT } }),
+      plannerProvider,
+      db: cloudDb,
+      inlineQueue: true,
+    });
+    try {
+      const created = await cloudApp.inject({ method: 'POST', url: '/api/books', payload: { title: '复核云档测书' } });
+      const bookId = (created.json() as { id: string }).id;
+      const put = await cloudApp.inject({ method: 'PUT', url: `/api/books/${bookId}/outline-tree`, payload: { tree: CHECK_TREE } });
+      expect(put.statusCode).toBe(200);
+      continuityRepo.upsertChapterSummary(cloudDb, { bookId, chapterNo: 1, summary: '少年出发', beats: [], openThreads: [] });
+      continuityRepo.upsertChapterSummary(cloudDb, { bookId, chapterNo: 2, summary: '抵达边城', beats: [], openThreads: [] });
+      const check = await cloudApp.inject({ method: 'POST', url: `/api/books/${bookId}/outline-check`, payload: {} });
+      expect(check.statusCode).toBe(200);
+      expect(checkCalls.at(-1)!.maxOutputTokens).toBe(8192);
+    } finally {
+      await cloudApp.close();
+      try { cloudDb.close(); } catch { /* ignore */ }
+      try { fs.rmSync(cloudDir, { recursive: true, force: true }); } catch { /* Windows 锁瞬态 */ }
     }
   });
 });

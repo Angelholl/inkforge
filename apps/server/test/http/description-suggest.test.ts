@@ -28,11 +28,13 @@ async function makeHarness(opts: {
   chapters?: Array<{ title: string; content: string }>;
   summaries?: Array<{ chapterNo: number; summary: string }>;
   characters?: Array<{ name: string; baseSetting: string }>;
+  env?: Record<string, string>;
 }): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-desc-suggest-'));
   const config = loadConfig({
     STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
     INKFORGE_DATA_DIR: path.join(dir, 'srv'),
+    ...opts.env,
   });
   const plannerCalls: CompletionRequest[] = [];
   const inner = createMockProvider({ summarize: opts.summarize });
@@ -188,5 +190,33 @@ describe('POST /api/books/:bookId/description-suggest（DEC-2026-1130-01 C 卡�
     });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({ description: '归纳出的简介正文' });
+  });
+
+  // S0-D（bug③）：planner=cloud 时预算/上限按 resolveRole(config,'planner') 解析。
+  // maxOutput 两档同值 8192，错位面在 contextWindow（524288 vs 200000）——观察面钉在 routes 装配段源头：
+  // 选段重写豁免点（:2075 附近）之前不允许出现 config.providers.local 直读。
+  it('⑧ planner=cloud 错位面：maxOutputTokens=8192 且 routes 装配段零 config.providers.local 残留', async () => {
+    h = await makeHarness({
+      summarize: DEFAULT_DRAFT,
+      chapters: [{ title: '第一章', content: '文'.repeat(2000) }],
+      env: {
+        INKFORGE_ROLE_PLANNER: 'cloud',
+        INKFORGE_CLOUD_BASE_URL: 'http://127.0.0.1:9/v1',
+        INKFORGE_CLOUD_API_KEY: 'cloud-key',
+        INKFORGE_CLOUD_MODEL: 'cloud-model',
+      },
+    });
+    const r = await h.app.inject({
+      method: 'POST',
+      url: `/api/books/${h.bookId}/description-suggest`,
+      payload: {},
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ description: '归纳出的简介正文' });
+    expect(h.plannerCalls[0].maxOutputTokens).toBe(8192);
+    const src = fs.readFileSync(new URL('../../src/http/routes.ts', import.meta.url), 'utf8');
+    const cut = src.indexOf('const assembled = assembleContext(slots, config.providers.local');
+    expect(cut).toBeGreaterThan(0); // 选段重写豁免点锚在（S1-B 收编前保留）
+    expect(src.slice(0, cut)).not.toContain('config.providers.local');
   });
 });

@@ -601,3 +601,39 @@ LANDING: H（阁楼场：张三×木匣）`;
     ]);
   });
 });
+
+// S0-D（bug③）：planner=cloud 时 suggestBlueprintCore 预算/上限按 resolveRole(config,'planner') 解析。
+// maxOutput 两档同值 8192，错位面在 contextWindow（524288 vs 200000）——观察面钉在 routes 装配段源头。
+describe('blueprint-suggest planner=cloud 错位面（S0-D）', () => {
+  it('maxOutputTokens=8192 且 routes 装配段零 config.providers.local 残留', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-bp-cloud-'));
+    const config = loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs',
+      INKFORGE_DATA_DIR: path.join(dir, 'srv'),
+      INKFORGE_ROLE_PLANNER: 'cloud',
+      INKFORGE_CLOUD_BASE_URL: 'http://127.0.0.1:9/v1',
+      INKFORGE_CLOUD_API_KEY: 'cloud-key',
+      INKFORGE_CLOUD_MODEL: 'cloud-model',
+    });
+    const plannerCalls: CompletionRequest[] = [];
+    const inner = createMockProvider({ summarize: { text: BLUEPRINT_TEXT } });
+    const plannerProvider: LlmProvider = {
+      async complete(req) { plannerCalls.push(req); return inner.complete(req); },
+    };
+    const db = openDb(path.join(config.dataDir, 'inkforge.db'));
+    const app = await buildApp({ config, provider: createDefaultMockProvider(), plannerProvider, db, inlineQueue: true });
+    try {
+      const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '蓝图云档测书' } });
+      const bookId = (created.json() as { id: string }).id;
+      const sug = await app.inject({ method: 'POST', url: `/api/books/${bookId}/blueprint-suggest`, payload: { chapterNo: 1 } });
+      expect(sug.statusCode).toBe(200);
+      expect(plannerCalls[0].maxOutputTokens).toBe(8192);
+      const src = fs.readFileSync(new URL('../../src/http/routes.ts', import.meta.url), 'utf8');
+      const cut = src.indexOf('const assembled = assembleContext(slots, config.providers.local');
+      expect(cut).toBeGreaterThan(0); // 选段重写豁免点锚在（S1-B 收编前保留）
+      expect(src.slice(0, cut)).not.toContain('config.providers.local');
+    } finally {
+      await app.close();
+    }
+  });
+});
