@@ -4,8 +4,8 @@ import { openDb } from '../db/open';
 import { migrate } from '../db/migrate';
 import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
-import { createAnthropicProvider } from '../llm/anthropic';
 import { createMockProvider } from '../llm/mock';
+import { createRoleProvider } from '../llm/factory';
 import type { LlmProvider } from '../llm/types';
 import { getChapter, getVersion } from '../db/repositories/chapters';
 import { listSummaries } from '../db/repositories/continuity';
@@ -97,7 +97,7 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const db = openDb(path.join(config.dataDir, 'inkforge.db'));
   migrate(db);
-  const provider = config.mock ? createMockProvider({}) : createAnthropicProvider(config.providers.local);
+  const provider = config.mock ? createMockProvider({}) : createRoleProvider(config, 'summarizer');
   const res = await runBackfillSummaries({ db, provider, config, log: (s) => console.log(s) }, { bookId, from, to, force });
   db.close();
   process.exit(res.exitCode);

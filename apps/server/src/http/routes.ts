@@ -2132,7 +2132,7 @@ ${repairPrompt(first.errors)}`))).text,
       { name: 'task', content: taskInstruction, budgetChars: 500, stable: false, keep: 'head' as const },
     ];
     const assembled = assembleContext(slots, config.providers.local.contextWindow - config.providers.local.maxOutput - 500);
-    const res = await provider.complete({
+    const res = await createRoleProvider(config, 'rewriter').complete({
       system: assembled.system,
       user: assembled.user,
       temperature: 0.7,

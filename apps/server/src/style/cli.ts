@@ -2,8 +2,8 @@ import path from 'node:path';
 import { loadConfig } from '../config';
 import { openDb } from '../db/open';
 import { migrate } from '../db/migrate';
-import { createAnthropicProvider } from '../llm/anthropic';
 import { createMockProvider } from '../llm/mock';
+import { createRoleProvider } from '../llm/factory';
 import { distillStyleProfile } from './distill';
 import { pickFewShotSamples, sampleReferenceText } from './sample';
 import { computeStyleMetrics } from './metrics';
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const db = openDb(path.join(config.dataDir, 'inkforge.db'));
   migrate(db);
-  const provider = config.mock ? createMockProvider({ summarize: { text: MOCK_ANALYSIS } }) : createAnthropicProvider(config.providers.local);
+  const provider = config.mock ? createMockProvider({ summarize: { text: MOCK_ANALYSIS } }) : createRoleProvider(config, 'summarizer');
   const samples = pickFewShotSamples(fs.readFileSync(sourcePath, 'utf8'));
   const segments = sampleReferenceText(fs.readFileSync(sourcePath, 'utf8'));
   const profileId = await distillStyleProfile({ db, provider }, { name, sourcePath, samples });
