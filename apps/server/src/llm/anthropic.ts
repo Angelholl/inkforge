@@ -111,7 +111,7 @@ interface SseEvent {
   data: string;
 }
 
-async function* readSse(resp: Response): AsyncGenerator<SseEvent> {
+export async function* readSse(resp: Response): AsyncGenerator<SseEvent> {
   const body = resp.body;
   if (!body) throw new ProviderError('empty stream body', 'other');
   const decoder = new TextDecoder();
