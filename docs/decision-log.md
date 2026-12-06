@@ -1370,3 +1370,23 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 5. **委托留痕**（critic [INFO_GAP] 补档）：owner 指令链=「项目继续未完部分」+「未答复」（三门维持待决）+「待决部分本会话裁决开工，现在决策」（委托待决开发项裁决+开工）+「run.notice 在本轮完成后就可以接档继续」（R2 提级批准）。裁决范围覆盖：S4 细化（端点/模型/时间窗=现在；预设钉值=code-planner D1 草拟默认，验收以存在性+protocol+Q3 为准、数值可调不另开卡）/ S4→批 2 排序 / 批 2 延后。Q3 校验维持现状（validateRuntimeUniqueness 按 normalizeBaseUrl 分组、protocol 无关、mutate/loadHotReload 两写路径均强制，openai 预设自动继承，零校验代码改动，仅补跨协议钉测）——critic 提的「云端误伤/localhost 绕过」属既存限制，不在 S4 修（Q3 重设计范围外），登记已知。run.notice 经 owner 批准提级为接档。**三门（push/发版/最终验收放行）维持 owner 待决，本会话未执行任何门控动作。**
 
 **评议状态：** decision-critic [HIGH_RISK_OBJECTION]（裁决 2c worker 旁路）已采纳（S4-F+S4-G 落地）；[DEPENDENCY-IMPACT]（run.notice 推翻 R2）已处置（移出核心、owner 批准转接档）；批 2 跨机 DPAPI 矛盾登记为 owner 澄清项（不代裁）。无未决异议。owner 委托范围明确（待决开发项裁决+开工），三门不在委托内、维持待决。
+
+## DEC-2026-1207-01 主模型裁决：批 2（DPAPI+数据根）规划期裁决 + koffi 勘误 + owner 挂起登记（2026-12-07）
+
+**背景：** S4 + 接档（E1/E2）全收口（HEAD 0520819，server/web/shared 全量测试绿、只增不减）后，owner 委托「待决部分本会话裁决开工」。批 2 = 最后待决开发项（owner 确认需求 DEC-2026-1206-03「数据根可搬迁」+ owner DPAPI 补充裁决「维持『DPAPI 加密』，安全性更重要」已登记 DEC-2026-1206-04 第 4 点）。code-planner 产批 2 计划草拟（docs/plans/2026-12-07-batch2-dpapi-dataroot.md，五卡 Task-01~05，draft 态未提交）；decision-critic 评议（读计划+代码+DEC），产 2 项 [HIGH_RISK_OBJECTION]（H1/H2）+ R1-R10 技术增量 + owner 决策点建议。主模型回应 HIGH_RISK + 亲持技术裁决；owner 独占域登记挂起（owner 静默、AskUserQuestion 两次未答）。
+
+**1. [勘误 DEC-2026-1206-04] DPAPI 可达路径——正式更正：** DEC-2026-1206-04 裁决 4 登记「Node sidecar 无内置 DPAPI 可达路径」——**不成立，按 critic 建议（开工前正式归档）更正**。主模型实证（2026-12-07）：`koffi ^3.3.7` 已是 server 运行依赖（apps/server/package.json:19）；`power.ts` 有 koffi FFI 调 kernel32.dll SetThreadExecutionState 完整先例（injectKoffiForTest 测试注入 :13 / win32 门 :20 / koffi.load('kernel32.dll') :24 / try-catch 降级 :30-32）；build-dist.mjs EXTERNALS 含 koffi（打包闭环）；worker 进程生产已用 koffi（queue.ts）。→ **DPAPI 经 koffi FFI 进程内直调 crypt32.dll CryptProtectData/CryptUnprotectData 可达，零新增依赖**。计划 §1.3 koffi 前提据此更正（koffi 非「待引入」而「已在用」）。
+
+**2. D-1 DPAPI 可达路径 = koffi FFI 直调 crypt32.dll（主模型亲持）：** owner 缺位，方案取舍按 AGENTS.md「常态 owner 决或主模型亲持」由主模型亲持；critic 支持（b'），驳回项对比成立（PowerShell=明文过管道+每次调用慢、napi-rs=新原生构建链重复造轮、Tauri 侧=破坏 dev 无壳部署）。**Task-01 spike 15 分钟实证证伪 + PowerShell 兜底逃生门**；critic 增量并入计划修订：ppszDataDescr 传 NULL（不用 out 指针+LocalFree）、spike 通过标准扩为「build-dist 产物 service+worker 双 bundle 真实往返」、真跨进程测试用例（spawn 子进程——同进程不能证 CurrentUser 跨进程语义）、entropy 常量钉死不可变（绑 dpapi:v1: 前缀版本）、CI 秒级门（DPAPI 不可用则 skip+mark）。
+
+**3. H2 [HIGH_RISK_OBJECTION] D-4 单向门回滚销毁——采纳，alt-1 解（主模型亲持）：** critic 推理确认：v2 文件 + 旧 v1 代码 → readProvidersFile 回 null → migrateLegacyToProviders 覆写 v2 → profiles/overrides/role 绑定不可逆销毁（不在 config.json、重装机不可恢复）。**裁 = alt-1：不 bump schemaVersion，`dpapi:v1:` 前缀自描述**——旧版读 v2（schemaVersion:1 不变、keyRef 是密文串）把密文当 key 得 401 但**配置存活可编辑**，销毁根因消除；与计划自身「格式校验认前缀非认 schema」内部一致；DEC-2026-1206-04「版本升级留批 2」是预留语非强制。critic 所指销毁风险真实，但其 magnitude 取决于「v1 曾独立发版」——而 alt-1 使发布次序无关，无论 v1 是否曾发都根除销毁，裁决稳健。
+
+**4. H1 [HIGH_RISK_OBJECTION] config.json 明文残留——采纳，处置登记 owner 挂起：** critic 事实链确认（settings.ts:9/12 明文 key 字段、v0.2.6 已写入 STRATA_API_KEY、PUT disabled 409 只读、POST /api/settings/test 仍消费明文、迁移只 copy 不删原件、inkforge.env 同型）。计划「搬迁=密文拷贝」只对 providers.json 成立；config.json/inkforge.env 明文残留 = 加密承诺破（同 key 仍明文在同目录）。**处置涉「config.json 只读」不变量（DEC-2026-1206-01 附加条件①）= 规则变更 + 回滚清单④ = owner 独占（AGENTS.md：规则变更任何情形不得代决；decision-proxy 四门亦求「无未决 HIGH_RISK_OBJECTION」，H1 正是）** → 登记 owner 挂起：选项 a（迁移后擦 key 字段，开只读不变量例外）/ b（维持只读+UI 告警）/ c（接受残留，与 owner「安全性更重要」矛盾）。[DEPENDENCY-IMPACT]：H1 处置后另启「config.json 只读」不变量复议。
+
+**5. D-6 搬迁范围——登记 owner 挂起：** owner 独占（需求澄清——「数据/exe 分离」是否真实场景？）。选项 i：壳侧 DATA_ROOT_REDIRECT pointer（Task-04 壳卡）/ 选项 ii：整体搬安装目录（零代码+文档，tauri.conf currentUser 装机已满足「搬后数据存活」）。
+
+**6. R1-R10 技术增量：** 待 owner 裁 H1/D-6 后并入计划修订（planner）——关键项：R3 迁移钩子（既有 v1 文件不被启动迁移加密，须「existing v1 则重写 v2」分支）、R4 v1→v2 重写只在 service 启动路径（worker 只读，避与 PUT 的 lost-update 竞态）、R5 写后复核（加密后立即解密比对，不符即中止，防「不 throw 但算错」的不可逆坏密文）、R8 解密失败分类（unreachable vs mismatch，写路径不得销毁密文）、R9/R10 指针 fail-stop（有效但目标不可达/空 → 不静默换根，fail-stop 或用户可见告警）、Task-02 拆分评估（02a/02b）、Task-05 文件集修正（排除 decision-log）、新增 config.json 残留处置卡（H1 裁后）。
+
+**owner 状态与阻塞：** owner 静默（H1/D-6/三门/「下一步」均未答，AskUserQuestion 两次未答）。批 2 执行**阻塞待 owner H1（config.json 处置）+ D-6（搬迁范围）**——owner 独占（规则变更/需求澄清），按 AGENTS.md 不代决；H1 是 HIGH_RISK 安全缺口，owner「安全性更重要」裁决要求处置完成才发版。技术地基已备（D-1/D-4 已裁、koffi 勘误实证），owner 裁后 → planner 修计划（R1-R10 + H1 处置卡 + D-6 范围）→ 开工。
+
+**评议状态：** decision-critic H1/H2 [HIGH_RISK_OBJECTION] 均采纳（H1 处置=owner 独占登记挂起不代裁；H2 alt-1 解主模型亲持）。主模型权限内无未决 HIGH_RISK。三门（push/发版/最终验收放行）维持 owner 待决，本会话未执行任何门控动作。S4+接档 commits + 本 DEC 积存待 push。
