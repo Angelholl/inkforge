@@ -1,10 +1,13 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
 import { pickProviderForRole, createRoleProvider } from '../../src/llm/factory';
 import { writeProvidersFileAtomic, type ProvidersFile } from '../../src/llm/providers-file';
+
+process.env.INKFORGE_TEST_NO_MAIN = '1'; // worker/main 仅作 buildRoleProviders 模块导入（禁启动 main 循环）
 
 const BASE = { STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs' };
 
@@ -95,21 +98,116 @@ describe('createRoleProvider', () => {
     }
   });
 
-  // 用例 6：openai 槽位 → 显式报错（S4 实现前禁静默走 anthropic）
-  it('profile.protocol=openai → createRoleProvider throw OpenAI 协议未实现（S4 挂起）', () => {
-    const c = loadConfigWithProviders({
-      profiles: [
-        {
-          id: 'p-openai',
-          label: 'OpenAI',
-          protocol: 'openai',
-          baseUrl: 'https://api.openai.com/v1',
-          keyRef: 'sk-test',
-          model: 'gpt-test',
-        },
-      ],
+  // S4-F 用例 4：mock 开关优先语义钉死——mock=1 + openai profile → mock provider（不打真实端点）
+  it('mock=1 + openai profile → mock provider（mock 优先，不触 fixture）', async () => {
+    const port = await startRoutingFixture();
+    const c = loadConfigWithProviders(
+      {
+        profiles: [{ id: 'p-openai', label: 'OpenAI', protocol: 'openai', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-test', model: 'gpt-test' }],
+        roles: { defaultProfileId: 'p-openai' },
+      },
+      { ...BASE, INKFORGE_MOCK: '1' },
+    );
+    const p = createRoleProvider(c, 'drafter');
+    expect(typeof p.complete).toBe('function');
+    expect(routingFixtureHits()).toHaveLength(0); // mock 优先：零 HTTP 请求
+  });
+});
+
+// S4-F：openai 分支双路径回归（factory createRoleProvider + worker buildRoleProviders）。
+// fixture 端点按路径分形响应：/chat/completions → openai JSON，/messages → anthropic JSON；记录命中路径。
+let fixtureServer: http.Server | undefined;
+const fixtureHits: string[] = [];
+
+function startRoutingFixture(): Promise<number> {
+  fixtureHits.length = 0; // 每用例独立命中记录（防跨用例累加混因）
+  if (fixtureServer) return Promise.resolve((fixtureServer.address() as { port: number }).port);
+  fixtureServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      fixtureHits.push(req.url ?? '');
+      res.setHeader('content-type', 'application/json');
+      if (req.url?.endsWith('/chat/completions')) {
+        res.end(
+          JSON.stringify({
+            id: 'chatcmpl_1',
+            object: 'chat.completion',
+            model: 'gpt-test',
+            choices: [{ index: 0, message: { role: 'assistant', content: '你好' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+          }),
+        );
+      } else {
+        res.end(
+          JSON.stringify({
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'text', text: '你好' }],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 12, output_tokens: 3 },
+          }),
+        );
+      }
+    });
+  });
+  return new Promise((resolve) => {
+    fixtureServer!.listen(0, '127.0.0.1', () => resolve((fixtureServer!.address() as { port: number }).port));
+  });
+}
+
+const routingFixtureHits = (): string[] => fixtureHits;
+
+afterAll(async () => {
+  if (fixtureServer) await new Promise<void>((resolve) => fixtureServer!.close(() => resolve()));
+});
+
+describe('openai 分支（S4-F 双路径）', () => {
+  const REQ = { system: 's', user: 'u', temperature: 0.7, topP: 0.9, maxOutputTokens: 512, timeoutMs: 10000, meta: { step: 'draft' as const, chapterNo: 1 } };
+
+  function openaiConfig(port: number) {
+    return loadConfigWithProviders({
+      profiles: [{ id: 'p-openai', label: 'OpenAI', protocol: 'openai', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-test', model: 'gpt-test' }],
       roles: { defaultProfileId: 'p-openai' },
     });
-    expect(() => createRoleProvider(c, 'drafter')).toThrowError('OpenAI 协议未实现（S4 挂起）');
+  }
+
+  // 用例 1：createRoleProvider openai profile → 发 /chat/completions（非 /messages）
+  it('createRoleProvider：openai profile → fixture 收 /chat/completions', async () => {
+    const port = await startRoutingFixture();
+    const p = createRoleProvider(openaiConfig(port), 'drafter');
+    const r = await p.complete(REQ);
+    expect(r.text).toBe('你好');
+    expect(routingFixtureHits()).toHaveLength(1);
+    expect(routingFixtureHits()[0]).toBe('/v1/chat/completions');
+  });
+
+  // 用例 2：buildRoleProviders（生产 worker 唯一真实流量路径）openai profile → drafter 发 /chat/completions
+  it('buildRoleProviders：openai profile → drafter 对 fixture 发 /chat/completions', async () => {
+    const port = await startRoutingFixture();
+    const { buildRoleProviders } = await import('../../src/worker/main');
+    const providers = await buildRoleProviders(openaiConfig(port));
+    const r = await providers.drafter.complete(REQ);
+    expect(r.text).toBe('你好');
+    const hits = routingFixtureHits().filter((u) => u === '/v1/chat/completions');
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(routingFixtureHits().every((u) => u === '/v1/chat/completions')).toBe(true);
+  });
+
+  // 用例 3：anthropic profile 两路径仍发 /messages（分支不改旧路由）
+  it('anthropic profile 两路径仍发 /messages', async () => {
+    const port = await startRoutingFixture();
+    const c = loadConfigWithProviders({
+      profiles: [{ id: 'p-ant', label: 'Anthropic', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-test', model: 'claude-test' }],
+      roles: { defaultProfileId: 'p-ant' },
+    });
+    const p = createRoleProvider(c, 'drafter');
+    await p.complete(REQ);
+    const { buildRoleProviders } = await import('../../src/worker/main');
+    const providers = await buildRoleProviders(c);
+    await providers.drafter.complete(REQ);
+    expect(routingFixtureHits().filter((u) => u === '/v1/messages')).toHaveLength(2);
+    expect(routingFixtureHits().every((u) => u === '/v1/messages')).toBe(true);
   });
 });

@@ -10,16 +10,18 @@ import type { LlmProvider } from '../llm/types';
 import type { PipelineRole, RoleProviders } from '../pipeline/chapter';
 
 /** S0-C（bug②）：按角色构造 provider 表——生产 worker 与测试共用同一注入语义（S3-A 双进程测试复用）。
- *  create 可选（测试注入 mock）；缺省 mock 开关优先，否则按 resolveRole(config, role).provider 建 anthropic。
+ *  create 可选（测试注入 mock）；缺省 mock 开关优先，否则按 resolveRole(config, role).protocol 建 anthropic/openai（S4-F）。
  *  非 mock 时注入 labels（mock 分支缺省 → roleLabel() 回 'local'，现状一致）。 */
 export async function buildRoleProviders(config: AppConfig, create?: (role: PipelineRole) => LlmProvider): Promise<RoleProviders> {
   const { resolveRole } = await import('../llm/resolve');
   const { createDefaultMockProvider } = await import('../llm/mock');
   const { createAnthropicProvider } = await import('../llm/anthropic');
+  const { createOpenAiProvider } = await import('../llm/openai'); // S4-F：openai 分支（动态 import 沿既有手法破 queue↔main 静态环）
   const mk = (role: PipelineRole): LlmProvider => {
     if (create) return create(role);
     if (config.mock) return createDefaultMockProvider();
-    return createAnthropicProvider(resolveRole(config, role).provider);
+    const rr = resolveRole(config, role);
+    return rr.protocol === 'openai' ? createOpenAiProvider(rr.provider) : createAnthropicProvider(rr.provider);
   };
   const providers: RoleProviders = {
     drafter: mk('drafter'),
