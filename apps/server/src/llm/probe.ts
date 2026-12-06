@@ -1,4 +1,5 @@
 import { createAnthropicProvider } from './anthropic';
+import { createOpenAiProvider } from './openai';
 import { listModels } from './discover';
 import { getPreset } from './presets';
 import { ProviderError } from './types';
@@ -23,7 +24,7 @@ export async function testProfile(prof: LlmProfile): Promise<LayeredTestResult> 
   // ── 层1 探活（PROBE_TIMEOUT_MS，零 retry——listModels 自身一次性语义）──
   let probe: LayeredTestResult['probe'];
   try {
-    const disc = await listModels(prof, PROBE_TIMEOUT_MS);
+    const disc = await listModels(prof, PROBE_TIMEOUT_MS, prof.protocol);
     probe = disc.supported
       ? { ok: true, detail: `GET /models 200（${disc.models.length} 个模型）` }
       : { ok: true, detail: '404（不支持发现，不影响连通）' };
@@ -51,7 +52,8 @@ export async function testProfile(prof: LlmProfile): Promise<LayeredTestResult> 
     maxOutput: prof.overrides?.maxOutput ?? preset.defaultMaxOutput,
     supportsJsonSchema: false, // 全仓零消费方（S1-B 钉 false）
   };
-  const provider = createAnthropicProvider(cfg);
+  // S4-T：层2 按协议分支——openai 走 /chat/completions（S4-O），缺省 anthropic 零漂移
+  const provider = prof.protocol === 'openai' ? createOpenAiProvider(cfg) : createAnthropicProvider(cfg);
   const started = Date.now();
   try {
     const r = await provider.complete({

@@ -195,3 +195,71 @@ describe('testProfile 双层连接测试（S2-B）', () => {
     expect(r.realTest.ok).toBe(true);
   });
 });
+
+// 卡 S4-T：openai profile 双层按协议分支——层1 /models 收 Bearer（S4-D），层2 走 /chat/completions（S4-O）。
+// 缺省 anthropic 分支零漂移由上方既有用例 1-8（全部 anthropic profile）哨兵。
+describe('testProfile openai 协议分支（S4-T）', () => {
+  const OPENAI_CANNED = {
+    id: 'chatcmpl_1',
+    object: 'chat.completion',
+    model: 'iq3_xxs',
+    choices: [{ index: 0, message: { role: 'assistant', content: '你好' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 12, completion_tokens: 3 },
+  };
+
+  /** openai 形态 stub：GET /models（校验 Bearer）、POST /chat/completions（校验 Bearer+messages 体）；其余 POST 一律 404——发错协议形态必红。 */
+  async function startOpenAiServer(
+    onChat: (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void,
+  ): Promise<{ port: number; chatCount: () => number }> {
+    let chatCount = 0;
+    const port = await startServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        expect(req.headers.authorization).toBe('Bearer sk-probe-secret'); // 层1 Bearer 鉴权头
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ data: [{ id: 'm1' }] }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+        chatCount++;
+        let raw = '';
+        req.on('data', (c: Buffer) => (raw += c.toString()));
+        req.on('end', () => {
+          expect(req.headers.authorization).toBe('Bearer sk-probe-secret'); // 层2 Bearer 鉴权头
+          expect(JSON.parse(raw)).toHaveProperty('messages'); // openai 形态请求体
+          onChat(req, res, raw);
+        });
+        return;
+      }
+      // 错误协议路径（如 /v1/messages）→ 404：当前实现层2 硬编码 anthropic 会打到这里
+      res.statusCode = 404;
+      res.end('wrong protocol path');
+    });
+    return { port, chatCount: () => chatCount };
+  }
+
+  it('S4-T 用例1：openai profile 双层全通——层1 /models 收 Bearer、层2 /chat/completions 收 openai 体 → probe/realTest 双 ok', async () => {
+    const { port, chatCount } = await startOpenAiServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(OPENAI_CANNED));
+    });
+    const r = await testProfile(prof(`http://127.0.0.1:${port}/v1`, { protocol: 'openai' }));
+    expect(r.probe.ok).toBe(true);
+    expect(r.probe.detail).toContain('1 个模型'); // openai 形态 { data:[{id}] } 解析复用（S2 核验）
+    expect(chatCount()).toBe(1); // 层2 打到 /chat/completions（非错误路径 404）
+    expect(r.realTest.ok).toBe(true);
+    expect(r.realTest.detail).toContain('chat ok');
+    expect(r.realTest.detail).toContain('你好');
+    expect(JSON.stringify(r)).not.toContain('sk-probe-secret'); // 零 key 回传
+  });
+
+  it('S4-T 用例2：openai profile 真测 401 → realTest.ok===false、detail 含 openai http 401、不 throw（D5B 数据形态）', async () => {
+    const { port } = await startOpenAiServer((req, res) => {
+      res.statusCode = 401;
+      res.end('unauthorized');
+    });
+    const r = await testProfile(prof(`http://127.0.0.1:${port}/v1`, { protocol: 'openai' }));
+    expect(r.realTest.ok).toBe(false);
+    expect(r.realTest.detail).toContain('openai http 401');
+    expect(JSON.stringify(r)).not.toContain('sk-probe-secret'); // 零 key 回传
+  });
+});
