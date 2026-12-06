@@ -1,0 +1,531 @@
+import { useEffect, useState } from 'react';
+import {
+  api,
+  apiErrorText,
+  type LlmProfileView,
+  type LlmProfileOverrides,
+  type LlmProtocol,
+  type LlmRoleBindings,
+  type LlmRoleName,
+  type ProfilesResponse,
+} from '../api/client';
+import { Badge, Button } from './ui';
+import { fieldLabel, inputBase, numberBase, selectBase } from './Field';
+import { SectionHeader } from './Section';
+
+// 预设镜像常量（与 apps/server/src/llm/presets.ts 同步；钉值=S1-A presets.ts 实读转录，改动须双侧同步）
+const PRESETS = [
+  { id: 'strata', label: 'Strata', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
+  { id: 'lm-studio', label: 'LM Studio', protocol: 'anthropic' as const, defaultBaseUrl: 'http://127.0.0.1:1234/api/v0', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
+  { id: 'custom', label: '自定义', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 },
+];
+
+const ROLE_NAMES: LlmRoleName[] = ['planner', 'drafter', 'qc', 'rewriter', 'summarizer', 'refiner'];
+const ROLE_LABELS: Record<LlmRoleName, string> = {
+  planner: 'planner（规划）',
+  drafter: 'drafter（起草）',
+  qc: 'qc（质检）',
+  rewriter: 'rewriter（改写）',
+  summarizer: 'summarizer（摘要）',
+  refiner: 'refiner（精修）',
+};
+
+/** 编辑表单草稿（overrides 五字段一律字符串，留空=预设默认） */
+interface ProfileDraft {
+  id: string | null; // null=新建
+  presetId: string;
+  label: string;
+  protocol: LlmProtocol;
+  baseUrl: string;
+  key: string; // 只写：非空才进 keyRef；编辑留空=不改
+  model: string;
+  contextWindow: string;
+  maxOutput: string;
+  timeoutMs: string;
+  temperature: string;
+  topP: string;
+}
+
+function emptyDraft(): ProfileDraft {
+  return {
+    id: null,
+    presetId: 'custom',
+    label: '',
+    protocol: 'anthropic',
+    baseUrl: '',
+    key: '',
+    model: '',
+    contextWindow: '',
+    maxOutput: '',
+    timeoutMs: '',
+    temperature: '',
+    topP: '',
+  };
+}
+
+function draftFromProfile(p: LlmProfileView): ProfileDraft {
+  const o: LlmProfileOverrides = p.overrides ?? {};
+  return {
+    id: p.id,
+    presetId: p.presetId ?? 'custom',
+    label: p.label,
+    protocol: p.protocol,
+    baseUrl: p.baseUrl,
+    key: '', // 已存 key 零回显：留空=不修改
+    model: p.model,
+    contextWindow: o.contextWindow != null ? String(o.contextWindow) : '',
+    maxOutput: o.maxOutput != null ? String(o.maxOutput) : '',
+    timeoutMs: o.timeoutMs != null ? String(o.timeoutMs) : '',
+    temperature: o.temperature != null ? String(o.temperature) : '',
+    topP: o.topP != null ? String(o.topP) : '',
+  };
+}
+
+/** overrides 五字段草稿 → 契约体；全空则整体缺省（留空=预设默认） */
+function buildOverrides(d: ProfileDraft): LlmProfileOverrides | undefined {
+  const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
+  const o: LlmProfileOverrides = {
+    contextWindow: num(d.contextWindow),
+    maxOutput: num(d.maxOutput),
+    timeoutMs: num(d.timeoutMs),
+    temperature: num(d.temperature),
+    topP: num(d.topP),
+  };
+  if (Object.values(o).every((v) => v === undefined)) return undefined;
+  return o;
+}
+
+/**
+ * Profile 管理面板（S1-D）：三区=列表+编辑表单 / 角色绑定 / 状态。
+ * key 只写语义：输入框 type=password + 占位「已保存（留空=不修改）」，界面零回显已存 key 明文，日志不打印 keyRef。
+ */
+export default function ProfilesPanel() {
+  const [data, setData] = useState<ProfilesResponse | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [formError, setFormError] = useState('');
+  const [toast, setToast] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [rolesSaving, setRolesSaving] = useState(false);
+  const [rolesError, setRolesError] = useState('');
+  const [roles, setRoles] = useState<LlmRoleBindings>({ defaultProfileId: '' });
+  // 连接测试（owner 12-01 令保留）：草稿值直接打真连接，不改配置
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState('');
+  const [testError, setTestError] = useState('');
+
+  const reload = async (): Promise<ProfilesResponse | null> => {
+    try {
+      const r = await api.getProfiles();
+      setData(r);
+      setRoles(r.roles);
+      setLoadError(false);
+      return r;
+    } catch {
+      setLoadError(true);
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getProfiles()
+      .then((r) => {
+        if (cancelled) return;
+        setData(r);
+        setRoles(r.roles);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const startCreate = () => {
+    setFormError('');
+    setToast('');
+    setDraft(emptyDraft());
+  };
+
+  const startEdit = (p: LlmProfileView) => {
+    setFormError('');
+    setToast('');
+    setDraft(draftFromProfile(p));
+  };
+
+  const saveProfile = async (): Promise<void> => {
+    if (!draft) return;
+    setSaving(true);
+    setFormError('');
+    setToast('');
+    const base = {
+      presetId: draft.presetId,
+      label: draft.label.trim(),
+      protocol: draft.protocol,
+      baseUrl: draft.baseUrl.trim(),
+      model: draft.model.trim(),
+      overrides: buildOverrides(draft),
+    };
+    try {
+      if (draft.id == null) {
+        const body = { ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) };
+        await api.createProfile(body);
+      } else {
+        // keyRef 只写三态：undefined=不改 / ''=清除——留空即不传键（只写语义钉死）
+        const body = { ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) };
+        await api.updateProfile(draft.id, body);
+      }
+      const r = await reload();
+      setToast(`已保存（配置版本 v${r?.configVersion ?? '?'}）`);
+      setDraft(null);
+    } catch (e) {
+      setFormError(apiErrorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteProfile = async (id: string): Promise<void> => {
+    setToast('');
+    setFormError('');
+    try {
+      await api.deleteProfile(id);
+      const r = await reload();
+      setToast(`已删除（配置版本 v${r?.configVersion ?? '?'}）`);
+    } catch (e) {
+      setToast(apiErrorText(e)); // 409 服务端 error 原文进 toast
+    }
+  };
+
+  const saveRoles = async (): Promise<void> => {
+    setRolesSaving(true);
+    setRolesError('');
+    setToast('');
+    const overrides: LlmRoleBindings['overrides'] = {};
+    for (const role of ROLE_NAMES) {
+      const profileId = roles.overrides?.[role]?.profileId;
+      const model = roles.overrides?.[role]?.model;
+      if (profileId || model) overrides[role] = { ...(profileId ? { profileId } : {}), ...(model ? { model } : {}) };
+    }
+    try {
+      const r = await api.putRoles({ defaultProfileId: roles.defaultProfileId, overrides });
+      setRoles(r.roles);
+      const fresh = await reload();
+      setToast(`已保存（配置版本 v${r.configVersion ?? fresh?.configVersion ?? '?'}）`);
+    } catch (e) {
+      setRolesError(apiErrorText(e)); // Q3 违规 400：服务端 error 原文进错误行
+    } finally {
+      setRolesSaving(false);
+    }
+  };
+
+  const testConnection = async (): Promise<void> => {
+    if (!draft) return;
+    setTesting(true);
+    setTestMsg('');
+    setTestError('');
+    try {
+      const r = await api.testSettingsConnection({
+        strataBaseUrl: draft.baseUrl,
+        strataModel: draft.model,
+        strataApiKey: draft.key.trim() || undefined,
+      });
+      setTestMsg(`连接成功（模型 ${r.model}）`);
+    } catch (e) {
+      setTestError(apiErrorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const setRole = (role: LlmRoleName, patch: { profileId?: string; model?: string }) => {
+    setRoles((prev) => ({
+      ...prev,
+      overrides: {
+        ...prev.overrides,
+        [role]: { ...prev.overrides?.[role], ...patch },
+      },
+    }));
+  };
+
+  const profiles = data?.profiles ?? [];
+
+  return (
+    <section className="mt-6">
+      <SectionHeader title="模型接入（profiles）" size="lg" />
+      {loadError && (
+        <p className="mt-4 rounded-card border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-warn">服务未连接</p>
+      )}
+      {!loadError && profiles.length === 0 && (
+        <p className="mt-4 rounded-card border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-warn">
+          未配置模型接入：LLM 功能页将返回 503，请先新建 profile 并绑定默认。
+        </p>
+      )}
+
+      {/* 区 1：Profile 列表 */}
+      <div className="mt-4 space-y-2">
+        {profiles.map((p) => (
+          <div key={p.id} data-testid="profile-row" className="flex items-center gap-3 rounded-card border border-line bg-surface px-3 py-2 text-sm">
+            <span className="font-medium text-ink">{p.label}</span>
+            <Badge tone="info">{p.protocol}</Badge>
+            <span className="text-muted">{p.model}</span>
+            <span className="truncate text-muted">{p.baseUrl || '（无端点）'}</span>
+            {p.hasKey ? <Badge tone="ok">key 已保存</Badge> : <Badge tone="muted">key 未保存</Badge>}
+            <span className="ml-auto flex gap-2">
+              <Button type="button" size="sm" onClick={() => startEdit(p)}>
+                编辑
+              </Button>
+              <Button type="button" size="sm" variant="danger" onClick={() => void deleteProfile(p.id)}>
+                删除
+              </Button>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3">
+        <Button type="button" variant="primary" onClick={startCreate}>
+          新建 profile
+        </Button>
+      </div>
+
+      {/* 编辑表单 */}
+      {draft && (
+        <form
+          className="mt-4 space-y-4 rounded-card border border-line bg-surface p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveProfile();
+          }}
+        >
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-preset" className={fieldLabel}>
+              预设
+            </label>
+            <select
+              id="profile-preset"
+              className={selectBase}
+              value={draft.presetId}
+              onChange={(e) => {
+                const preset = PRESETS.find((p) => p.id === e.target.value);
+                setDraft({ ...draft, presetId: e.target.value, ...(preset?.defaultBaseUrl ? { baseUrl: preset.defaultBaseUrl } : {}) });
+              }}
+            >
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-protocol" className={fieldLabel}>
+              协议
+            </label>
+            <span>
+              <select
+                id="profile-protocol"
+                className={selectBase}
+                value={draft.protocol}
+                onChange={(e) => setDraft({ ...draft, protocol: e.target.value as LlmProtocol })}
+              >
+                <option value="anthropic">anthropic</option>
+                <option value="openai" disabled>
+                  openai
+                </option>
+              </select>
+              <span className="ml-2 text-xs text-muted">未实现，S4 排期</span>
+            </span>
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-base-url" className={fieldLabel}>
+              端点地址
+            </label>
+            <input
+              id="profile-base-url"
+              className={inputBase}
+              value={draft.baseUrl}
+              onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+              placeholder="https://api.example.com/v1"
+            />
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-api-key" className={fieldLabel}>
+              API Key
+            </label>
+            <input
+              id="profile-api-key"
+              type="password"
+              className={inputBase}
+              value={draft.key}
+              onChange={(e) => setDraft({ ...draft, key: e.target.value })}
+              placeholder="已保存（留空=不修改）"
+            />
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-model" className={fieldLabel}>
+              模型名
+            </label>
+            <input
+              id="profile-model"
+              className={inputBase}
+              value={draft.model}
+              onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+              placeholder="模型名称"
+            />
+          </div>
+          <fieldset className="space-y-3">
+            <legend className={fieldLabel}>能力覆盖（留空=预设默认）</legend>
+            <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+              <label htmlFor="profile-ctx" className={fieldLabel}>
+                上下文窗口
+              </label>
+              <input
+                id="profile-ctx"
+                type="number"
+                className={numberBase}
+                value={draft.contextWindow}
+                onChange={(e) => setDraft({ ...draft, contextWindow: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+              <label htmlFor="profile-max-output" className={fieldLabel}>
+                最大输出
+              </label>
+              <input
+                id="profile-max-output"
+                type="number"
+                className={numberBase}
+                value={draft.maxOutput}
+                onChange={(e) => setDraft({ ...draft, maxOutput: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+              <label htmlFor="profile-timeout" className={fieldLabel}>
+                超时（毫秒）
+              </label>
+              <input
+                id="profile-timeout"
+                type="number"
+                className={numberBase}
+                value={draft.timeoutMs}
+                onChange={(e) => setDraft({ ...draft, timeoutMs: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+              <label htmlFor="profile-temperature" className={fieldLabel}>
+                temperature
+              </label>
+              <input
+                id="profile-temperature"
+                type="number"
+                step="0.1"
+                className={numberBase}
+                value={draft.temperature}
+                onChange={(e) => setDraft({ ...draft, temperature: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+              <label htmlFor="profile-top-p" className={fieldLabel}>
+                topP
+              </label>
+              <input
+                id="profile-top-p"
+                type="number"
+                step="0.1"
+                className={numberBase}
+                value={draft.topP}
+                onChange={(e) => setDraft({ ...draft, topP: e.target.value })}
+              />
+            </div>
+          </fieldset>
+          {formError && (
+            <p role="alert" className="text-sm text-danger">
+              {formError}
+            </p>
+          )}
+          <div className="flex items-center gap-3">
+            <Button type="submit" variant="primary" loading={saving}>
+              保存
+            </Button>
+            <Button type="button" variant="secondary" loading={testing} onClick={() => void testConnection()}>
+              测试连接
+            </Button>
+          </div>
+          {testMsg && <p className="text-sm text-ok">{testMsg}</p>}
+          {testError && <p className="text-sm text-danger">{testError}</p>}
+        </form>
+      )}
+
+      {/* 区 2：角色绑定 */}
+      <div className="mt-8">
+        <SectionHeader title="角色绑定" size="lg" />
+        <div className="mt-3 space-y-3">
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="roles-default" className={fieldLabel}>
+              默认 profile
+            </label>
+            <select
+              id="roles-default"
+              className={selectBase}
+              value={roles.defaultProfileId}
+              onChange={(e) => setRoles({ ...roles, defaultProfileId: e.target.value })}
+            >
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {ROLE_NAMES.map((role) => (
+            <div key={role} className="grid grid-cols-[160px_minmax(0,1fr)_120px] items-center gap-3">
+              <label htmlFor={`roles-${role}-profile`} className={fieldLabel}>
+                {ROLE_LABELS[role]}
+              </label>
+              <select
+                id={`roles-${role}-profile`}
+                aria-label={`${role} 覆盖 profile`}
+                className={selectBase}
+                value={roles.overrides?.[role]?.profileId ?? ''}
+                onChange={(e) => setRole(role, { profileId: e.target.value || undefined })}
+              >
+                <option value="">跟随默认</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label={`${role} 覆盖模型`}
+                className={inputBase}
+                value={roles.overrides?.[role]?.model ?? ''}
+                onChange={(e) => setRole(role, { model: e.target.value || undefined })}
+                placeholder="覆盖模型（留空=profile.model）"
+              />
+            </div>
+          ))}
+          {rolesError && (
+            <p role="alert" className="text-sm text-danger">
+              {rolesError}
+            </p>
+          )}
+          <Button type="button" variant="primary" loading={rolesSaving} onClick={() => void saveRoles()}>
+            保存绑定
+          </Button>
+        </div>
+      </div>
+
+      {/* 区 3：状态区 */}
+      <div className="mt-8">
+        <SectionHeader title="状态" size="lg" />
+        <p className="mt-2 text-xs text-muted">配置文件：{data?.configPath || '…'}</p>
+      </div>
+
+      {toast && <p className="mt-4 text-sm text-ok">{toast}</p>}
+    </section>
+  );
+}

@@ -1,18 +1,37 @@
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from './SettingsPage';
 import { jsonResponse } from '../test/httpStubs';
 
-const settingsResponse = {
-  strataBaseUrl: 'https://api.example.com/v1',
-  strataModel: 'gpt-test',
-  hasApiKey: true,
+/** S1-D：GET /api/profiles 契约桩（两 profile：p1 有 key / p2 无 key），roles 默认绑 p1。 */
+const profilesResponse = {
+  profiles: [
+    {
+      id: 'p1',
+      presetId: 'strata',
+      label: 'Strata 主力',
+      protocol: 'anthropic',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'gpt-test',
+      hasKey: true,
+    },
+    {
+      id: 'p2',
+      label: 'LM Studio',
+      protocol: 'anthropic',
+      baseUrl: 'http://127.0.0.1:1234/api/v0',
+      model: 'local-model',
+      hasKey: false,
+    },
+  ],
+  roles: { defaultProfileId: 'p1' },
+  configVersion: 3,
+  configPath: 'C:/inkforge/config.toml',
 };
 
-
-/** 桩按「URL + method」双条件分路：质量分区走 /api/settings/quality，词表分区走 /api/landing-words，provider 表单仍按原形状回。 */
+/** 桩按「URL + method」双条件分路：质量分区走 /api/settings/quality，词表分区走 /api/landing-words，profiles/roles 走 S1-D 契约形状。 */
 function stubFetch() {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const quality = url.endsWith('/api/settings/quality');
@@ -22,8 +41,11 @@ function stubFetch() {
     if (lw && init?.method === 'PUT') return jsonResponse({ saved: true, counts: { h: 1, l: 1 }, sections: ['H', 'L'] });
     if (lw)
       return jsonResponse({ text: '[H]\n玉佩光\n[L]\n窗棂摇\n', counts: { h: 1, l: 1 }, sections: ['H', 'L'], path: 'C:/users/lw.txt' });
-    if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-    return jsonResponse(settingsResponse);
+    const profiles = url.includes('/api/profiles') || url.endsWith('/api/roles');
+    if (profiles && init?.method === 'POST') return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
+    if (profiles && init?.method === 'PUT') return jsonResponse({ id: 'p1', label: 'Strata 主力', protocol: 'anthropic', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', hasKey: true });
+    if (profiles && init?.method === 'DELETE') return jsonResponse({ ok: true });
+    return jsonResponse(profilesResponse);
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -45,60 +67,40 @@ afterEach(() => {
 });
 
 describe('SettingsPage', () => {
-  it('渲染三个输入框；mock 开关已彻底删除（回归 owner 拍板）', async () => {
+  it('渲染 profile 列表；key 输入 type=password 零回显；mock 开关已彻底删除（回归 owner 拍板）', async () => {
     stubFetch();
     renderPage();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
+    const rows = await waitFor(() => {
+      const els = screen.getAllByTestId('profile-row');
+      expect(els).toHaveLength(2);
+      return els;
+    });
+    expect(within(rows[0]).getByText('Strata 主力')).toBeTruthy();
+    expect(within(rows[1]).getByText('LM Studio')).toBeTruthy();
+    expect(within(rows[0]).getByText('key 已保存')).toBeTruthy();
+    expect(within(rows[1]).getByText('key 未保存')).toBeTruthy();
+    fireEvent.click(screen.getByText('新建 profile'));
     expect(screen.getByLabelText('API Key')).toBeTruthy();
     expect(screen.getByLabelText('模型名')).toBeTruthy();
-    expect(screen.getByPlaceholderText('已保存，留空保持不变')).toBeTruthy();
+    expect(screen.getByPlaceholderText('已保存（留空=不修改）')).toBeTruthy();
     expect(screen.queryByLabelText('启用 mock 模式')).toBeNull();
-  });
-
-  it('填写并提交后以 PUT 调用 /api/settings 且出现成功提示', async () => {
-    const fetchMock = stubFetch();
-    renderPage();
-
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
-
-    fireEvent.change(screen.getByLabelText('本地端点地址'), { target: { value: 'http://127.0.0.1:9999' } });
-    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'my-model' } });
-    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-test' } });
-    fireEvent.click(screen.getByText('保存'));
-
-    await waitFor(() => expect(screen.getByText('已保存，重启应用后生效')).toBeTruthy());
-
-    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
-    expect(putCall).toBeTruthy();
-    expect(putCall?.[0]).toBe('/api/settings');
-    expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
-      strataBaseUrl: 'http://127.0.0.1:9999',
-      strataModel: 'my-model',
-      strataApiKey: 'sk-test',
-    });
   });
 
   it('设置页不再含蒸馏分区与风格档案表单', async () => {
     stubFetch();
     renderPage();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
+    await waitFor(() => expect(screen.getAllByTestId('profile-row')).toHaveLength(2));
     expect(screen.queryByLabelText('蒸馏模板')).toBeNull();
     expect(screen.queryByText('风格档案')).toBeNull();
     expect(screen.queryByPlaceholderText('档案名称')).toBeNull();
   });
 
-  it('saving 期间保存钮 aria-busy="true"、disabled，可见文本仍为「保存」', async () => {
-    let resolvePut!: () => void;
-    const putPromise = new Promise<void>((resolve) => {
-      resolvePut = resolve;
+  it('保存 profile 期间保存钮 aria-busy="true"、disabled，可见文本仍为「保存」', async () => {
+    let resolvePost!: () => void;
+    const postPromise = new Promise<void>((resolve) => {
+      resolvePost = resolve;
     });
     vi.stubGlobal(
       'fetch',
@@ -111,19 +113,19 @@ describe('SettingsPage', () => {
         if (url.endsWith('/api/landing-words')) {
           return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
         }
-        if (init?.method === 'PUT') {
-          await putPromise;
-          return jsonResponse({ saved: true, restartRequired: true });
+        if (url.endsWith('/api/profiles')) {
+          if (init?.method === 'POST') {
+            await postPromise;
+            return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
+          }
+          return jsonResponse(profilesResponse);
         }
-        return jsonResponse(settingsResponse);
+        return jsonResponse(profilesResponse);
       }),
     );
     renderPage();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
-
+    fireEvent.click(await screen.findByText('新建 profile'));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     const btn = await waitFor(() => {
       const b = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
@@ -133,8 +135,8 @@ describe('SettingsPage', () => {
     expect(btn.disabled).toBe(true);
     expect(btn.textContent).toBe('保存');
 
-    resolvePut();
-    await waitFor(() => expect(screen.getByText('已保存，重启应用后生效')).toBeTruthy());
+    resolvePost();
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
   });
 
   it('质量分区：读回阈值 8，改 9 保存即 PUT /api/settings/quality 且提示不含「重启」', async () => {
@@ -195,7 +197,7 @@ describe('SettingsPage', () => {
           );
         }
         if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-        return jsonResponse(settingsResponse);
+        return jsonResponse(profilesResponse);
       }),
     );
     renderPage();
@@ -217,7 +219,7 @@ describe('SettingsPage', () => {
           );
         }
         if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-        return jsonResponse(settingsResponse);
+        return jsonResponse(profilesResponse);
       }),
     );
     renderPage();
@@ -241,14 +243,14 @@ describe('SettingsPage', () => {
         return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
       }
       if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-      return jsonResponse(settingsResponse);
+      return jsonResponse(profilesResponse);
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
+    fireEvent.click(await screen.findByText('新建 profile'));
+    fireEvent.change(screen.getByLabelText('端点地址'), { target: { value: 'https://api.example.com/v1' } });
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'gpt-test' } });
     fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
 
     await waitFor(() => expect(screen.getByText('连接成功（模型 stub-model）')).toBeTruthy());
@@ -276,14 +278,12 @@ describe('SettingsPage', () => {
           return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
         }
         if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-        return jsonResponse(settingsResponse);
+        return jsonResponse(profilesResponse);
       }),
     );
     renderPage();
 
-    await waitFor(() =>
-      expect((screen.getByLabelText('本地端点地址') as HTMLInputElement).value).toBe('https://api.example.com/v1'),
-    );
+    fireEvent.click(await screen.findByText('新建 profile'));
     fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
 
     await waitFor(() =>
@@ -317,7 +317,7 @@ describe('SettingsPage 重构开关分区（L6-B）', () => {
           return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
         }
         if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-        return jsonResponse(settingsResponse);
+        return jsonResponse(profilesResponse);
       }),
     );
     renderPage();
@@ -326,5 +326,143 @@ describe('SettingsPage 重构开关分区（L6-B）', () => {
     await waitFor(() => expect(screen.getByText('l5Triage').textContent).toBeTruthy());
     for (const k of FLAG_KEYS) expect(screen.getByText(k)).toBeTruthy();
     expect(screen.getByText('l5Triage').closest('section')!.querySelectorAll('input').length).toBe(0);
+  });
+});
+
+// S1-D：profile 管理界面（CRUD/绑定/掩码/409/503 呈现）——测试全走 fetch stub，契约=S1-C Produces
+describe('SettingsPage profile 管理面（S1-D）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function stubFetchWithProfiles(over?: { profilesStatus?: number; deleteStatus?: number; rolesStatus?: number }) {
+    return vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/settings/quality')) {
+        return jsonResponse(
+          init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true },
+        );
+      }
+      if (url.endsWith('/api/landing-words')) {
+        return jsonResponse(
+          init?.method === 'PUT'
+            ? { saved: true, counts: { h: 1, l: 1 }, sections: ['H', 'L'] }
+            : { text: '[H]\n玉佩光\n[L]\n窗棂摇\n', counts: { h: 1, l: 1 }, sections: ['H', 'L'], path: 'C:/users/lw.txt' },
+        );
+      }
+      if (url.includes('/api/profiles')) {
+        if (init?.method === 'POST') return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
+        if (init?.method === 'DELETE') {
+          if (over?.deleteStatus === 409) return jsonResponse({ error: '该 profile 被角色绑定引用，请先解绑' }, 409);
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse(profilesResponse, over?.profilesStatus ?? 200);
+      }
+      if (url.endsWith('/api/roles')) {
+        if (over?.rolesStatus === 400) return jsonResponse({ error: '禁止同一本地运行时多模型分流：qc 槽与默认 profile 的 baseUrl 相同而 model 不同（Q3）' }, 400);
+        return jsonResponse({ roles: profilesResponse.roles, configVersion: 4 });
+      }
+      return jsonResponse(profilesResponse);
+    });
+  }
+
+  it('新建：填表提交 → POST /api/profiles 请求体含 presetId/model/baseUrl、key 字段名为 keyRef', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    fireEvent.change(screen.getByLabelText('预设'), { target: { value: 'lm-studio' } });
+    fireEvent.change(screen.getByLabelText('端点地址'), { target: { value: 'http://127.0.0.1:1234/api/v0' } });
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-local' } });
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new-key' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
+    expect(postCall).toBeTruthy();
+    const body = JSON.parse(String(postCall?.[1]?.body));
+    expect(body.presetId).toBe('lm-studio');
+    expect(body.model).toBe('qwen-local');
+    expect(body.baseUrl).toBe('http://127.0.0.1:1234/api/v0');
+    expect(body.keyRef).toBe('sk-new-key');
+    // 界面任何位置不回显已存 key 明文
+    expect(screen.queryByText('sk-new-key')).toBeNull();
+  });
+
+  it('编辑留空 key → PUT 请求体无 keyRef 键（只写语义钉死）', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT' && String(call[0]).endsWith('/api/profiles/p1'));
+    expect(putCall).toBeTruthy();
+    expect(Object.keys(JSON.parse(String(putCall?.[1]?.body)))).not.toContain('keyRef');
+  });
+
+  it('删除被引用 → stub 409 → toast 文本含「被角色绑定引用」', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles({ deleteStatus: 409 }));
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '删除' }))[0]);
+    await waitFor(() => expect(screen.getByText(/被角色绑定引用/)).toBeTruthy());
+  });
+
+  it('Q3 违规 400 → 错误行渲染服务端 error 原文（含「禁止同一本地运行时多模型分流」）', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles({ rolesStatus: 400 }));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '保存绑定' }));
+    await waitFor(() => expect(screen.getByText(/禁止同一本地运行时多模型分流/)).toBeTruthy());
+  });
+
+  it('绑定区：qc 覆盖第二 profile → PUT /api/roles 请求体 overrides.qc.profileId 正确', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('qc 覆盖 profile'), { target: { value: 'p2' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v4）/)).toBeTruthy());
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT' && String(call[0]).endsWith('/api/roles'));
+    expect(putCall).toBeTruthy();
+    const body = JSON.parse(String(putCall?.[1]?.body));
+    expect(body.defaultProfileId).toBe('p1');
+    expect(body.overrides.qc.profileId).toBe('p2');
+  });
+
+  it('openai 选项置灰且提示「未实现，S4 排期」', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    const opt = screen.getByRole('option', { name: 'openai' }) as HTMLOptionElement;
+    expect(opt.disabled).toBe(true);
+    expect(screen.getByText('未实现，S4 排期')).toBeTruthy();
+  });
+
+  it('渲染：GET /api/profiles stub 两 profile → 列表两行，key 列显示 hasKey 徽标而非明文', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    const rows = await waitFor(() => {
+      const els = screen.getAllByTestId('profile-row');
+      expect(els).toHaveLength(2);
+      return els;
+    });
+    expect(within(rows[0]).getByText('Strata 主力')).toBeTruthy();
+    expect(within(rows[1]).getByText('LM Studio')).toBeTruthy();
+    // hasKey 徽标语义：有 key=「key 已保存」徽标，无 key=「key 未保存」；界面零 key 明文回显
+    expect(within(rows[0]).getByText('key 已保存')).toBeTruthy();
+    expect(within(rows[1]).getByText('key 未保存')).toBeTruthy();
+    fireEvent.click(screen.getByText('新建 profile'));
+    const keyInput = screen.getByLabelText('API Key') as HTMLInputElement;
+    expect(keyInput.type).toBe('password');
+    expect(keyInput.value).toBe('');
   });
 });

@@ -1,25 +1,12 @@
 import { useEffect, useState } from 'react';
-import { api, API_BASE, apiErrorText } from '../api/client';
+import { api, apiErrorText } from '../api/client';
+import ProfilesPanel from '../components/ProfilesPanel';
 import { Badge, Button } from '../components/ui';
-import { fieldLabel, inputBase, numberBase, textareaBase } from '../components/Field';
+import { fieldLabel, numberBase, textareaBase } from '../components/Field';
 import { SectionHeader } from '../components/Section';
 
-type SettingsResponse = {
-  strataBaseUrl?: string;
-  strataModel?: string;
-  hasApiKey?: boolean;
-};
-
-/** 设置页（DEC-2026-1118-02）：两栏式表单行（Windows 11 设置形态），label 左列 160px；行为零改动。 */
+/** 设置页（S1-D 重构为 profile 管理面：列表/编辑/绑定/状态见 ProfilesPanel）；质量/落地分级词表/flag 观测区块逐字节保留。 */
 export default function SettingsPage() {
-  const [baseUrl, setBaseUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('');
-  const [hasApiKey, setHasApiKey] = useState(false);
-  const [connError, setConnError] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
   const [scoreThreshold, setScoreThreshold] = useState('8');
   const [qualityMsg, setQualityMsg] = useState('');
   const [lwText, setLwText] = useState('');
@@ -48,27 +35,6 @@ export default function SettingsPage() {
     return () => {
       cancelled = true;
       clearInterval(t);
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`${API_BASE}/api/settings`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`GET /api/settings → ${r.status}`);
-        return (await r.json()) as SettingsResponse;
-      })
-      .then((s) => {
-        if (cancelled) return;
-        setBaseUrl(s.strataBaseUrl ?? '');
-        setModel(s.strataModel ?? '');
-        setHasApiKey(Boolean(s.hasApiKey));
-      })
-      .catch(() => {
-        if (!cancelled) setConnError(true);
-      });
-    return () => {
-      cancelled = true;
     };
   }, []);
 
@@ -107,54 +73,6 @@ export default function SettingsPage() {
     };
   }, []);
 
-  const save = async () => {
-    setSaving(true);
-    setMessage('');
-    setError('');
-    const body: Record<string, unknown> = {
-      strataBaseUrl: baseUrl,
-      strataModel: model,
-    };
-    if (apiKey.trim()) body.strataApiKey = apiKey.trim();
-    try {
-      const r = await fetch(`${API_BASE}/api/settings`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) throw new Error(`PUT /api/settings → ${r.status}`);
-      setMessage('已保存，重启应用后生效');
-      setApiKey('');
-    } catch {
-      setError('保存失败，请确认服务已连接后重试');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // 连接测试（owner 12-01 令）：草稿值直接打真连接，成功/失败都显示服务端文案（含 ProviderError 报错原文）
-  const [testing, setTesting] = useState(false);
-  const [testMsg, setTestMsg] = useState('');
-  const [testError, setTestError] = useState('');
-
-  const testConnection = async (): Promise<void> => {
-    setTesting(true);
-    setTestMsg('');
-    setTestError('');
-    try {
-      const r = await api.testSettingsConnection({
-        strataBaseUrl: baseUrl,
-        strataModel: model,
-        strataApiKey: apiKey.trim() || undefined,
-      });
-      setTestMsg(`连接成功（模型 ${r.model}）`);
-    } catch (e) {
-      setTestError(apiErrorText(e));
-    } finally {
-      setTesting(false);
-    }
-  };
-
   const saveQuality = async (): Promise<void> => {
     setQualityMsg('');
     const v = Number(scoreThreshold);
@@ -188,64 +106,7 @@ export default function SettingsPage() {
   return (
     <main className="mx-auto max-w-2xl px-8 py-8">
       <h1 className="text-xl font-semibold">设置</h1>
-      {connError && (
-        <p className="mt-4 rounded-card border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-warn">服务未连接</p>
-      )}
-      <form
-        className="mt-6 space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
-          <label htmlFor="settings-base-url" className={fieldLabel}>
-            本地端点地址
-          </label>
-          <input
-            id="settings-base-url"
-            className={inputBase}
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://api.example.com/v1"
-          />
-        </div>
-        <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
-          <label htmlFor="settings-api-key" className={fieldLabel}>
-            API Key
-          </label>
-          <input
-            id="settings-api-key"
-            type="password"
-            className={inputBase}
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={hasApiKey ? '已保存，留空保持不变' : '输入 API Key'}
-          />
-        </div>
-        <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
-          <label htmlFor="settings-model" className={fieldLabel}>
-            模型名
-          </label>
-          <input
-            id="settings-model"
-            className={inputBase}
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="模型名称"
-          />
-        </div>
-        <div className="flex items-center gap-3">
-          <Button type="submit" variant="primary" loading={saving}>
-            保存
-          </Button>
-          <Button type="button" variant="secondary" loading={testing} onClick={() => void testConnection()}>
-            测试连接
-          </Button>
-        </div>
-      </form>
-      {testMsg && <p className="mt-2 text-sm text-ok">{testMsg}</p>}
-      {testError && <p className="mt-2 text-sm text-danger">{testError}</p>}
+      <ProfilesPanel />
       <section className="mt-8">
         <SectionHeader title="质量" size="lg" />
         <div className="mt-3 space-y-3">
@@ -315,8 +176,6 @@ export default function SettingsPage() {
         </div>
         <p className="mt-2 text-xs text-muted">只读观测面：开关由环境变量控制，本页零写回。</p>
       </section>
-      {message && <p className="mt-4 text-sm text-ok">{message}</p>}
-      {error && <p className="mt-4 text-sm text-danger">{error}</p>}
     </main>
   );
 }

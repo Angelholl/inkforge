@@ -67,6 +67,68 @@ import type {
   SettingsImportRefineResult,
 } from '@inkforge/shared';
 
+/** LLM profile 管理面 DTO（S1-D，API 契约=S1-C Produces 钉死）：keyRef 永不出现在任何响应类型里（只写语义，web 面零回显）。 */
+export type LlmProtocol = 'anthropic' | 'openai';
+
+/** 能力覆盖五字段：留空/缺省=预设默认 */
+export interface LlmProfileOverrides {
+  contextWindow?: number;
+  maxOutput?: number;
+  timeoutMs?: number;
+  temperature?: number;
+  topP?: number;
+}
+
+/** LlmProfile 去掉 keyRef 后附加 hasKey 徽标（GET /api/profiles 行形状） */
+export interface LlmProfileView {
+  id: string;
+  presetId?: string;
+  label: string;
+  protocol: LlmProtocol;
+  baseUrl: string;
+  model: string;
+  overrides?: LlmProfileOverrides;
+  hasKey: boolean;
+}
+
+export interface LlmProfileCreateBody {
+  presetId?: string;
+  label: string;
+  protocol: LlmProtocol;
+  baseUrl: string;
+  keyRef?: string;
+  model: string;
+  overrides?: LlmProfileOverrides;
+}
+
+/** PUT /api/profiles/:id：keyRef undefined=不改 / ''=清除（契约钉死） */
+export type LlmProfileUpdateBody = LlmProfileCreateBody;
+
+export type LlmRoleName = 'planner' | 'drafter' | 'qc' | 'rewriter' | 'summarizer' | 'refiner';
+
+export interface LlmRoleOverride {
+  profileId?: string;
+  model?: string;
+}
+
+/** PUT /api/roles 全量替换体 */
+export interface LlmRoleBindings {
+  defaultProfileId: string;
+  overrides?: Partial<Record<LlmRoleName, LlmRoleOverride>>;
+}
+
+export interface ProfilesResponse {
+  profiles: LlmProfileView[];
+  roles: LlmRoleBindings;
+  configVersion: number;
+  configPath: string;
+}
+
+export interface RolesPutResult {
+  roles: LlmRoleBindings;
+  configVersion: number;
+}
+
 /** 章节摘要展示面行（T3-UI）：GET /api/books/:bookId/summaries 三字段，行形状沿 server continuity.listSummaries */
 export interface ChapterSummaryDto {
   chapterNo: number;
@@ -288,6 +350,16 @@ export const api = {
   adoptPartial: (runId: string, chapterNo: number) =>
     req<VersionDto>(`/api/runs/${runId}/chapters/${chapterNo}/partial/adopt`, { method: 'POST', body: '{}' }),
   getReport: (runId: string) => req<ReportDto>(`/api/runs/${runId}/report`),
+  // LLM profile 管理面（S1-D）：五枚类型化方法，契约=S1-C Produces；keyRef 只写（POST 带 / PUT undefined=不改 ''=清除）
+  getProfiles: () => req<ProfilesResponse>('/api/profiles'),
+  createProfile: (body: LlmProfileCreateBody) =>
+    req<LlmProfileView>('/api/profiles', { method: 'POST', body: JSON.stringify(body) }),
+  updateProfile: (id: string, body: LlmProfileUpdateBody) =>
+    req<LlmProfileView>(`/api/profiles/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteProfile: (id: string) =>
+    req<{ ok: true }>(`/api/profiles/${id}`, { method: 'DELETE', body: '{}' }), // 空体会被 Fastify 拒（沿 deleteBook 先例）
+  putRoles: (body: LlmRoleBindings) =>
+    req<RolesPutResult>('/api/roles', { method: 'PUT', body: JSON.stringify(body) }),
   getQuality: () => req<SettingsQualityDto>('/api/settings/quality'),
   // 连接测试（owner 12-01 令）：草稿值直接测真连接，不改配置
   testSettingsConnection: (body: { strataBaseUrl?: string; strataApiKey?: string; strataModel?: string }) =>
