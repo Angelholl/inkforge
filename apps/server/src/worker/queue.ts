@@ -5,6 +5,7 @@ import { backupBook } from '../db/backup';
 import { getRun, resumePoint, updateRunStatus, takeoverStaleSteps } from '../db/repositories/runs';
 import { getChapter, setChapterStatus } from '../db/repositories/chapters';
 import { runChapterPipeline, type RoleProviders } from '../pipeline/chapter';
+import { loadHotReload } from '../llm/providers-file';
 import { maybeRunDailyReconcile } from '../contract/reconcile';
 import { ensureMandateBeat } from '../pipeline/mandate';
 import { runPolishChapter } from '../pipeline/polish';
@@ -62,6 +63,24 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
   try {
     for (let no = run.chapterScope.from; no <= run.chapterScope.to; no++) {
       if (ac.signal.aborted) break;
+      // S3-A 章边界热载（mock 不热载 D-S3-2；读改写同步无 await；停链行 D-S3-1 现值零触碰）
+      if (!config.mock) {
+        const hr = loadHotReload(config.llm);
+        if (hr.changed) {
+          config.llm = hr.file; // 章边界整体替换=章内不变
+          if (deps.providers) {
+            // D-S3-3：worker 注入缝路径重建（动态 import 避免静态环 queue↔main 触发入口副作用）
+            const { buildRoleProviders } = await import('./main');
+            deps.providers = await buildRoleProviders(config);
+          }
+          // D-S3-4：app_meta upsert（settings.ts writeScoreThreshold 同手法），键名钉死
+          db.prepare("INSERT INTO app_meta(key, value) VALUES('worker_config_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
+            String(hr.file.configVersion),
+          );
+        } else if (hr.invalid) {
+          console.error('[queue] 配置热载无效，保留上一份有效配置：' + hr.invalid); // R2：留痕不接线事件
+        }
+      }
       const chapter = getChapter(db, run.bookId, no);
       if (!chapter || !chapter.blueprint) continue;
       if (run.kind === 'polish') {

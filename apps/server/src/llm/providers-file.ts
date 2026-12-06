@@ -118,6 +118,26 @@ export function readProvidersFile(p: string = providersFilePath()): ProvidersFil
   }
 }
 
+/** 热载结果（S3-A）：changed=true 时 file 为新份（调用方整体替换 config.llm）；invalid 非空=保留旧份留痕。 */
+export interface HotReloadOutcome {
+  file: ProvidersFile;
+  changed: boolean;
+  invalid?: string;
+}
+
+/**
+ * 章边界热载（S3-A）：readProvidersFile===null（缺失/损坏/校验失败）→ invalid 保留旧份；
+ * configVersion 相同 → 不变；validateRuntimeUniqueness 失败 → invalid 保留旧份；否则 changed=true 返回新份。
+ */
+export function loadHotReload(current: ProvidersFile, p: string = providersFilePath()): HotReloadOutcome {
+  const read = readProvidersFile(p);
+  if (!read) return { file: current, changed: false, invalid: '读取或校验失败，保留上一份有效配置' };
+  if (read.configVersion === current.configVersion) return { file: current, changed: false };
+  const q3 = validateRuntimeUniqueness(read);
+  if (q3) return { file: current, changed: false, invalid: q3 };
+  return { file: read, changed: true };
+}
+
 /** 原子写入：先写 <p>.tmp 再 rename（settings.ts:45-50 同手法，同步无 await）。失败抛出（调用方决定兜底）。 */
 export function writeProvidersFileAtomic(f: ProvidersFile, p: string = providersFilePath()): void {
   fs.mkdirSync(path.dirname(p), { recursive: true });

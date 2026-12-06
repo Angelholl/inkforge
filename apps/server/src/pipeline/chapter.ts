@@ -472,7 +472,7 @@ export async function runChapterPipeline(
           : {};
       finishStep('draft', 1, {
         outputVersionId: draftVersion.id,
-        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson, ...(config.l4Mem || config.l4MemShadow ? { draftTaskText: draftTask } : {}), ...(guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'fallback' ? { guidancePending: { code: 'guidance_minimal_safe', ts: now() } } : {}) },
+        outputJson: { usage: draftFirst.usage, provider: roleLabel('drafter'), providerProfile: drafterCap.label.split(':')[0], providerModel: drafterCap.model, configVersion: config.llm.configVersion, finishReason: draftStitched.finishReason, ...draftStitchJson, ...expandJson, ...rosterWarnJson, ...snap, ...supplyShadowJson, ...(config.l4Mem || config.l4MemShadow ? { draftTaskText: draftTask } : {}), ...(guidanceOutcome.kind === 'compiled' && guidanceOutcome.outcome.kind === 'fallback' ? { guidancePending: { code: 'guidance_minimal_safe', ts: now() } } : {}) },
       });
       draftFlusher.discard();
       currentVersion = { id: draftVersion.id, content: draftVersion.content };
@@ -729,6 +729,9 @@ export async function runChapterPipeline(
           usage: rwFirst.usage,
           round: rounds,
           provider: roleLabel('rewriter'),
+          providerProfile: rewriterCap.label.split(':')[0],
+          providerModel: rewriterCap.model,
+          configVersion: config.llm.configVersion,
           finishReason: rwStitched.finishReason,
           ...rwStitchJson,
           ...snap,

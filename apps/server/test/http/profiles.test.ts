@@ -82,7 +82,7 @@ describe('profiles CRUD + 角色绑定 + 引用保护 + Q3 拦截（S1-C）', ()
     const idA = (a.json() as { id: string }).id;
     const del = await app.inject({ method: 'DELETE', url: `/api/profiles/${idA}` });
     expect(del.statusCode).toBe(200);
-    expect(del.json()).toEqual({ ok: true });
+    expect(del.json()).toEqual({ ok: true, effective: 'next_chapter' }); // S3-A R1：响应形状同步改写
 
     const d = await postProfile({ label: 'd', protocol: 'anthropic', baseUrl: 'http://d/v1', model: 'md' });
     const idD = (d.json() as { id: string }).id;
@@ -315,5 +315,45 @@ describe('profiles 双层测试端点（S2-B）', () => {
     expect(body.realTest.detail).toContain('anthropic http 401');
     expect(r.body).not.toContain('sk-s2b-1'); // 响应零 key 回传
     await closeServers();
+  });
+});
+
+// ── S3-A：effective:'next_chapter' 四写端点 + GET /api/runtime-config（R1/R3）──
+describe('profiles effective + runtime-config（S3-A）', () => {
+  it('用例10：POST 201 / PUT 200 / DELETE 200 / roles 200 各含 effective:"next_chapter"', async () => {
+    const post = await postProfile({ label: 'eff', protocol: 'anthropic', baseUrl: 'http://eff/v1', keyRef: 'sk-eff', model: 'meff' });
+    expect(post.statusCode).toBe(201);
+    const created = post.json() as Record<string, unknown>;
+    expect(created.effective).toBe('next_chapter');
+    const id = created.id as string;
+
+    const put = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'eff2', protocol: 'anthropic', baseUrl: 'http://eff/v1', model: 'meff' } });
+    expect(put.statusCode).toBe(200);
+    expect((put.json() as Record<string, unknown>).effective).toBe('next_chapter');
+
+    const bind = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: id, overrides: {} } });
+    expect(bind.statusCode).toBe(200);
+    const bindBody = bind.json() as Record<string, unknown>;
+    expect(bindBody.effective).toBe('next_chapter');
+    expect(bindBody).toMatchObject({ roles: { defaultProfileId: id } });
+    expect(typeof bindBody.configVersion).toBe('number');
+
+    const del = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: '', overrides: {} } });
+    expect(del.statusCode).toBe(200);
+    const d = await app.inject({ method: 'DELETE', url: `/api/profiles/${id}` });
+    expect(d.statusCode).toBe(200);
+    expect(d.json()).toEqual({ ok: true, effective: 'next_chapter' });
+  });
+
+  it('用例11：runtime-config 无值面——app_meta 无 worker_config_version → workerConfigVersion===null，serviceConfigVersion=providers 文件版', async () => {
+    db.prepare("DELETE FROM app_meta WHERE key='worker_config_version'").run();
+    const r = await app.inject({ method: 'GET', url: '/api/runtime-config' });
+    expect(r.statusCode).toBe(200);
+    const body = r.json() as { serviceConfigVersion: number; workerConfigVersion: number | null };
+    expect(body.workerConfigVersion).toBeNull();
+    expect(typeof body.serviceConfigVersion).toBe('number');
+    const get = await app.inject({ method: 'GET', url: '/api/profiles' });
+    expect(body.serviceConfigVersion).toBe((get.json() as { configVersion: number }).configVersion);
+    expect(r.body).not.toContain('sk-'); // 只读端点零 key
   });
 });

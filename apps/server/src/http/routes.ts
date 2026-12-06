@@ -2333,7 +2333,7 @@ ${repairPrompt(first.errors)}`))).text,
     });
     if (typeof result === 'string') return void reply.code(400).send({ error: result });
     const created = result.profiles[result.profiles.length - 1]!;
-    reply.code(201).send(profileView(created));
+    reply.code(201).send({ ...profileView(created), effective: 'next_chapter' }); // S3-A R1：章边界热生效语义
   });
 
   app.put('/api/profiles/:id', async (req, reply) => {
@@ -2360,7 +2360,7 @@ ${repairPrompt(first.errors)}`))).text,
     });
     if (typeof result === 'string') return void mutateOrReply(reply, result, { notFound: 404 });
     const updated = result.profiles.find((p) => p.id === id)!;
-    reply.send(profileView(updated));
+    reply.send({ ...profileView(updated), effective: 'next_chapter' }); // S3-A R1
   });
 
   app.delete('/api/profiles/:id', async (req, reply) => {
@@ -2373,7 +2373,7 @@ ${repairPrompt(first.errors)}`))).text,
       return { ...f, profiles: f.profiles.filter((p) => p.id !== id) };
     });
     if (typeof result === 'string') return void mutateOrReply(reply, result, { notFound: 404, referenced: 409 });
-    reply.send({ ok: true });
+    reply.send({ ok: true, effective: 'next_chapter' }); // S3-A R1
   });
 
   // S2-A：模型发现（只读，零写 providers.json；D5''：数据源=readProvidersFile，不依赖 config.json STRATA_*）
@@ -2410,7 +2410,17 @@ ${repairPrompt(first.errors)}`))).text,
     if (!body) return;
     const result = mutateProvidersFile((f) => ({ ...f, roles: body }));
     if (typeof result === 'string') return void reply.code(400).send({ error: result });
-    reply.send({ roles: result.roles, configVersion: result.configVersion });
+    reply.send({ roles: result.roles, configVersion: result.configVersion, effective: 'next_chapter' }); // S3-A R1
+  });
+
+  // S3-A R3：两进程版本对账只读端点——serviceConfigVersion 活读 providers.json（PUT 后即新），workerConfigVersion 读 app_meta（worker 章边界追平前=null/旧值）
+  app.get('/api/runtime-config', async () => {
+    const row = db.prepare("SELECT value FROM app_meta WHERE key='worker_config_version'").get() as { value: string } | undefined;
+    const workerVersion = row ? Number(row.value) : null;
+    return {
+      serviceConfigVersion: readProvidersFile()?.configVersion ?? config.llm.configVersion,
+      workerConfigVersion: workerVersion !== null && Number.isFinite(workerVersion) ? workerVersion : null,
+    };
   });
 }
 
