@@ -20,7 +20,7 @@ const baseReq = (over: Partial<CompletionRequest> = {}): CompletionRequest => ({
   temperature: 0.9,
   topP: 0.9,
   maxOutputTokens: 512,
-  timeoutMs: 2000,
+  timeoutMs: 10000, // 重试用例真实退避（retryDelayMs 计 1500-2000ms）横跨整个 withRetry 的 AbortSignal；缺省 2000 会被退避抖动+负载顶穿致 AbortError 假红（S4-O 验收 flaky 修，DEC-2026-1206-04）
   meta: { step: 'draft', chapterNo: 1 },
   ...over,
 });
