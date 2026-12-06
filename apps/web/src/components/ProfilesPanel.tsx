@@ -167,7 +167,8 @@ export default function ProfilesPanel() {
     setToast('');
     const base = {
       presetId: draft.presetId,
-      label: draft.label.trim(),
+      // label 空值回落（主审直修，GUI 走查①d 同族残留）：未触预设未填名称→当前预设 label，杜绝 UI 侧空 label 路径
+      label: draft.label.trim() || PRESETS.find((p) => p.id === draft.presetId)?.label || draft.presetId,
       protocol: draft.protocol,
       baseUrl: draft.baseUrl.trim(),
       model: draft.model.trim(),

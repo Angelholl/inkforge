@@ -495,6 +495,20 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     expect(within(rows[1]).getByText('LM Studio')).toBeTruthy();
   });
 
+  it('新建未触预设未填名称 → 提交 body label 回落当前预设 label（custom→「自定义」，空 label 路径杜绝）', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'm1' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
+    expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('自定义');
+  });
+
   it('渲染：GET /api/profiles stub 两 profile → 列表两行，key 列显示 hasKey 徽标而非明文', async () => {
     vi.stubGlobal('fetch', stubFetchWithProfiles());
     renderPage();
