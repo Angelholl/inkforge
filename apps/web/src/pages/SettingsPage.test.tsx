@@ -342,6 +342,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     rolesStatus?: number;
     models?: { status: number; body: unknown }; // S2-A：/api/profiles/:id/models 分路（缺省=supported:true 两模型）
     layerTest?: { status: number; body: unknown }; // S2-B：/api/profiles/:id/test 分路（缺省=两层 ok 数据）
+    configVersion?: number; // S3-B：GET /api/profiles 的 configVersion 覆盖（缺省 3）
+    runtimeConfig?: { serviceConfigVersion: number; workerConfigVersion: number | null }; // S3-B：GET /api/runtime-config 分路（缺省不 stub=状态区版本行不渲染）
   }) {
     return vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/api/settings/quality')) {
@@ -369,17 +371,22 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
         return m ? jsonResponse(m.body, m.status) : jsonResponse({ supported: true, models: ['model-a', 'model-b'] });
       }
       if (url.includes('/api/profiles')) {
-        if (init?.method === 'POST') return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
+        // S3-B（D-S3B-1）：POST/PUT 响应恒带 effective:'next_chapter'（对齐 server 四写端点实态，S3-A R1）
+        if (init?.method === 'POST')
+          return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true, effective: 'next_chapter' }, 201);
+        if (init?.method === 'PUT')
+          return jsonResponse({ id: 'p1', label: 'Strata 主力', protocol: 'anthropic', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', hasKey: true, effective: 'next_chapter' });
         if (init?.method === 'DELETE') {
           if (over?.deleteStatus === 409) return jsonResponse({ error: '该 profile 被角色绑定引用，请先解绑' }, 409);
           return jsonResponse({ ok: true });
         }
-        return jsonResponse(profilesResponse, over?.profilesStatus ?? 200);
+        return jsonResponse({ ...profilesResponse, ...(over?.configVersion != null ? { configVersion: over.configVersion } : {}) }, over?.profilesStatus ?? 200);
       }
       if (url.endsWith('/api/roles')) {
         if (over?.rolesStatus === 400) return jsonResponse({ error: '禁止同一本地运行时多模型分流：qc 槽与默认 profile 的 baseUrl 相同而 model 不同（Q3）' }, 400);
-        return jsonResponse({ roles: profilesResponse.roles, configVersion: 4 });
+        return jsonResponse({ roles: profilesResponse.roles, configVersion: 4, effective: 'next_chapter' });
       }
+      if (url.endsWith('/api/runtime-config') && over?.runtimeConfig) return jsonResponse(over.runtimeConfig);
       return jsonResponse(profilesResponse);
     });
   }
@@ -396,7 +403,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new-key' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：stub 响应恒带 effective → 新 toast 文案
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
     expect(postCall).toBeTruthy();
     const body = JSON.parse(String(postCall?.[1]?.body));
@@ -416,7 +424,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：stub 响应恒带 effective → 新 toast 文案
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT' && String(call[0]).endsWith('/api/profiles/p1'));
     expect(putCall).toBeTruthy();
     expect(Object.keys(JSON.parse(String(putCall?.[1]?.body)))).not.toContain('keyRef');
@@ -446,7 +455,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.change(await screen.findByLabelText('qc 覆盖 profile'), { target: { value: 'p2' } });
     fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v4）/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：PUT roles 响应恒带 effective → 新 toast 文案（configVersion 4）
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v4）/)).toBeTruthy());
     const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT' && String(call[0]).endsWith('/api/roles'));
     expect(putCall).toBeTruthy();
     const body = JSON.parse(String(putCall?.[1]?.body));
@@ -475,7 +485,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-local' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：stub 响应恒带 effective → 新 toast 文案
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
     expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('LM Studio');
   });
@@ -491,7 +502,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-local' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：stub 响应恒带 effective → 新 toast 文案
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
     expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('我的本地模型');
   });
@@ -522,7 +534,8 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'm1' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    // S3-B（D-S3B-1 同步改写）：stub 响应恒带 effective → 新 toast 文案
+    await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
     expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('自定义');
   });
@@ -654,5 +667,48 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     const btn = screen.getByRole('button', { name: '测试 Profile 连接' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(screen.getByText('保存 profile 后可测试 Profile 连接')).toBeTruthy();
+  });
+
+  // S3-B（计划用例1，D-S3B-1/2）：保存响应 effective==='next_chapter' → 新 toast 文案（含「下一章开始生效」与「v2」）
+  it('S3-B 用例1：保存响应 effective===next_chapter → toast 含「下一章开始生效」与「v2」', async () => {
+      vi.stubGlobal(
+      'fetch',
+      stubFetchWithProfiles({ configVersion: 2, runtimeConfig: { serviceConfigVersion: 2, workerConfigVersion: null } }),
+    );
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/下一章开始生效/)).toBeTruthy());
+    expect(screen.getByText(/已保存，下一章开始生效（配置版本 v2）/)).toBeTruthy();
+  });
+
+  // S3-B（计划用例2）：两进程版本一致（3/3）→ 渲染「服务 v3 · worker v3」且无徽标
+  it('S3-B 用例2：runtime-config stub 3/3 → 渲染「服务 v3 · worker v3」无徽标', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles({ runtimeConfig: { serviceConfigVersion: 3, workerConfigVersion: 3 } }));
+    renderPage();
+
+    expect(await screen.findByText(/服务 v3 · worker v3/)).toBeTruthy();
+    expect(screen.queryByText('两进程版本不一致，等待下一章边界对齐')).toBeNull();
+  });
+
+  // S3-B（计划用例3）：两值不等（3/2）→ 黄色徽标「两进程版本不一致，等待下一章边界对齐」
+  it('S3-B 用例3：runtime-config stub 3/2 → 徽标「两进程版本不一致，等待下一章边界对齐」', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles({ runtimeConfig: { serviceConfigVersion: 3, workerConfigVersion: 2 } }));
+    renderPage();
+
+    expect(await screen.findByText(/服务 v3 · worker v2/)).toBeTruthy();
+    const badge = await screen.findByText('两进程版本不一致，等待下一章边界对齐');
+    expect(badge.className).toContain('text-warn');
+  });
+
+  // S3-B（主审补，D-S3B-3）：workerConfigVersion=null → 「worker v—」渲染且无徽标
+  it('S3-B 用例4：runtime-config stub worker null → 「worker v—」渲染且无徽标', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles({ runtimeConfig: { serviceConfigVersion: 3, workerConfigVersion: null } }));
+    renderPage();
+
+    expect(await screen.findByText(/服务 v3 · worker v—/)).toBeTruthy();
+    expect(screen.queryByText('两进程版本不一致，等待下一章边界对齐')).toBeNull();
   });
 });

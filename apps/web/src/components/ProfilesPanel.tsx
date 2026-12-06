@@ -9,6 +9,7 @@ import {
   type LlmRoleBindings,
   type LlmRoleName,
   type ProfilesResponse,
+  type RuntimeConfigDto,
 } from '../api/client';
 import { Badge, Button } from './ui';
 import { fieldLabel, inputBase, numberBase, selectBase } from './Field';
@@ -127,6 +128,29 @@ export default function ProfilesPanel() {
   const [layerResult, setLayerResult] = useState<LayeredTestResult | null>(null);
   const [layerError, setLayerError] = useState('');
 
+  // S3-B：两进程配置版本对账（GET /api/runtime-config）——30s 轮询沿 SettingsPage flag 观测面既有手法；组件卸载 clearInterval（清理纪律）
+  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigDto | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      api
+        .getRuntimeConfig()
+        .then((r) => {
+          if (!cancelled) setRuntimeConfig(r);
+        })
+        .catch(() => {
+          /* 服务未连：保持空显示（版本行不渲染） */
+        });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(t); // 轮询清理纪律：卸载即停
+    };
+  }, []);
+
   const reload = async (): Promise<ProfilesResponse | null> => {
     try {
       const r = await api.getProfiles();
@@ -194,16 +218,17 @@ export default function ProfilesPanel() {
       overrides: buildOverrides(draft),
     };
     try {
-      if (draft.id == null) {
-        const body = { ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) };
-        await api.createProfile(body);
-      } else {
-        // keyRef 只写三态：undefined=不改 / ''=清除——留空即不传键（只写语义钉死）
-        const body = { ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) };
-        await api.updateProfile(draft.id, body);
-      }
+      // S3-B（D-S3B-2）：保存响应带 effective 才判热生效；缺失/异值理论不发生，旧文案兜底
+      const saved =
+        draft.id == null
+          ? await api.createProfile({ ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) })
+          : await api.updateProfile(draft.id, { ...base, ...(draft.key.trim() ? { keyRef: draft.key.trim() } : {}) }); // keyRef 只写三态：undefined=不改 / ''=清除
       const r = await reload();
-      setToast(`已保存（配置版本 v${r?.configVersion ?? '?'}）`);
+      setToast(
+        saved.effective === 'next_chapter'
+          ? `已保存，下一章开始生效（配置版本 v${r?.configVersion ?? '?'}）`
+          : `已保存（配置版本 v${r?.configVersion ?? '?'}）`,
+      );
       setDraft(null);
     } catch (e) {
       setFormError(apiErrorText(e));
@@ -238,7 +263,12 @@ export default function ProfilesPanel() {
       const r = await api.putRoles({ defaultProfileId: roles.defaultProfileId, overrides });
       setRoles(r.roles);
       const fresh = await reload();
-      setToast(`已保存（配置版本 v${r.configVersion ?? fresh?.configVersion ?? '?'}）`);
+      // S3-B（D-S3B-2）：effective==='next_chapter' → 新文案；缺失/异值旧文案兜底
+      setToast(
+        r.effective === 'next_chapter'
+          ? `已保存，下一章开始生效（配置版本 v${r.configVersion ?? fresh?.configVersion ?? '?'}）`
+          : `已保存（配置版本 v${r.configVersion ?? fresh?.configVersion ?? '?'}）`,
+      );
     } catch (e) {
       setRolesError(apiErrorText(e)); // Q3 违规 400：服务端 error 原文进错误行
     } finally {
@@ -658,6 +688,19 @@ export default function ProfilesPanel() {
       <div className="mt-8">
         <SectionHeader title="状态" size="lg" />
         <p className="mt-2 text-xs text-muted">配置文件：{data?.configPath || '…'}</p>
+        {/* S3-B：运行时配置版本行（30s 轮询对账）；workerConfigVersion=null=worker 未热载过 → 「worker v—」不加徽标（D-S3B-3：暂无数据≠确认不一致） */}
+        {runtimeConfig && (
+          <p className="mt-1 flex items-center gap-2 text-xs text-muted">
+            <span>
+              运行时配置版本：服务 v{runtimeConfig.serviceConfigVersion} · worker v
+              {runtimeConfig.workerConfigVersion ?? '—'}
+            </span>
+            {runtimeConfig.workerConfigVersion !== null &&
+              runtimeConfig.serviceConfigVersion !== runtimeConfig.workerConfigVersion && (
+                <Badge tone="warn">两进程版本不一致，等待下一章边界对齐</Badge>
+              )}
+          </p>
+        )}
       </div>
 
       {toast && <p className="mt-4 text-sm text-ok">{toast}</p>}

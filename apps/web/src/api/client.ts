@@ -89,6 +89,8 @@ export interface LlmProfileView {
   model: string;
   overrides?: LlmProfileOverrides;
   hasKey: boolean;
+  /** 仅 POST/PUT /api/profiles 响应附带（S3-A R1 章边界热生效语义；可选兼容，D-S3B-2） */
+  effective?: 'next_chapter';
 }
 
 export interface LlmProfileCreateBody {
@@ -127,6 +129,14 @@ export interface ProfilesResponse {
 export interface RolesPutResult {
   roles: LlmRoleBindings;
   configVersion: number;
+  /** S3-A R1：章边界热生效语义（可选——响应形状演进兼容；缺失/异值走旧文案兜底，D-S3B-2） */
+  effective?: 'next_chapter';
+}
+
+/** S3-B：两进程配置版本对账（GET /api/runtime-config，契约=S3-A Produces）；workerConfigVersion=null=worker 未热载过（app_meta 无键） */
+export interface RuntimeConfigDto {
+  serviceConfigVersion: number;
+  workerConfigVersion: number | null;
 }
 
 /** GET /api/profiles/:id/models：模型发现（S2-A）；supported=false=端点不支持，UI 回退手填 */
@@ -437,6 +447,8 @@ export const api = {
   getRefactorFlags: () => req<RefactorFlagsDto>('/api/refactor/flags'),
   // L4-C 归因报告（端点已存在，client 此前无消费方法）
   getAttribution: (runId: string) => req<{ enabled: boolean; report: string }>(`/api/runs/${runId}/attribution`),
+  // S3-B：两进程配置版本对账（GET /api/runtime-config；30s 轮询消费）
+  getRuntimeConfig: () => req<RuntimeConfigDto>('/api/runtime-config'),
   // L6-C A/B 组一盲评载体：创建/列表（未评分行服务端 redactBlind 无 labelMap 键）/评分一次定稿（已评分 409）
   createBlindEval: (bookId: string, body: { runAId: string; runBId: string; chapterNo: number }) =>
     req<BlindEvalDto>(`/api/books/${bookId}/blind-evals`, { method: 'POST', body: JSON.stringify(body) }),
