@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     const { loadConfig } = await import('../config');
     const config = loadConfig(process.env);
     const providers = await buildRoleProviders(config);
-    await runQueueLoop({ db, provider: providers.drafter, providers, config, emit: () => {} });
+    await runQueueLoop({ db, provider: providers.drafter, providers, config, emit: (e) => { if (typeof process.send === 'function') process.send(e); } }); // IPC 上行（S4-E2）
   } catch (e) {
     console.error('[worker] fatal:', (e as Error).message);
     process.exit(1);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { EventEmitter } from 'node:events';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { migrate } from './db/migrate';
 import { openDb, type Database } from './db/open';
@@ -21,6 +22,8 @@ export interface BuildAppOptions {
   db?: Database;
   /** true=服务进程内跑并发=1 队列（测试/单进程模式）；生产由 worker 子进程跑 */
   inlineQueue?: boolean;
+  /** S4-E2：SSE 事件总线注入缝（index.ts 传跨进程桥 bus；缺省内部新建） */
+  bus?: EventEmitter;
 }
 
 /**
@@ -42,7 +45,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     plannerProvider: opts.plannerProvider,
     summarizerProvider: opts.summarizerProvider,
     refinerProvider: opts.refinerProvider,
-    bus: new (await import('node:events')).EventEmitter(),
+    bus: opts.bus ?? new (await import('node:events')).EventEmitter(), // S4-E2：可注入
     runAborts: new Map(),
   };
   await registerRoutes(app, state);

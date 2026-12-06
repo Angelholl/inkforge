@@ -1,9 +1,10 @@
+import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { buildApp } from './app';
 import { loadConfig } from './config';
 import { acquireLock, SingleInstanceError } from './singleinstance';
-import { spawnWorkerSupervisor, type SupervisorHandle } from './worker/supervisor';
+import { spawnWorkerSupervisor, isRunEvent, type SupervisorHandle } from './worker/supervisor';
 import { createDefaultMockProvider } from './llm/mock';
 import { createAnthropicProvider } from './llm/anthropic';
 
@@ -24,9 +25,14 @@ async function main(): Promise<void> {
     }
     throw e;
   }
-  supervisor = spawnWorkerSupervisor({ entryPath: WORKER_ENTRY, env: process.env });
+  const bus = new EventEmitter();
+  supervisor = spawnWorkerSupervisor({
+    entryPath: WORKER_ENTRY,
+    env: process.env,
+    onMessage: (m) => { if (isRunEvent(m)) bus.emit(m.runId, m); }, // S4-E2：跨进程事件桥（仅上行，worker 不订阅下行）
+  });
   const provider = config.mock ? createDefaultMockProvider() : createAnthropicProvider(config.providers.local);
-  const app = await buildApp({ config, provider });
+  const app = await buildApp({ config, provider, bus });
   await app.listen({ port, host: '127.0.0.1' });
   console.log(`[inkforge] service on http://127.0.0.1:${port} (mock=${config.mock})`);
 

@@ -1,4 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import type { RunEvent } from '@inkforge/shared';
+
+/** S4-E2：IPC 消息守卫——仅放行四种 RunEvent 形状（index.ts 消费，避免 index.ts import 即 main() 自启不可测） */
+export function isRunEvent(m: unknown): m is RunEvent {
+  if (!m || typeof m !== 'object') return false;
+  const t = (m as { type?: unknown }).type;
+  const runId = (m as { runId?: unknown }).runId;
+  return typeof runId === 'string'
+    && ['run.status', 'step.status', 'step.delta', 'run.notice'].includes(t as string);
+}
 
 const BASE_BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
 const STABLE_RESET_MS = 60000;
