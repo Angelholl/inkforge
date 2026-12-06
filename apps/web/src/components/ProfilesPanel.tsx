@@ -108,6 +108,8 @@ export default function ProfilesPanel() {
   const [saving, setSaving] = useState(false);
   const [rolesSaving, setRolesSaving] = useState(false);
   const [rolesError, setRolesError] = useState('');
+  // label 预填联动（GUI 走查①d 修复）：切预设即置值；用户手动改过 label 后预设切换不再自动覆盖
+  const [labelTouched, setLabelTouched] = useState(false);
   const [roles, setRoles] = useState<LlmRoleBindings>({ defaultProfileId: '' });
   // 连接测试（owner 12-01 令保留）：草稿值直接打真连接，不改配置
   const [testing, setTesting] = useState(false);
@@ -147,12 +149,14 @@ export default function ProfilesPanel() {
   const startCreate = () => {
     setFormError('');
     setToast('');
+    setLabelTouched(false);
     setDraft(emptyDraft());
   };
 
   const startEdit = (p: LlmProfileView) => {
     setFormError('');
     setToast('');
+    setLabelTouched(true); // 编辑既有 profile：label=既有值，预设切换不覆盖
     setDraft(draftFromProfile(p));
   };
 
@@ -301,6 +305,21 @@ export default function ProfilesPanel() {
           }}
         >
           <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-label" className={fieldLabel}>
+              名称
+            </label>
+            <input
+              id="profile-label"
+              className={inputBase}
+              value={draft.label}
+              onChange={(e) => {
+                setLabelTouched(true);
+                setDraft({ ...draft, label: e.target.value });
+              }}
+              placeholder="profile 名称"
+            />
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
             <label htmlFor="profile-preset" className={fieldLabel}>
               预设
             </label>
@@ -310,7 +329,12 @@ export default function ProfilesPanel() {
               value={draft.presetId}
               onChange={(e) => {
                 const preset = PRESETS.find((p) => p.id === e.target.value);
-                setDraft({ ...draft, presetId: e.target.value, ...(preset?.defaultBaseUrl ? { baseUrl: preset.defaultBaseUrl } : {}) });
+                setDraft({
+                  ...draft,
+                  presetId: e.target.value,
+                  ...(preset ? { ...(labelTouched ? {} : { label: preset.label }) } : {}),
+                  ...(preset?.defaultBaseUrl ? { baseUrl: preset.defaultBaseUrl } : {}),
+                });
               }}
             >
               {PRESETS.map((p) => (

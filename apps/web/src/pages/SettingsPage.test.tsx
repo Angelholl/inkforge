@@ -446,6 +446,55 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     expect(screen.getByText('未实现，S4 排期')).toBeTruthy();
   });
 
+  it('新建选 lm-studio 预设 → label 输入预填「LM Studio」，提交 body 含 label', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    fireEvent.change(screen.getByLabelText('预设'), { target: { value: 'lm-studio' } });
+    expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('LM Studio');
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-local' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
+    expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('LM Studio');
+  });
+
+  it('手动改 label 为自定义值 → 提交 body 反映修改值（预设切换不再覆盖手动值）', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    fireEvent.change(screen.getByLabelText('预设'), { target: { value: 'lm-studio' } });
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '我的本地模型' } });
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-local' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(screen.getByText(/已保存（配置版本 v/)).toBeTruthy());
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
+    expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('我的本地模型');
+  });
+
+  it('列表行 label 列非空渲染（两行各有 label 文本）', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    const rows = await waitFor(() => {
+      const els = screen.getAllByTestId('profile-row');
+      expect(els).toHaveLength(2);
+      return els;
+    });
+    for (const row of rows) {
+      const label = row.querySelector('span')?.textContent ?? '';
+      expect(label.trim().length).toBeGreaterThan(0);
+    }
+    expect(within(rows[0]).getByText('Strata 主力')).toBeTruthy();
+    expect(within(rows[1]).getByText('LM Studio')).toBeTruthy();
+  });
+
   it('渲染：GET /api/profiles stub 两 profile → 列表两行，key 列显示 hasKey 徽标而非明文', async () => {
     vi.stubGlobal('fetch', stubFetchWithProfiles());
     renderPage();
