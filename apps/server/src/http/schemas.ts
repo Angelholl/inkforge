@@ -481,3 +481,28 @@ export const blindScoreSchema = z.object({
   甲: z.object({ overall: z.number().int().min(1).max(10), note: z.string().max(300).optional() }),
   乙: z.object({ overall: z.number().int().min(1).max(10), note: z.string().max(300).optional() }),
 });
+
+// S1-C profiles（providers.json 写入口；与 providers-file.ts LlmProfile/LlmRoleBindings 逐字段一致）
+export const profilesPostSchema = z.object({
+  presetId: z.string().optional(),
+  label: z.string(),
+  protocol: z.enum(['anthropic', 'openai']),
+  baseUrl: z.string(),
+  keyRef: z.string().optional(),
+  model: z.string(),
+  overrides: z
+    .object({
+      contextWindow: z.number().int().positive().optional(),
+      maxOutput: z.number().int().positive().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+      temperature: z.number().optional(),
+      topP: z.number().optional(),
+    })
+    .optional(),
+});
+// 全量更新：body 同 POST；keyRef 缺省(undefined)=不改动既有 key、''=清除（只写语义在路由层落地）
+export const profilesPutSchema = profilesPostSchema;
+export const rolesPutSchema = z.object({
+  defaultProfileId: z.string(),
+  overrides: z.record(z.string(), z.object({ profileId: z.string().optional(), model: z.string().optional() })).optional(),
+});

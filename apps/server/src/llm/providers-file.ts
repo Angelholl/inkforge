@@ -126,6 +126,64 @@ export function writeProvidersFileAtomic(f: ProvidersFile, p: string = providers
   fs.renameSync(tmp, p);
 }
 
+/** baseUrl 归一化（Q3 判定与展示统一用）：trim + 去尾部 '/'（一处或多）。 */
+export function normalizeBaseUrl(u: string): string {
+  return u.trim().replace(/\/+$/, '');
+}
+
+/**
+ * Q3（DEC-2026-1206-02）：逐角色解析最终 (normalizeBaseUrl(profile.baseUrl), 最终model=overrides[role].model ?? profile.model)；
+ * 同 baseUrlNorm 下出现 ≥2 个不同 model → 返回违规描述串；否则 null。
+ * 空 baseUrl（未配置占位）不参与判定：无运行时无分流。
+ */
+export function validateRuntimeUniqueness(file: ProvidersFile): string | null {
+  const byId = new Map(file.profiles.map((p) => [p.id, p]));
+  const seen = new Map<string, string>(); // baseUrlNorm → 首个绑定的 model
+  const check = (role: string, profileId: string | undefined, modelOverride: string | undefined): string | null => {
+    if (!profileId) return null;
+    const p = byId.get(profileId);
+    if (!p) return null;
+    const base = normalizeBaseUrl(p.baseUrl);
+    if (base === '') return null;
+    const model = modelOverride ?? p.model;
+    const prev = seen.get(base);
+    if (prev !== undefined && prev !== model) {
+      return `同一运行时 ${base} 绑定了多个模型（${prev} / ${model}）：本项目禁止同一本地运行时多模型分流`;
+    }
+    if (prev === undefined) seen.set(base, model);
+    return null;
+  };
+  const d = check('default', file.roles.defaultProfileId || undefined, undefined);
+  if (d) return d;
+  for (const [role, ov] of Object.entries(file.roles.overrides ?? {})) {
+    const r = check(role, ov?.profileId, ov?.model);
+    if (r) return r;
+  }
+  return null;
+}
+
+/**
+ * providers.json 读改写闭环（同步无 await——读改写之间不 await，沿 settings PUT 同步手法）：
+ * read → mut → validateProvidersFile + validateRuntimeUniqueness → bump configVersion+1 → writeProvidersFileAtomic。
+ * mut 返回 string=调用方语义错误（端点自行定状态码）；任一校验失败返回错误串（端点回 400）。
+ */
+export function mutateProvidersFile(mut: (f: ProvidersFile) => ProvidersFile | string): ProvidersFile | string {
+  const current = readProvidersFile();
+  if (!current) return 'providers.json 缺失或结构不合法，无法写入';
+  const next = mut(current);
+  if (typeof next === 'string') return next;
+  try {
+    const valid = validateProvidersFile(next);
+    const q3 = validateRuntimeUniqueness(valid);
+    if (q3) return q3;
+    const bumped: ProvidersFile = { ...valid, configVersion: valid.configVersion + 1 };
+    writeProvidersFileAtomic(bumped);
+    return bumped;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 export interface MigrationOutcome {
   file: ProvidersFile;
   migrated: boolean;

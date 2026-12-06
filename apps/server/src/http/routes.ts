@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { emptyProvidersFile, mutateProvidersFile, providersFilePath, readProvidersFile, type LlmProfile, type ProvidersFile } from '../llm/providers-file';
 import type { Database } from '../db/open';
 import { assembleContext } from '../context/assembler';
 import * as booksRepo from '../db/repositories/books';
@@ -30,7 +31,7 @@ import { mergeSeedIntoBlueprint } from './blueprint-merge';
 import { batchBlueprintSuggest } from './blueprint-batch';
 import { longestCommonSubstringLength, runBlueprintGate } from '../quality/blueprintGate';
 import { listAttributionByRun, renderAttributionReport } from '../quality/attribution';
-import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, blindEvalCreateSchema, blindScoreSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, decisionPostSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, qualityPutSchema, rewriteSelectionSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
+import { blueprintSchema, blueprintTextFieldsSchema, blueprintTextPutSchema, blindEvalCreateSchema, blindScoreSchema, bookMetaPutSchema, characterInstantiateSchema, createBookSchema, createCharacterSchema, createRunSchema, decisionPostSchema, descriptionSuggestSchema, distillStyleSchema, distillTemplatePutSchema, foreshadowingCreateSchema, foreshadowingUpdateSchema, fusionGateAnalyzeSchema, fusionGateConfirmSchema, generateSchema, imitationAnalyzeSchema, imitationBindSchema, imitationSaveSchema, importOriginalSchema, landingWordsPutSchema, outlineCheckSchema, outlineTreePutSchema, outlineTreeSuggestSchema, plotAnalyzeSchema, plotBindSchema, plotSaveSchema, polishSchema, profilesPostSchema, profilesPutSchema, qualityPutSchema, rewriteSelectionSchema, rolesPutSchema, settingsImportApplySchema, settingsImportPreviewSchema, settingsImportRefineSchema, spectrumAnalyzeSchema, spectrumBindSchema, spectrumSaveSchema, styleBindSchema, styleFewshotPutSchema, styleProfileCreateSchema, summaryCommitSchema, updateCharacterSchema, worldviewDigestAnalyzeSchema, worldviewDigestBindSchema, worldviewDigestSaveSchema } from './schemas';
 import { instantiateCharacters } from './character-instantiate';
 import { abortOnDisconnect } from './close-abort';
 import { analyzeImitation } from '../imitation';
@@ -56,7 +57,7 @@ import { CHAPTER_COUNT_CAP, countChars, FULL_TEXT_REWRITE_MAX_CHARS, mergeLegacy
 import { collectSummarizeContext, commitSummarize, generateSummarize } from '../pipeline/summarize';
 import { estimateOutputBudget, estimateRequestTimeoutMs } from '../pipeline/budget';
 import { normalizeDescriptionDraft, refineDescriptionWithLlm } from '../refine';
-import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold, writeSettingsFile } from '../settings';
+import { configFilePath, readScoreThreshold, readSettingsFile, writeScoreThreshold } from '../settings';
 import { createAnthropicProvider } from '../llm/anthropic';
 import { createRoleProvider } from '../llm/factory';
 import { parseBlueprint, parseOutline, parseOutlineTree, type ParsedBlueprint } from '../llm/plainproto';
@@ -68,14 +69,11 @@ import type { LlmProvider } from '../llm/types';
 
 const WEB_DIST = process.env.INKFORGE_WEB_DIST ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../web/dist');
 
-const settingsPutSchema = z.object({
+// settingsPutSchema 已删（S1-C D5'）：旧 PUT /api/settings 停用 409；连接测试草稿值校验改用下方 settingsTestSchema
+const settingsTestSchema = z.object({
   strataBaseUrl: z.string().optional(),
   strataApiKey: z.string().optional(),
   strataModel: z.string().optional(),
-  cloudBaseUrl: z.string().optional(),
-  cloudApiKey: z.string().optional(),
-  cloudModel: z.string().optional(),
-  // mock 开关已彻底删除（owner 拍板）：mock 只认 INKFORGE_MOCK 环境变量（开发/测试用）
 });
 
 const blueprintSuggestSchema = z.object({ chapterNo: z.number().int().positive(), seed: z.object({ goal: z.string().optional(), beats: z.array(z.string()).optional(), mustHaveBeats: z.array(z.object({ text: z.string(), keywords: z.array(z.string()).optional(), grade: z.enum(['H', 'L']).optional() })).optional(), bannedTopics: z.array(z.string()).optional() }).optional(), seedText: blueprintTextFieldsSchema.optional() });
@@ -2196,29 +2194,15 @@ ${repairPrompt(first.errors)}`))).text,
     };
   });
 
-  app.put('/api/settings', async (req, reply) => {
-    const body = parseBody(reply, settingsPutSchema, req.body ?? {});
-    if (!body) return;
-    const next = { ...readSettingsFile() };
-    const setOrDelete = (key: string, value: string | undefined): void => {
-      if (value === undefined) return;
-      if (value === '') delete next[key];
-      else next[key] = value;
-    };
-    setOrDelete('STRATA_BASE_URL', body.strataBaseUrl);
-    setOrDelete('STRATA_API_KEY', body.strataApiKey);
-    setOrDelete('STRATA_MODEL', body.strataModel);
-    setOrDelete('INKFORGE_CLOUD_BASE_URL', body.cloudBaseUrl);
-    setOrDelete('INKFORGE_CLOUD_API_KEY', body.cloudApiKey);
-    setOrDelete('INKFORGE_CLOUD_MODEL', body.cloudModel);
-    writeSettingsFile(next);
-    reply.send({ saved: true, restartRequired: true });
+  // S1-C：旧设置端点停用（旧 config.json 全生命周期只读不写，S1-A 钉死延续）
+  app.put('/api/settings', async (_req, reply) => {
+    reply.code(409).send({ error: '配置已迁移至 profile 体系（providers.json），旧设置端点停用' });
   });
 
   // 连接测试（owner 12-01 令）：用表单草稿值（缺省回落已存文件→env，与 loadConfig 合并序一致）临时打一次真连接；
   // 不落盘、不影响在跑 run。LM Studio 等本地端点填其 Anthropic 兼容地址（/api/v0 或 /api/v1 前缀）。
   app.post('/api/settings/test', async (req, reply) => {
-    const body = parseBody(reply, settingsPutSchema, req.body ?? {});
+    const body = parseBody(reply, settingsTestSchema, req.body ?? {});
     if (!body) return;
     const stored = readSettingsFile();
     const baseURL = body.strataBaseUrl?.trim() || stored.STRATA_BASE_URL || process.env.STRATA_BASE_URL;
@@ -2296,6 +2280,106 @@ ${repairPrompt(first.errors)}`))).text,
     }
     const parsed = parseLandingWordsText(body.text);
     return { saved: true, counts: { h: parsed.h.length, l: parsed.l.length }, sections: parsed.sections };
+  });
+
+  // ── profiles（S1-C：providers.json 写入口；keyRef 只写不读回——响应/日志/错误消息三面零明文，掩码=hasKey 布尔）──
+  const profileView = (p: LlmProfile): Record<string, unknown> => {
+    const { keyRef, ...rest } = p;
+    return { ...rest, hasKey: keyRef !== '' };
+  };
+  const mutateOrReply = (reply: FastifyReply, result: ProvidersFile | string, codeOverrides?: { notFound?: number; referenced?: number }): void => {
+    if (typeof result === 'string') {
+      if (codeOverrides?.notFound !== undefined && result.startsWith('profile 不存在')) {
+        reply.code(codeOverrides.notFound).send({ error: result });
+        return;
+      }
+      if (codeOverrides?.referenced !== undefined && result.startsWith('该 profile')) {
+        reply.code(codeOverrides.referenced).send({ error: result });
+        return;
+      }
+      reply.code(400).send({ error: result });
+      return;
+    }
+    reply.send({ configVersion: result.configVersion });
+  };
+
+  app.get('/api/profiles', async () => {
+    const file = readProvidersFile() ?? emptyProvidersFile();
+    return {
+      profiles: file.profiles.map(profileView),
+      roles: file.roles,
+      configVersion: file.configVersion,
+      configPath: providersFilePath(),
+    };
+  });
+
+  app.post('/api/profiles', async (req, reply) => {
+    const body = parseBody(reply, profilesPostSchema, req.body ?? {});
+    if (!body) return;
+    const result = mutateProvidersFile((f) => {
+      const profile: LlmProfile = {
+        id: `p_${randomUUID()}`,
+        ...(body.presetId !== undefined ? { presetId: body.presetId } : {}),
+        label: body.label,
+        protocol: body.protocol,
+        baseUrl: body.baseUrl,
+        keyRef: body.keyRef ?? '',
+        model: body.model,
+        ...(body.overrides !== undefined ? { overrides: body.overrides } : {}),
+      };
+      return { ...f, profiles: [...f.profiles, profile] };
+    });
+    if (typeof result === 'string') return void reply.code(400).send({ error: result });
+    const created = result.profiles[result.profiles.length - 1]!;
+    reply.code(201).send(profileView(created));
+  });
+
+  app.put('/api/profiles/:id', async (req, reply) => {
+    const body = parseBody(reply, profilesPutSchema, req.body ?? {});
+    if (!body) return;
+    const { id } = req.params as { id: string };
+    const result = mutateProvidersFile((f) => {
+      const idx = f.profiles.findIndex((p) => p.id === id);
+      if (idx === -1) return `profile 不存在：${id}`;
+      const existing = f.profiles[idx]!;
+      const updated: LlmProfile = {
+        ...existing,
+        ...(body.presetId !== undefined ? { presetId: body.presetId } : {}),
+        label: body.label,
+        protocol: body.protocol,
+        baseUrl: body.baseUrl,
+        keyRef: body.keyRef === undefined ? existing.keyRef : body.keyRef, // 缺省=不改动既有 key（只写语义）；''=清除
+        model: body.model,
+        ...(body.overrides !== undefined ? { overrides: body.overrides } : {}),
+      };
+      const profiles = [...f.profiles];
+      profiles[idx] = updated;
+      return { ...f, profiles };
+    });
+    if (typeof result === 'string') return void mutateOrReply(reply, result, { notFound: 404 });
+    const updated = result.profiles.find((p) => p.id === id)!;
+    reply.send(profileView(updated));
+  });
+
+  app.delete('/api/profiles/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const result = mutateProvidersFile((f) => {
+      if (!f.profiles.some((p) => p.id === id)) return `profile 不存在：${id}`;
+      const referenced =
+        f.roles.defaultProfileId === id || Object.values(f.roles.overrides ?? {}).some((ov) => ov?.profileId === id);
+      if (referenced) return '该 profile 被角色绑定引用，请先解绑';
+      return { ...f, profiles: f.profiles.filter((p) => p.id !== id) };
+    });
+    if (typeof result === 'string') return void mutateOrReply(reply, result, { notFound: 404, referenced: 409 });
+    reply.send({ ok: true });
+  });
+
+  app.put('/api/roles', async (req, reply) => {
+    const body = parseBody(reply, rolesPutSchema, req.body ?? {});
+    if (!body) return;
+    const result = mutateProvidersFile((f) => ({ ...f, roles: body }));
+    if (typeof result === 'string') return void reply.code(400).send({ error: result });
+    reply.send({ roles: result.roles, configVersion: result.configVersion });
   });
 }
 

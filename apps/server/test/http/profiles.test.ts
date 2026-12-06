@@ -1,0 +1,189 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../../src/app';
+import { loadConfig } from '../../src/config';
+import { openDb, type Database } from '../../src/db/open';
+import { backupBook } from '../../src/db/backup';
+import { configFilePath } from '../../src/settings';
+import { createDefaultMockProvider } from '../../src/llm/mock';
+import { providersFilePath } from '../../src/llm/providers-file';
+
+// 卡 S1-C fixture（钉：沿 api.test.ts:173-195 先例）——beforeAll 保存并覆盖到独立 tmpdir，afterAll 还原
+let dir: string;
+let app: Awaited<ReturnType<typeof buildApp>>;
+let db: Database;
+const savedC = process.env.INKFORGE_CONFIG_FILE;
+const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+const savedEnv: Record<string, string | undefined> = {};
+for (const k of ['STRATA_BASE_URL', 'STRATA_API_KEY', 'STRATA_MODEL', 'INKFORGE_CLOUD_BASE_URL', 'INKFORGE_CLOUD_API_KEY', 'INKFORGE_CLOUD_MODEL']) {
+  savedEnv[k] = process.env[k];
+  delete process.env[k];
+}
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-profiles-'));
+  process.env.INKFORGE_CONFIG_FILE = path.join(dir, 'config.json');
+  process.env.INKFORGE_PROVIDERS_FILE = path.join(dir, 'providers.json');
+  const config = loadConfig({ INKFORGE_DATA_DIR: dir }); // 无 STRATA_* → 迁移产零 profile
+  db = openDb(path.join(config.dataDir, 'inkforge.db'));
+  app = await buildApp({ config, provider: createDefaultMockProvider(), db });
+});
+
+afterAll(async () => {
+  await app.close();
+  db.close();
+  if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+  else process.env.INKFORGE_CONFIG_FILE = savedC;
+  if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+  else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  for (const [k, v] of Object.entries(savedEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const postProfile = async (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/profiles', payload });
+
+describe('profiles CRUD + 角色绑定 + 引用保护 + Q3 拦截（S1-C）', () => {
+  it('用例1：POST 创建 → 201，响应无 keyRef 字段，GET 回 hasKey===true', async () => {
+    const r = await postProfile({ label: '本地', protocol: 'anthropic', baseUrl: 'http://127.0.0.1:1234/v1', keyRef: 'sk-secret-1', model: 'm1' });
+    expect(r.statusCode).toBe(201);
+    const body = r.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ label: '本地', model: 'm1', hasKey: true });
+    expect(body).not.toHaveProperty('keyRef');
+    expect(r.body).not.toContain('sk-secret-1');
+    const get = await app.inject({ method: 'GET', url: '/api/profiles' });
+    expect(get.statusCode).toBe(200);
+    const list = (get.json() as { profiles: Array<Record<string, unknown>> }).profiles;
+    expect(list).toHaveLength(1);
+    expect(list[0].hasKey).toBe(true);
+    expect(list[0]).not.toHaveProperty('keyRef');
+    expect(get.body).not.toContain('sk-secret-1');
+    expect((get.json() as { configPath: string }).configPath).toBe(providersFilePath());
+  });
+
+  it('用例2：PUT 改 label 不带 keyRef → key 保留（hasKey 仍 true）；PUT keyRef:"" → hasKey false', async () => {
+    const created = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://a/v1', keyRef: 'sk-a', model: 'ma' });
+    const id = (created.json() as { id: string }).id;
+    const put = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'a2', protocol: 'anthropic', baseUrl: 'http://a/v1', model: 'ma' } });
+    expect(put.statusCode).toBe(200);
+    expect((put.json() as { hasKey: boolean }).hasKey).toBe(true);
+    const put2 = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'a2', protocol: 'anthropic', baseUrl: 'http://a/v1', model: 'ma', keyRef: '' } });
+    expect(put2.statusCode).toBe(200);
+    expect((put2.json() as { hasKey: boolean }).hasKey).toBe(false);
+  });
+
+  it('用例3：DELETE 未引用 → 200；被 defaultProfileId 引用 → 409；被 override.profileId 引用 → 409；解绑后 → 200', async () => {
+    const a = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://a/v1', model: 'ma' });
+    const idA = (a.json() as { id: string }).id;
+    const del = await app.inject({ method: 'DELETE', url: `/api/profiles/${idA}` });
+    expect(del.statusCode).toBe(200);
+    expect(del.json()).toEqual({ ok: true });
+
+    const d = await postProfile({ label: 'd', protocol: 'anthropic', baseUrl: 'http://d/v1', model: 'md' });
+    const idD = (d.json() as { id: string }).id;
+    const q = await postProfile({ label: 'q', protocol: 'anthropic', baseUrl: 'http://q/v1', model: 'mq' });
+    const idQ = (q.json() as { id: string }).id;
+    // 先各绑不同 baseUrl 下的角色，避免触发 Q3（不同运行时）
+    const bind = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idD, overrides: { qc: { profileId: idQ } } } });
+    expect(bind.statusCode).toBe(200);
+    const delD = await app.inject({ method: 'DELETE', url: `/api/profiles/${idD}` });
+    expect(delD.statusCode).toBe(409);
+    expect(delD.json()).toEqual({ error: '该 profile 被角色绑定引用，请先解绑' });
+    const delQ = await app.inject({ method: 'DELETE', url: `/api/profiles/${idQ}` });
+    expect(delQ.statusCode).toBe(409);
+    // 解绑后再删 → 200
+    await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idD, overrides: {} } });
+    const delQ2 = await app.inject({ method: 'DELETE', url: `/api/profiles/${idQ}` });
+    expect(delQ2.statusCode).toBe(200);
+  });
+
+  it('用例4：PUT /api/roles 引用不存在 profile → 400', async () => {
+    const r = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: 'p_no-such' } });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it('用例5：Q3——同 baseUrl（尾斜杠归一化差异）不同 model，分别绑 default 与 qc override → 400 且错误串含两 model 名与 baseUrl', async () => {
+    const a = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://same:1234/v1', model: 'model-a' });
+    const idA = (a.json() as { id: string }).id;
+    const b = await postProfile({ label: 'b', protocol: 'anthropic', baseUrl: 'http://same:1234/v1/', model: 'model-b' });
+    const idB = (b.json() as { id: string }).id;
+    const r = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idA, overrides: { qc: { profileId: idB } } } });
+    expect(r.statusCode).toBe(400);
+    const err = (r.json() as { error: string }).error;
+    expect(err).toContain('model-a');
+    expect(err).toContain('model-b');
+    expect(err).toContain('http://same:1234/v1');
+    // 清场：删掉 b 供后续用例
+    await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idA, overrides: {} } });
+    await app.inject({ method: 'DELETE', url: `/api/profiles/${idB}` });
+  });
+
+  it('用例6：Q3 写路径——PUT profile 改 baseUrl 与另一 override profile 同 baseUrl 不同 model → 400', async () => {
+    const a = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://x/v1', model: 'model-a' });
+    const idA = (a.json() as { id: string }).id;
+    const c = await postProfile({ label: 'c', protocol: 'anthropic', baseUrl: 'http://y/v1', model: 'model-c' });
+    const idC = (c.json() as { id: string }).id;
+    await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idA, overrides: { qc: { profileId: idC } } } });
+    const put = await app.inject({ method: 'PUT', url: `/api/profiles/${idA}`, payload: { label: 'a', protocol: 'anthropic', baseUrl: 'http://y/v1', model: 'model-a' } });
+    expect(put.statusCode).toBe(400);
+    expect((put.json() as { error: string }).error).toContain('model-a');
+    expect((put.json() as { error: string }).error).toContain('model-c');
+  });
+
+  it('用例7：Q3 同 baseUrl 同 model（不同 label/preset）→ 200 放行', async () => {
+    const a = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://dup/v1', model: 'same-model' });
+    const idA = (a.json() as { id: string }).id;
+    const b = await postProfile({ label: 'b', presetId: 'lm-studio', protocol: 'anthropic', baseUrl: 'http://dup/v1/', model: 'same-model' });
+    expect(b.statusCode).toBe(201);
+    const idB = (b.json() as { id: string }).id;
+    const r = await app.inject({ method: 'PUT', url: '/api/roles', payload: { defaultProfileId: idA, overrides: { qc: { profileId: idB } } } });
+    expect(r.statusCode).toBe(200);
+  });
+
+  it('用例8：写后 configVersion 递增：POST 前 GET configVersion=n → POST 后 n+1', async () => {
+    const before = await app.inject({ method: 'GET', url: '/api/profiles' });
+    const n = (before.json() as { configVersion: number }).configVersion;
+    const r = await postProfile({ label: 'v', protocol: 'anthropic', baseUrl: 'http://v/v1', model: 'mv' });
+    expect(r.statusCode).toBe(201);
+    const after = await app.inject({ method: 'GET', url: '/api/profiles' });
+    expect((after.json() as { configVersion: number }).configVersion).toBe(n + 1);
+  });
+
+  it('用例9：PUT /api/settings → 409 钉死文案；旧 config.json 文件字节不变', async () => {
+    const seed = path.join(dir, 'config.json');
+    fs.writeFileSync(seed, JSON.stringify({ STRATA_MODEL: 'keep-me' }));
+    const bytesBefore = fs.readFileSync(seed);
+    const r = await app.inject({ method: 'PUT', url: '/api/settings', payload: { strataModel: 'changed' } });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: '配置已迁移至 profile 体系（providers.json），旧设置端点停用' });
+    expect(fs.readFileSync(seed)).toEqual(bytesBefore);
+  });
+
+  it('用例10：备份/导出面无明文 key——backupBook 到 tmp 后目录树无 keyRef 值字符串', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '备份无明文书' } });
+    expect(created.statusCode).toBe(201);
+    const bookId = (created.json() as { id: string }).id;
+    const key = 'sk-backup-plain-secret';
+    const p = await postProfile({ label: 'bk', protocol: 'anthropic', baseUrl: 'http://bk/v1', keyRef: key, model: 'mbk' });
+    expect(p.statusCode).toBe(201);
+    const backupDir = path.join(dir, 'backup-out');
+    const out = backupBook(db, bookId, backupDir, 5);
+    expect(fs.existsSync(out)).toBe(true);
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+    const files = walk(backupDir);
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      const content = fs.readFileSync(f, 'latin1');
+      expect(content).not.toContain(key);
+    }
+  });
+
+  it('用例11：providers.json 与 config.json 同目录', () => {
+    expect(path.dirname(providersFilePath())).toBe(path.dirname(configFilePath()));
+  });
+
+});

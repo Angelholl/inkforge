@@ -35,7 +35,9 @@ afterEach(async () => {
 });
 
 describe('GET/PUT /api/settings', () => {
-  it('PUT 全字段后 GET 返回对应值、hasApiKey=true 且文件含 API Key；mock 开关已删除（payload 带也不落盘）', async () => {
+  it('PUT 全字段 → 409 钉死文案且旧 config.json 字节不变（S1-C：配置已迁移 profile 体系，旧文件只读不写）', async () => {
+    fs.writeFileSync(configFile, JSON.stringify({ STRATA_MODEL: 'keep-me' }));
+    const bytesBefore = fs.readFileSync(configFile);
     const put = await app.inject({
       method: 'PUT',
       url: '/api/settings',
@@ -46,57 +48,24 @@ describe('GET/PUT /api/settings', () => {
         cloudBaseUrl: 'https://cloud.example.com/v1',
         cloudApiKey: 'cloud-test-key',
         cloudModel: 'cloud-model',
-        mock: true, // 已删开关：schema 剥离该字段，不得写入配置
       },
     });
-    expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual({ saved: true, restartRequired: true });
-
-    const get = await app.inject({ method: 'GET', url: '/api/settings' });
-    expect(get.statusCode).toBe(200);
-    const body = get.json();
-    expect(body).toMatchObject({
-      strataBaseUrl: 'http://127.0.0.1:12345/v1',
-      strataModel: 'iq3_xxs',
-      hasApiKey: true,
-      cloudBaseUrl: 'https://cloud.example.com/v1',
-      cloudModel: 'cloud-model',
-      hasCloudApiKey: true,
-      configPath: configFile,
-    });
-    // 回归（owner 拍板删开关）：GET 不再回显 mock，PUT 不再写 INKFORGE_MOCK
-    expect(body).not.toHaveProperty('mock');
-    // 不回显 Key 明文
-    expect(get.body).not.toContain('sk-test-local');
-    expect(get.body).not.toContain('cloud-test-key');
-
-    const raw = fs.readFileSync(configFile, 'utf8');
-    const saved = JSON.parse(raw) as Record<string, string>;
-    expect(saved.STRATA_API_KEY).toBe('sk-test-local');
-    expect(saved.STRATA_BASE_URL).toBe('http://127.0.0.1:12345/v1');
-    expect(saved.INKFORGE_MOCK).toBeUndefined();
+    expect(put.statusCode).toBe(409);
+    expect(put.json()).toEqual({ error: '配置已迁移至 profile 体系（providers.json），旧设置端点停用' });
+    expect(fs.readFileSync(configFile)).toEqual(bytesBefore);
   });
 
-  it('PUT 空串字段视为删除，GET hasApiKey=false', async () => {
-    await app.inject({
-      method: 'PUT',
-      url: '/api/settings',
-      payload: { strataApiKey: 'sk-temp', strataBaseUrl: 'http://temp/v1' },
-    });
+  it('PUT 空串 → 409（停用无条件，不区分字段）', async () => {
+    fs.writeFileSync(configFile, JSON.stringify({ STRATA_MODEL: 'keep-me' }));
+    const bytesBefore = fs.readFileSync(configFile);
     const put = await app.inject({
       method: 'PUT',
       url: '/api/settings',
       payload: { strataApiKey: '', strataBaseUrl: '' },
     });
-    expect(put.statusCode).toBe(200);
-
-    const get = await app.inject({ method: 'GET', url: '/api/settings' });
-    const body = get.json();
-    expect(body.hasApiKey).toBe(false);
-    expect(body.strataBaseUrl).toBe('');
-    const saved = JSON.parse(fs.readFileSync(configFile, 'utf8')) as Record<string, string>;
-    expect(saved.STRATA_API_KEY).toBeUndefined();
-    expect(saved.STRATA_BASE_URL).toBeUndefined();
+    expect(put.statusCode).toBe(409);
+    expect(put.json()).toEqual({ error: '配置已迁移至 profile 体系（providers.json），旧设置端点停用' });
+    expect(fs.readFileSync(configFile)).toEqual(bytesBefore);
   });
 
   it('无文件时 GET 全空且 hasApiKey=false（无 mock 字段）', async () => {
