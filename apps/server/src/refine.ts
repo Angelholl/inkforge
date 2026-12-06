@@ -1,5 +1,6 @@
 import type { SettingsImportRefineResult } from '@inkforge/shared';
-import type { AppConfig, ProviderConfig } from './config';
+import type { AppConfig } from './config';
+import type { RoleResolution } from './llm/resolve';
 import type { CompletionResult, LlmProvider } from './llm/types';
 import { renderRefineReduceTask, renderRefineTask } from './prompts/render';
 
@@ -35,7 +36,7 @@ export function splitRefineSegments(raw: string): string[] {
 
 /** 单次精炼 + 超预算/小窗时分块 map-reduce；每次调用独立超时，共享 signal，失败整体抛出。 */
 export async function refineDescriptionWithLlm(
-  deps: { provider: LlmProvider; config: AppConfig; providerConfig: ProviderConfig },
+  deps: { provider: LlmProvider; config: AppConfig; providerConfig: RoleResolution },
   input: { raw: string; budgetChars: number; signal?: AbortSignal },
 ): Promise<SettingsImportRefineResult> {
   const { provider, config, providerConfig } = deps;
@@ -51,10 +52,10 @@ export async function refineDescriptionWithLlm(
 
   const baseRequest = {
     system: '你是设定集精炼助手。严格按输出格式作答。',
-    temperature: 0.3,
-    topP: 0.9,
-    maxOutputTokens: providerConfig.maxOutput, // S0-D（bug③）：能力按角色解析的 providerConfig，不再直读 local 档
-    timeoutMs: config.timeouts.refine,
+    temperature: providerConfig.temperature ?? 0.3, // S1-B 收编
+    topP: providerConfig.topP ?? 0.9, // S1-B 收编
+    maxOutputTokens: providerConfig.maxOutput, // S0-D（bug③）/S1-B：RoleResolution 同名承载
+    timeoutMs: providerConfig.timeoutMs ?? config.timeouts.refine, // S1-B 收编
     meta: { step: 'refine' as const },
     signal,
   };

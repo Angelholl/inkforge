@@ -166,10 +166,11 @@ describe('②层算子管线接线（L2-C Task-C5）', () => {
     expect(qcUser).toContain('- openingHook：');
   });
 
-  it('flag on + 8k 机（contextWindow=8192 窄对象覆写）：user 无 operator 块、METHOD_SLOT_TEXT 照旧、qc user 无 - op_ 行', async () => {
+  it('flag on + 8k 机（profile.overrides.contextWindow=8192）：user 无 operator 块、METHOD_SLOT_TEXT 照旧、qc user 无 - op_ 行', async () => {
     const runId = freshRun(4, 'h-hit');
-    const base = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'on' });
-    const cfg = { ...base, providers: { ...base.providers, local: { ...base.providers.local, contextWindow: 8192 } } };
+    const cfg = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L2_OPERATOR: 'on' });
+    // S1-B 对齐（主审核准）：窄对象覆写 providers.local → profile.overrides（resolveRole 现读 config.llm）
+    cfg.llm.profiles[0].overrides = { ...(cfg.llm.profiles[0].overrides ?? {}), contextWindow: 8192 };
     const { draftUser, draftSystem, qcUser } = await runOnce(runId, cfg);
     expect(draftUser).not.toContain('【写法要点·本章】');
     expect(draftSystem).toContain('【本章写法要点】');

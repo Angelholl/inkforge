@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../src/config';
+import { afterAll, beforeAll, afterEach, describe, expect, it } from 'vitest';
+import { loadConfig, pickBudgetProfile } from '../../src/config';
+import { writeProvidersFileAtomic } from '../../src/llm/providers-file';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
 import { createBook, createCharacter, setBookFewshot, setBookStyleBinding } from '../../src/db/repositories/books';
@@ -15,13 +16,24 @@ import type { RunEvent } from '@inkforge/shared';
 import { runChapterPipeline } from '../../src/pipeline/chapter';
 import type { CompletionRequest, LlmProvider } from '../../src/llm/types';
 
-function capturing(inner: LlmProvider): { calls: Array<{ step: string; system: string; user: string }>; provider: LlmProvider } {
-  const calls: Array<{ step: string; system: string; user: string }> = [];
+function capturing(inner: LlmProvider): {
+  calls: Array<{ step: string; system: string; user: string; temperature?: number; topP?: number; timeoutMs?: number; maxOutputTokens?: number }>;
+  provider: LlmProvider;
+} {
+  const calls: Array<{ step: string; system: string; user: string; temperature?: number; topP?: number; timeoutMs?: number; maxOutputTokens?: number }> = [];
   return {
     calls,
     provider: {
       complete: async (req: CompletionRequest) => {
-        calls.push({ step: String((req.meta as { step?: string } | undefined)?.step ?? ''), system: req.system ?? '', user: req.user ?? '' });
+        calls.push({
+          step: String((req.meta as { step?: string } | undefined)?.step ?? ''),
+          system: req.system ?? '',
+          user: req.user ?? '',
+          temperature: req.temperature,
+          topP: req.topP,
+          timeoutMs: req.timeoutMs,
+          maxOutputTokens: req.maxOutputTokens,
+        });
         return inner.complete(req);
       },
     },
@@ -324,13 +336,24 @@ describe('B1 风格注入接线（T7B）', () => {
     return (db.prepare('SELECT id FROM runs ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { id: string }).id;
   }
 
-  function capturing(inner: LlmProvider): { calls: Array<{ step: string; system: string; user: string }>; provider: LlmProvider } {
-    const calls: Array<{ step: string; system: string; user: string }> = [];
+  function capturing(inner: LlmProvider): {
+    calls: Array<{ step: string; system: string; user: string; temperature?: number; topP?: number; timeoutMs?: number; maxOutputTokens?: number }>;
+    provider: LlmProvider;
+  } {
+    const calls: Array<{ step: string; system: string; user: string; temperature?: number; topP?: number; timeoutMs?: number; maxOutputTokens?: number }> = [];
     return {
       calls,
       provider: {
         complete: async (req: CompletionRequest) => {
-          calls.push({ step: String((req.meta as { step?: string } | undefined)?.step ?? ''), system: req.system ?? '', user: req.user ?? '' });
+          calls.push({
+            step: String((req.meta as { step?: string } | undefined)?.step ?? ''),
+            system: req.system ?? '',
+            user: req.user ?? '',
+            temperature: req.temperature,
+            topP: req.topP,
+            timeoutMs: req.timeoutMs,
+            maxOutputTokens: req.maxOutputTokens,
+          });
           return inner.complete(req);
         },
       },
@@ -1025,5 +1048,98 @@ COMMENT: 引文锚定测试块（blocker）`;
     expect(draft.user).toContain('· 尺度：直白浓墨，露骨直写。'); // Task-07：铁则块内第 4 行尺度行
     expect(draft.user).toContain('【高频词提醒】'); // Task-07：高频词提醒恒末位
     expect(draft.user.indexOf('【高频词提醒】')).toBeGreaterThan(draft.user.indexOf('【显性词参考】'));
+  }, 30000);
+});
+
+// 卡 S1-B 用例 7/8/9：chapter 管线能力收编（temperature/topP/timeoutMs/budget 档）
+describe('S1-B 能力收编：chapter 管线 draft 点', () => {
+  let savedC: string | undefined;
+  let savedP: string | undefined;
+  let tmpDir: string;
+
+  /** overrides 场景：独立 tmp providers 文件 + loadConfig 生产路径（卡面夹具手法；测毕恢复）。 */
+  function loadConfigWithOverrides(overrides?: { temperature?: number; topP?: number; timeoutMs?: number; contextWindow?: number }): ReturnType<typeof loadConfig> {
+    savedC = process.env.INKFORGE_CONFIG_FILE;
+    savedP = process.env.INKFORGE_PROVIDERS_FILE;
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-pipe-s1b-'));
+    process.env.INKFORGE_CONFIG_FILE = path.join(tmpDir, 'config.json');
+    process.env.INKFORGE_PROVIDERS_FILE = path.join(tmpDir, 'providers.json');
+    writeProvidersFileAtomic({
+      schemaVersion: 1,
+      configVersion: 1,
+      profiles: [
+        {
+          id: 'p-s1b',
+          label: 'S1B',
+          protocol: 'anthropic',
+          baseUrl: 'http://127.0.0.1:47831/v1',
+          keyRef: 'strata',
+          model: 'iq3_xxs',
+          ...(overrides ? { overrides } : {}),
+        },
+      ],
+      roles: { defaultProfileId: 'p-s1b' },
+    });
+    return loadConfig({
+      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
+      STRATA_API_KEY: 'strata',
+      STRATA_MODEL: 'iq3_xxs',
+    });
+  }
+
+  afterEach(() => {
+    if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+    else process.env.INKFORGE_CONFIG_FILE = savedC;
+    if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+    else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  async function runDraft(cfg: ReturnType<typeof loadConfig>): Promise<{ draft: { temperature?: number; topP?: number; timeoutMs?: number; maxOutputTokens?: number } }> {
+    const runId = freshRun(1);
+    db.prepare('UPDATE runs SET max_rounds = 1 WHERE id = ?').run(runId);
+    const cap = capturing(createDefaultMockProvider());
+    const outcome = await runChapterPipeline({ db, provider: cap.provider, config: cfg, emit: () => {} }, { runId, bookId, chapterNo: 1 });
+    expect(outcome.status).toBe('done');
+    return { draft: cap.calls.find((c) => c.step === 'draft')! };
+  }
+
+  // 用例 7 前半 + 用例 8 后半：无 overrides 零行为变化
+  it('无 overrides：draft complete 收到 temperature=0.9/topP=0.9/timeoutMs=config.timeouts.draft(3600000)', async () => {
+    const cfg = loadConfigWithOverrides();
+    const { draft } = await runDraft(cfg);
+    expect(draft.temperature).toBe(0.9);
+    expect(draft.topP).toBe(0.9);
+    expect(draft.timeoutMs).toBe(3600000);
+    expect(cfg.timeouts.draft).toBe(3600000);
+  }, 30000);
+
+  // 用例 7 后半：overrides.temperature 收编
+  it('overrides.temperature=0.5 → draft complete 收到 temperature=0.5', async () => {
+    const cfg = loadConfigWithOverrides({ temperature: 0.5 });
+    const { draft } = await runDraft(cfg);
+    expect(draft.temperature).toBe(0.5);
+    expect(draft.topP).toBe(0.9); // 未覆盖字段回落现值
+  }, 30000);
+
+  // 用例 8 前半：overrides.timeoutMs 收编
+  it('overrides.timeoutMs=5000 → draft complete 收到 timeoutMs=5000', async () => {
+    const cfg = loadConfigWithOverrides({ timeoutMs: 5000 });
+    const { draft } = await runDraft(cfg);
+    expect(draft.timeoutMs).toBe(5000);
+  }, 30000);
+
+  // 用例 9：C2 消费点清零——8k 档绑 drafter → draft 槽预算取 draft8k（管线级联动：
+  // l1.ts:31-32 先例仿——pickBudgetProfile(drafterCap.contextWindow)='draft8k' 后，
+  // estimateOutputBudget 受 8k 窗口 clamp（prompt+预留超窗）→ maxOutputTokens 落 FLOOR_TOKENS=1024）
+  it('8k 档 profile 绑 drafter：draft 槽预算落 draft8k（maxOutputTokens=FLOOR 1024）', async () => {
+    const cfg = loadConfigWithOverrides({ contextWindow: 8000 });
+    const { draft } = await runDraft(cfg);
+    expect(pickBudgetProfile(8000)).toBe('draft8k');
+    expect(draft.maxOutputTokens).toBe(1024);
   }, 30000);
 });

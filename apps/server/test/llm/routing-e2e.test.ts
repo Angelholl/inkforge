@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
+import { writeProvidersFileAtomic, type ProvidersFile } from '../../src/llm/providers-file';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
 import { createBook } from '../../src/db/repositories/books';
@@ -126,22 +127,22 @@ describe('routing e2e（双 mock 分账）', () => {
     expect((draftVersion.params as { provider?: string }).provider).toBe('local');
   }, 30000);
 
-  it('S0-C 用例1（bug②）：INKFORGE_ROLE_DRAFTER=cloud + buildRoleProviders 注入 → draft 走 cloud 且版本 params.provider=cloud', async () => {
+  it('S0-C 用例1（bug②）：drafter 绑第二 profile + buildRoleProviders 注入 → draft 走绑定 profile 且版本 params.provider 含其 profileId（label 新形态）', async () => {
     const { buildRoleProviders } = await import('../../src/worker/main');
-    const cloudConfig = loadConfig({ ...CLOUD_ENV, INKFORGE_ROLE_DRAFTER: 'cloud' });
+    const cloudConfig = loadConfigWithRoleBinding(CLOUD_ENV, 'drafter', {});
     const runId = await insertRun();
     // worker main.ts 同式构造：经 helper 钉死注入语义
     const providers = await buildRoleProviders(cloudConfig, () => createMockProvider(ALL_STEP_SCRIPT));
-    expect(providers.labels?.drafter).toBe('cloud');
-    expect(providers.labels?.qc).toBe('local');
+    expect(providers.labels?.drafter).toBe('p-cloud:cloud-m'); // S1-B label=`${profileId}:${model}`，分账意图=绑定 profile 实走
+    expect(providers.labels?.qc).toBe('p-local:iq3_xxs');
     await runChapterPipeline(
       { db, provider: providers.drafter, providers, config: cloudConfig, emit: () => {} },
       { runId, bookId, chapterNo: 1 },
     );
-    expect(draftVersionParams(runId).provider).toBe('cloud');
+    expect(draftVersionParams(runId).provider).toBe('p-cloud:cloud-m');
   }, 30000);
 
-  it('S0-C 用例3（bug③）：drafter=cloud contextWindow 8000 → draft 装配预算按角色解析（8k 档 totalBudget 收紧）', async () => {
+  it('S0-C 用例3（bug③）：drafter 绑第二 profile overrides.contextWindow 8000 → draft 装配预算按角色解析（8k 档 totalBudget 收紧）', async () => {
     const { buildRoleProviders } = await import('../../src/worker/main');
     const book8k = createBook(db, { title: '路由8k书', description: '设'.repeat(9000) }); // worldview 槽 9000 字：8k 档必截断
     upsertBlueprint(db, { bookId: book8k.id, chapterNo: 1, title: '章一', blueprint: BP, targetChars: 500 });
@@ -149,9 +150,7 @@ describe('routing e2e（双 mock 分账）', () => {
       'run-route-8k', book8k.id, JSON.stringify({ from: 1, to: 1 }), new Date().toISOString(),
     );
     const runId = (db.prepare('SELECT id FROM runs ORDER BY created_at DESC LIMIT 1').get() as { id: string }).id;
-    const cloudConfig = loadConfig({ ...CLOUD_ENV, INKFORGE_ROLE_DRAFTER: 'cloud' });
-    cloudConfig.providers.cloud!.contextWindow = 8000; // 手工钉 8k 档（C2 验收前置于 S1 形态）
-    cloudConfig.providers.cloud!.maxOutput = 1000; // totalBudget = 8000-1000-500 = 6500，避免负预算混因
+    const cloudConfig = loadConfigWithRoleBinding(CLOUD_ENV, 'drafter', { contextWindow: 8000, maxOutput: 1000 }); // totalBudget = 8000-1000-500 = 6500，避免负预算混因
     const { providers, capture } = capturingRoleMocks();
     const injected = await buildRoleProviders(cloudConfig, (role) => providers[role]);
     await runChapterPipeline(
@@ -176,3 +175,33 @@ describe('routing e2e（双 mock 分账）', () => {
     expect(draftVersionParams(runId).provider).toBe('local');
   }, 30000);
 });
+
+// S1-B（主审核准写集扩容）：INKFORGE_ROLE_* env 路由已退役（resolveRole 只读 config.llm），
+// 注入手段改为自写 providers 文件：第二 profile + roles.overrides 绑角色（resolve.test.ts 先例同构）。
+function loadConfigWithRoleBinding(env: NodeJS.ProcessEnv, role: string, overrides: { contextWindow?: number; maxOutput?: number }): ReturnType<typeof loadConfig> {
+  const savedC = process.env.INKFORGE_CONFIG_FILE;
+  const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-s0c-align-'));
+  process.env.INKFORGE_CONFIG_FILE = path.join(dir, 'config.json');
+  process.env.INKFORGE_PROVIDERS_FILE = path.join(dir, 'providers.json');
+  writeProvidersFileAtomic({
+    schemaVersion: 1,
+    configVersion: 1,
+    profiles: [
+      { id: 'p-local', label: '本地', protocol: 'anthropic', baseUrl: 'http://127.0.0.1:47831/v1', keyRef: 'strata', model: 'iq3_xxs' },
+      { id: 'p-cloud', label: '云端', protocol: 'anthropic', baseUrl: 'http://cloud.local', keyRef: 'ck', model: 'cloud-m', overrides },
+    ],
+    roles: { defaultProfileId: 'p-local', overrides: { [role]: { profileId: 'p-cloud' } } as ProvidersFile['roles']['overrides'] },
+  });
+  const cfg = loadConfig(env);
+  if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+  else process.env.INKFORGE_CONFIG_FILE = savedC;
+  if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+  else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return cfg;
+}

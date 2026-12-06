@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
+import { writeProvidersFileAtomic, type ProvidersFile } from '../../src/llm/providers-file';
 import { runL1Qc, verifyQuote } from '../../src/quality/l1';
 import { createMockProvider } from '../../src/llm/mock';
 import type { LlmProvider } from '../../src/llm/types';
@@ -99,17 +103,12 @@ describe('runL1Qc', () => {
     expect(seen[1]).toContain('OVERALL');
   });
 
-  it('S0-C 用例2（bug③）：qc=cloud → 装配窗口/输出预算取 cloud 档（200000-8192-500 上限不超额、maxOutput 取 cloud）', async () => {
-    const cloudConfig = loadConfig({
-      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
-      STRATA_API_KEY: 'strata',
-      STRATA_MODEL: 'iq3_xxs',
-      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
-      INKFORGE_CLOUD_API_KEY: 'ck',
-      INKFORGE_CLOUD_MODEL: 'cloud-m',
-      INKFORGE_ROLE_QC: 'cloud',
-    });
-    cloudConfig.providers.cloud!.maxOutput = 4096; // 手工钉异值区分 local 8192（红：旧行为恒 8192）
+  it('S0-C 用例2（bug③）：qc 绑第二 profile（overrides.maxOutput 4096）→ 装配窗口/输出预算取绑定档（custom 预设 200000、maxOutput 取绑定 profile）', async () => {
+    const cloudConfig = loadConfigWithRoleBinding(
+      { STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs' },
+      'qc',
+      { maxOutput: 4096 },
+    );
     const reqs: Array<Parameters<LlmProvider['complete']>[0]> = [];
     const p = createMockProvider({ qc: { text: GOOD_QC } });
     const wrapper = { complete: async (req: Parameters<typeof p.complete>[0]) => { reqs.push(req); return p.complete(req); } };
@@ -120,24 +119,48 @@ describe('runL1Qc', () => {
     // 装配窗口上限差异不可观——窗口可观测分档由用例5（8k→qc8k）钉死；本用例钉 maxOutput 按角色解析。
   });
 
-  it('S0-C 用例5（bug③）：qc=cloud 8k 档（contextWindow 8000）→ qc8k 预算分档且 maxOutput 取 cloud', async () => {
-    const cloudConfig = loadConfig({
-      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
-      STRATA_API_KEY: 'strata',
-      STRATA_MODEL: 'iq3_xxs',
-      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
-      INKFORGE_CLOUD_API_KEY: 'ck',
-      INKFORGE_CLOUD_MODEL: 'cloud-m',
-      INKFORGE_ROLE_QC: 'cloud',
-    });
-    cloudConfig.providers.cloud!.contextWindow = 8000;
-    cloudConfig.providers.cloud!.maxOutput = 2000;
+  it('S0-C 用例5（bug③）：qc 绑第二 profile 8k 档（overrides contextWindow 8000/maxOutput 2000）→ qc8k 预算分档且 maxOutput 取绑定档', async () => {
+    const cloudConfig = loadConfigWithRoleBinding(
+      { STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs' },
+      'qc',
+      { contextWindow: 8000, maxOutput: 2000 },
+    );
     const reqs: Array<Parameters<LlmProvider['complete']>[0]> = [];
     const p = createMockProvider({ qc: { text: GOOD_QC } });
     const wrapper = { complete: async (req: Parameters<typeof p.complete>[0]) => { reqs.push(req); return p.complete(req); } };
     const longDraft = '他推开门。'.repeat(1200); // 6000 字：qc 档 draft 槽 6000 可全收；qc8k 档 draft 槽 3000 → 截半
     await runL1Qc({ provider: wrapper, config: cloudConfig }, { draft: longDraft, blueprintText: '目标', continuityText: '', round: 0 });
-    expect(reqs[0].maxOutputTokens).toBe(2000); // 旧行为恒 local 8192（红）
-    expect(reqs[0].system.length + reqs[0].user.length).toBeLessThanOrEqual(8000 - 2000 - 500); // 8k 装配上限（红：旧行为按 507596）
+    expect(reqs[0].maxOutputTokens).toBe(2000); // 无绑定时恒 default 档（红）
+    expect(reqs[0].system.length + reqs[0].user.length).toBeLessThanOrEqual(8000 - 2000 - 500); // 8k 装配上限（红：无绑定时按 507596）
   });
 });
+
+// S1-B（主审核准写集扩容）：INKFORGE_ROLE_* env 路由已退役（resolveRole 只读 config.llm），
+// 注入手段改为自写 providers 文件：第二 profile + roles.overrides 绑角色（resolve.test.ts 先例同构）。
+function loadConfigWithRoleBinding(env: NodeJS.ProcessEnv, role: string, overrides: { contextWindow?: number; maxOutput?: number }): ReturnType<typeof loadConfig> {
+  const savedC = process.env.INKFORGE_CONFIG_FILE;
+  const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-s0c-align-'));
+  process.env.INKFORGE_CONFIG_FILE = path.join(dir, 'config.json');
+  process.env.INKFORGE_PROVIDERS_FILE = path.join(dir, 'providers.json');
+  writeProvidersFileAtomic({
+    schemaVersion: 1,
+    configVersion: 1,
+    profiles: [
+      { id: 'p-local', label: '本地', protocol: 'anthropic', baseUrl: 'http://127.0.0.1:47831/v1', keyRef: 'strata', model: 'iq3_xxs' },
+      { id: 'p-cloud', label: '云端', protocol: 'anthropic', baseUrl: 'http://cloud.local', keyRef: 'ck', model: 'cloud-m', overrides },
+    ],
+    roles: { defaultProfileId: 'p-local', overrides: { [role]: { profileId: 'p-cloud' } } as ProvidersFile['roles']['overrides'] },
+  });
+  const cfg = loadConfig(env);
+  if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+  else process.env.INKFORGE_CONFIG_FILE = savedC;
+  if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+  else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return cfg;
+}

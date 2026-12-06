@@ -58,6 +58,7 @@ export async function generateSummarize(
   },
 ): Promise<SummaryPayload> {
   const { provider, config } = deps;
+  const summarizerCap = resolveRole(config, 'summarizer'); // S1-B：解析提变量（temperature/topP/timeoutMs 同取）
   const res = await provider.complete({
     system: '你是小说连续性管理员。严格按输出格式作答。',
     user: renderSummarize({
@@ -68,10 +69,10 @@ export async function generateSummarize(
       foreshadowTitles: input.foreshadowTitles,
       foreshadowTruncated: input.foreshadowTruncated,
     }),
-    temperature: 0.3,
-    topP: 0.9,
-    maxOutputTokens: resolveRole(config, 'summarizer').maxOutput,
-    timeoutMs: config.timeouts.summarize,
+    temperature: summarizerCap.temperature ?? 0.3, // S1-B 收编
+    topP: summarizerCap.topP ?? 0.9, // S1-B 收编
+    maxOutputTokens: summarizerCap.maxOutput,
+    timeoutMs: summarizerCap.timeoutMs ?? config.timeouts.summarize, // S1-B 收编
     meta: { step: 'summarize', chapterNo: input.chapterNo },
     signal: input.signal,
   });

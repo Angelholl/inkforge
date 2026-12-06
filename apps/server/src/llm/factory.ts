@@ -1,5 +1,6 @@
 import type { AppConfig, ProviderConfig, RoleName } from '../config';
 import type { LlmProvider } from './types';
+import { resolveRole } from './resolve';
 import { createAnthropicProvider } from './anthropic';
 import { createDefaultMockProvider } from './mock';
 
@@ -13,8 +14,10 @@ export function pickProviderForRole(config: AppConfig, role: RoleName): Provider
   return config.providers.local;
 }
 
-/** 按角色构造 provider：mock 开关优先（GUI 开发/演示）。 */
+/** 按角色构造 provider：mock 开关优先（GUI 开发/演示）；openai 槽位显式报错（S4 实现前禁静默走 anthropic）。 */
 export function createRoleProvider(config: AppConfig, role: RoleName): LlmProvider {
   if (config.mock) return createDefaultMockProvider();
-  return createAnthropicProvider(pickProviderForRole(config, role));
+  const r = resolveRole(config, role);
+  if (r.protocol === 'openai') throw new Error('OpenAI 协议未实现（S4 挂起）');
+  return createAnthropicProvider(r.provider);
 }

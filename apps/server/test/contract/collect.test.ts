@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, type AppConfig } from '../../src/config';
+import { writeProvidersFileAtomic, type ProvidersFile } from '../../src/llm/providers-file';
 import { collectContractSources } from '../../src/contract/collect';
 import { compileContract } from '../../src/contract/compile';
 import { L1_GATE_PARAM_DEFAULTS } from '../../src/contract/defaults';
@@ -73,21 +74,16 @@ describe('collectContractSources 六源聚合器', () => {
     expect(sources.gateParams.budgetProfile).toBe('draft8k');
   });
 
-  it('S0-C 用例7（bug③）：INKFORGE_ROLE_DRAFTER=cloud（contextWindow 8000）→ gateParams.budgetProfile 跟随 drafter 解析=draft8k', () => {
+  it('S0-C 用例7（bug③）：drafter 绑第二 profile（overrides.contextWindow 8000）→ gateParams.budgetProfile 跟随 drafter 解析=draft8k', () => {
     insertProfileRow('p1');
     booksRepo.setBookStyleProfile(db, bookId, 'p1');
-    const config = loadConfig({
-      STRATA_BASE_URL: 'http://127.0.0.1:47831/v1',
-      STRATA_API_KEY: 'strata',
-      STRATA_MODEL: 'iq3_xxs',
-      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
-      INKFORGE_CLOUD_API_KEY: 'ck',
-      INKFORGE_CLOUD_MODEL: 'cloud-m',
-      INKFORGE_ROLE_DRAFTER: 'cloud',
-    });
-    config.providers.cloud!.contextWindow = 8000; // 手工钉 8k 档
+    const config = loadConfigWithRoleBinding(
+      { STRATA_BASE_URL: 'http://127.0.0.1:47831/v1', STRATA_API_KEY: 'strata', STRATA_MODEL: 'iq3_xxs' },
+      'drafter',
+      { contextWindow: 8000 },
+    );
     const sources = collectContractSources(db, bookId, config, 1);
-    expect(sources.gateParams.budgetProfile).toBe('draft8k'); // 旧行为按 local 524288 → 'draft'（红）
+    expect(sources.gateParams.budgetProfile).toBe('draft8k'); // 无绑定的 default 档 524288 → 'draft'
   });
 
   it('description 空 → 抛 source=description', () => {
@@ -141,3 +137,33 @@ describe('collectContractSources 六源聚合器', () => {
     expect(c2.hash).toBe(c1.hash);
   });
 });
+
+// S1-B（主审核准写集扩容）：INKFORGE_ROLE_* env 路由已退役（resolveRole 只读 config.llm），
+// 注入手段改为自写 providers 文件：第二 profile + roles.overrides 绑角色（resolve.test.ts 先例同构）。
+function loadConfigWithRoleBinding(env: NodeJS.ProcessEnv, role: string, overrides: { contextWindow?: number; maxOutput?: number }): ReturnType<typeof loadConfig> {
+  const savedC = process.env.INKFORGE_CONFIG_FILE;
+  const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-s0c-align-'));
+  process.env.INKFORGE_CONFIG_FILE = path.join(dir, 'config.json');
+  process.env.INKFORGE_PROVIDERS_FILE = path.join(dir, 'providers.json');
+  writeProvidersFileAtomic({
+    schemaVersion: 1,
+    configVersion: 1,
+    profiles: [
+      { id: 'p-local', label: '本地', protocol: 'anthropic', baseUrl: 'http://127.0.0.1:47831/v1', keyRef: 'strata', model: 'iq3_xxs' },
+      { id: 'p-cloud', label: '云端', protocol: 'anthropic', baseUrl: 'http://cloud.local', keyRef: 'ck', model: 'cloud-m', overrides },
+    ],
+    roles: { defaultProfileId: 'p-local', overrides: { [role]: { profileId: 'p-cloud' } } as ProvidersFile['roles']['overrides'] },
+  });
+  const cfg = loadConfig(env);
+  if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+  else process.env.INKFORGE_CONFIG_FILE = savedC;
+  if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+  else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return cfg;
+}

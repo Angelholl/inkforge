@@ -23,10 +23,12 @@ const DIGEST = '【摘要标记】核心冲突推进至第二卷。';
 
 const configOn = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_WDIGEST: 'on' });
 const configOff = loadConfig(LEGAL_ENV);
-const configOn8k = {
-  ...configOn,
-  providers: { ...configOn.providers, local: { ...configOn.providers.local, contextWindow: 8192 } },
-} as AppConfig;
+// S1-B 对齐（主审核准）：窄对象覆写 providers.local → 独立加载 + profile.overrides.contextWindow（resolveRole 现读 config.llm）
+const configOn8k = (() => {
+  const c = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L1_WDIGEST: 'on' });
+  c.llm.profiles[0].overrides = { ...(c.llm.profiles[0].overrides ?? {}), contextWindow: 8192 };
+  return c as AppConfig;
+})();
 
 interface CapturedCall {
   step: string;

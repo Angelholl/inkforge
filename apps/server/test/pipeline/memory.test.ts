@@ -218,8 +218,8 @@ describe('④层作者记忆管线接线（L4-B Task-B5）', () => {
   it('8k 档读数（critic OPEN-3 条件）：pickBudgetProfile=8k 场景 flag on → 注入照常，rewrite outputJson 记 memShadow.originalShrink 读数（观测留痕，不断言具体值）', async () => {
     const runId = freshRun(4);
     const cfg = loadConfig({ ...LEGAL_ENV, INKFORGE_REFACTOR_L4_MEM: 'on', INKFORGE_REFACTOR_L4_MEM_SHADOW: 'on' });
-    cfg.providers.local.contextWindow = 8192; // 8k 档（pickBudgetProfile='draft8k'）
-    cfg.providers.local.maxOutput = 2000; // 保 totalBudget=5692 为正（8192 全顶格则 volatile 槽全空，场景不可跑）
+    // S1-B 对齐（主审核准）：窄对象覆写 providers.local → profile.overrides（resolveRole 现读 config.llm）
+    cfg.llm.profiles[0].overrides = { ...(cfg.llm.profiles[0].overrides ?? {}), contextWindow: 8192, maxOutput: 2000 }; // 8k 档（pickBudgetProfile='draft8k'）；maxOutput=2000 保 totalBudget=5692 为正
     const cap = memProvider();
     await runOnce(runId, cfg, cap.provider);
     const rw = rewriteCalls(cap.calls)[0];

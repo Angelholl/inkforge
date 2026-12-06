@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config';
+import { writeProvidersFileAtomic, type ProvidersFile } from '../../src/llm/providers-file';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
 import { appendCharacterAlias, createBook, createCharacter } from '../../src/db/repositories/books';
@@ -122,17 +123,12 @@ describe('runSummarizeStep', () => {
 });
 
 describe('collectSummarizeContext 名册展平别名', () => {
-  it('S0-C 用例4（bug③）：summarizer=cloud → generateSummarize maxOutputTokens 取 cloud.maxOutput', async () => {
-    const cloudConfig = loadConfig({
-      STRATA_BASE_URL: 'http://x',
-      STRATA_API_KEY: 'k',
-      STRATA_MODEL: 'm',
-      INKFORGE_CLOUD_BASE_URL: 'http://cloud.local',
-      INKFORGE_CLOUD_API_KEY: 'ck',
-      INKFORGE_CLOUD_MODEL: 'cloud-m',
-      INKFORGE_ROLE_SUMMARIZER: 'cloud',
-    });
-    cloudConfig.providers.cloud!.maxOutput = 4096; // 手工钉异值区分 local 8192（红：旧行为恒 8192）
+  it('S0-C 用例4（bug③）：summarizer 绑第二 profile（overrides.maxOutput 4096）→ generateSummarize maxOutputTokens 取绑定档 maxOutput', async () => {
+    const cloudConfig = loadConfigWithRoleBinding(
+      { STRATA_BASE_URL: 'http://x', STRATA_API_KEY: 'k', STRATA_MODEL: 'm' },
+      'summarizer',
+      { maxOutput: 4096 },
+    );
     const reqs: CompletionRequest[] = [];
     const p = createMockProvider({ summarize: { text: SUMMARY_TEXT } });
     const wrapper = { complete: async (req: CompletionRequest) => { reqs.push(req); return p.complete(req); } };
@@ -158,3 +154,33 @@ describe('collectSummarizeContext 名册展平别名', () => {
     expect(roster).toContain('孙十一（别名：甲、乙）');
   });
 });
+
+// S1-B（主审核准写集扩容）：INKFORGE_ROLE_* env 路由已退役（resolveRole 只读 config.llm），
+// 注入手段改为自写 providers 文件：第二 profile + roles.overrides 绑角色（resolve.test.ts 先例同构）。
+function loadConfigWithRoleBinding(env: NodeJS.ProcessEnv, role: string, overrides: { contextWindow?: number; maxOutput?: number }): ReturnType<typeof loadConfig> {
+  const savedC = process.env.INKFORGE_CONFIG_FILE;
+  const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-s0c-align-'));
+  process.env.INKFORGE_CONFIG_FILE = path.join(dir, 'config.json');
+  process.env.INKFORGE_PROVIDERS_FILE = path.join(dir, 'providers.json');
+  writeProvidersFileAtomic({
+    schemaVersion: 1,
+    configVersion: 1,
+    profiles: [
+      { id: 'p-local', label: '本地', protocol: 'anthropic', baseUrl: 'http://127.0.0.1:47831/v1', keyRef: 'strata', model: 'iq3_xxs' },
+      { id: 'p-cloud', label: '云端', protocol: 'anthropic', baseUrl: 'http://cloud.local', keyRef: 'ck', model: 'cloud-m', overrides },
+    ],
+    roles: { defaultProfileId: 'p-local', overrides: { [role]: { profileId: 'p-cloud' } } as ProvidersFile['roles']['overrides'] },
+  });
+  const cfg = loadConfig(env);
+  if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+  else process.env.INKFORGE_CONFIG_FILE = savedC;
+  if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+  else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  return cfg;
+}

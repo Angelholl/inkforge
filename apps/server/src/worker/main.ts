@@ -28,8 +28,8 @@ export async function buildRoleProviders(config: AppConfig, create?: (role: Pipe
     summarizer: mk('summarizer'),
   };
   if (!config.mock) {
-    // S0 阶段 label=provider.name（'local'|'cloud'）；S1-B 升级 `${profileId}:${model}` 后 RoleProviders.labels 同步放宽
-    const label = (role: PipelineRole) => resolveRole(config, role).label as 'local' | 'cloud';
+    // S1-B 起 label=`${profileId}:${model}`（RoleProviders.labels 已同步放宽 string，无需 cast）
+    const label = (role: PipelineRole) => resolveRole(config, role).label;
     providers.labels = {
       drafter: label('drafter'),
       qc: label('qc'),

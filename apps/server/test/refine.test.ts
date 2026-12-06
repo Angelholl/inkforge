@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import type { AppConfig, ProviderConfig } from '../src/config';
+import type { AppConfig } from '../src/config';
+import type { RoleResolution } from '../src/llm/resolve';
 import type { CompletionRequest, CompletionResult, LlmProvider } from '../src/llm/types';
 import { estimateRefineTokens, normalizeDescriptionDraft, refineDescriptionWithLlm, splitRefineSegments } from '../src/refine';
 
 const LOCAL_MAX_OUTPUT = 8192;
 const TIMEOUT = 180000;
 
-function makeProviderConfig(contextWindow: number): ProviderConfig {
+function makeProviderConfig(contextWindow: number): RoleResolution {
   return {
-    name: 'local',
-    baseURL: 'http://localhost',
-    apiKey: 'test',
+    provider: {
+      name: 'local',
+      baseURL: 'http://localhost',
+      apiKey: 'test',
+      model: 'test-model',
+      contextWindow,
+      maxOutput: LOCAL_MAX_OUTPUT,
+      supportsJsonSchema: false,
+    },
     model: 'test-model',
     contextWindow,
     maxOutput: LOCAL_MAX_OUTPUT,
-    supportsJsonSchema: false,
+    label: 'local:test-model',
+    protocol: 'anthropic',
   };
 }
 

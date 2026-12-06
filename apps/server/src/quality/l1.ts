@@ -44,10 +44,10 @@ export async function runL1Qc(
   const baseReq = (user: string): CompletionRequest => ({
     system: assembled.system,
     user,
-    temperature: 0.2,
-    topP: 0.9,
+    temperature: qcCap.temperature ?? 0.2, // S1-B 收编
+    topP: qcCap.topP ?? 0.9, // S1-B 收编
     maxOutputTokens: qcCap.maxOutput,
-    timeoutMs: config.timeouts.qc,
+    timeoutMs: qcCap.timeoutMs ?? config.timeouts.qc, // S1-B 收编
     meta: { step: 'qc', chapterNo: input.chapterNo, round: input.round },
     signal: input.signal,
   });

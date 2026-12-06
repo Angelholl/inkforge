@@ -165,3 +165,47 @@ describe('GET /api/books/:bookId/summaries（T3-UI 只读展示面）', () => {
     expect(r.statusCode).toBe(404);
   });
 });
+
+// 卡 S1-B 用例 5：零 profile（非 mock，D4）→ LLM 端点 503 契约 + health 不受影响
+describe('零 profile LLM 路由 503（S1-B，非 mock config）', () => {
+  let emptyApp: Awaited<ReturnType<typeof buildApp>>;
+  let emptyBookId: string;
+  const savedC = process.env.INKFORGE_CONFIG_FILE;
+  const savedP = process.env.INKFORGE_PROVIDERS_FILE;
+
+  beforeAll(async () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-api-noprofile-'));
+    process.env.INKFORGE_CONFIG_FILE = path.join(emptyDir, 'config.json');
+    process.env.INKFORGE_PROVIDERS_FILE = path.join(emptyDir, 'providers.json');
+    const config = loadConfig({ INKFORGE_DATA_DIR: emptyDir }); // 无 STRATA_* → 迁移产零 profile；config.mock=false
+    expect(config.mock).toBe(false);
+    expect(config.llm.profiles.length).toBe(0);
+    emptyApp = await buildApp({ config, provider: createDefaultMockProvider(), inlineQueue: true });
+    const created = await emptyApp.inject({ method: 'POST', url: '/api/books', payload: { title: '零 profile 测试书' } });
+    expect(created.statusCode).toBe(201);
+    emptyBookId = (created.json() as { id: string }).id;
+  });
+
+  afterAll(async () => {
+    await emptyApp.close();
+    if (savedC === undefined) delete process.env.INKFORGE_CONFIG_FILE;
+    else process.env.INKFORGE_CONFIG_FILE = savedC;
+    if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
+    else process.env.INKFORGE_PROVIDERS_FILE = savedP;
+  });
+
+  it('GET /api/health 仍 200', async () => {
+    const r = await emptyApp.inject({ method: 'GET', url: '/api/health' });
+    expect(r.statusCode).toBe(200);
+  });
+
+  it('blueprint-suggest 503 { error: 未配置模型接入：请先在设置页添加 profile }', async () => {
+    const r = await emptyApp.inject({
+      method: 'POST',
+      url: `/api/books/${emptyBookId}/blueprint-suggest`,
+      payload: { chapterNo: 1 },
+    });
+    expect(r.statusCode).toBe(503);
+    expect(r.json()).toEqual({ error: '未配置模型接入：请先在设置页添加 profile' });
+  });
+});

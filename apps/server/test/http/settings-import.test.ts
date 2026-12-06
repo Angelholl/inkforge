@@ -403,7 +403,9 @@ async function makeRefineApp(contextWindow: number, refinerProvider: LlmProvider
     STRATA_MODEL: 'iq3_xxs',
     INKFORGE_DATA_DIR: dir,
   });
-  config.providers.local.contextWindow = contextWindow;
+  // S1-B 对齐（主审核准）：窄对象覆写 providers.local → profile.overrides.contextWindow（resolveRole 现读 config.llm）
+  const pf0 = config.llm.profiles[0];
+  pf0.overrides = { ...(pf0.overrides ?? {}), contextWindow };
   const db = openDb(path.join(config.dataDir, 'inkforge.db'));
   const app = await buildApp({
     config,

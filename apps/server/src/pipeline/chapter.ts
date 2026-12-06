@@ -86,8 +86,8 @@ export interface RoleProviders {
   qc: LlmProvider;
   rewriter: LlmProvider;
   summarizer: LlmProvider;
-  /** 分账标签：该角色走的 provider 名（local|cloud），写入 step output_json 与版本 params */
-  labels?: Partial<Record<PipelineRole, 'local' | 'cloud'>>;
+  /** 分账标签：S1-B 起=`${profileId}:${model}`（worker/main.ts 同步放宽），写入 step output_json 与版本 params */
+  labels?: Partial<Record<PipelineRole, string>>;
 }
 
 export interface PipelineDeps {
@@ -170,7 +170,7 @@ export async function runChapterPipeline(
 
   const fallback = deps.provider;
   const roleProvider = (role: PipelineRole): LlmProvider => deps.providers?.[role] ?? fallback;
-  const roleLabel = (role: PipelineRole): 'local' | 'cloud' => deps.providers?.labels?.[role] ?? 'local';
+  const roleLabel = (role: PipelineRole): string => deps.providers?.labels?.[role] ?? 'local';
   const snapshot = continuityRepo.getContinuitySnapshot(db, args.bookId, args.chapterNo);
   const continuityText = continuityRepo.renderSnapshotText(snapshot);
   // ⑤层供给降级链调用方实例（单章管线作用域，D-3；docs/plans/2026-12-03-l5-l6-plan.md）
@@ -422,13 +422,13 @@ export async function runChapterPipeline(
         roleProvider('drafter').complete({
           system: draftAssembled.system,
           user,
-          temperature: 0.9,
-          topP: 0.9,
+          temperature: drafterCap.temperature ?? 0.9, // S1-B 收编：profile.overrides.temperature
+          topP: drafterCap.topP ?? 0.9, // S1-B 收编
           // ③层供给收缩：compact 档输出预算分流（compactTotalBudget=9800；off/未激活=sumSlotBudget 旧路径逐字节不变）
           maxOutputTokens: compactAssembled
             ? estimateOutputBudget(targetChars, compactTotalBudget(config.budgets.draftCompact), drafterCap.provider)
             : estimateOutputBudget(targetChars, sumSlotBudget({ ...guidanceBudgets }), drafterCap.provider),
-          timeoutMs: config.timeouts.draft,
+          timeoutMs: drafterCap.timeoutMs ?? config.timeouts.draft, // S1-B 收编
           meta: { step: 'draft', chapterNo: args.chapterNo },
           signal,
           onDelta: (t) => {
@@ -566,13 +566,14 @@ export async function runChapterPipeline(
             l0FailedNames: l0.checks.filter((c) => !c.pass).map((c) => c.name),
             continuityAnchor: anchor,
           });
+          const qcCap = resolveRole(config, 'qc'); // S1-B：triage 点新增 qc 解析（既有 try 内、complete 前；零 profile 走 D4 占位/沿 catch 回规则门）
           const res = await roleProvider('qc').complete({
             system: renderHardRules(targetChars),
             user: task,
-            temperature: 0.2,
-            topP: 0.9,
+            temperature: qcCap.temperature ?? 0.2, // S1-B 收编
+            topP: qcCap.topP ?? 0.9, // S1-B 收编
             maxOutputTokens: 512,
-            timeoutMs: config.timeouts.qc,
+            timeoutMs: qcCap.timeoutMs ?? config.timeouts.qc, // S1-B 收编
             meta: { step: 'qc', chapterNo: args.chapterNo, round: rounds },
             signal,
           });
@@ -695,10 +696,10 @@ export async function runChapterPipeline(
         roleProvider('rewriter').complete({
           system: rwAssembled.system,
           user,
-          temperature: 0.7,
-          topP: 0.9,
+          temperature: rewriterCap.temperature ?? 0.7, // S1-B 收编
+          topP: rewriterCap.topP ?? 0.9, // S1-B 收编
           maxOutputTokens: estimateOutputBudget(targetChars, sumSlotBudget({ ...config.budgets.rewrite }), rewriterCap.provider),
-          timeoutMs: config.timeouts.rewrite,
+          timeoutMs: rewriterCap.timeoutMs ?? config.timeouts.rewrite, // S1-B 收编
           meta: { step: 'rewrite', chapterNo: args.chapterNo, round: rounds },
           signal,
           onDelta: (t) => {
