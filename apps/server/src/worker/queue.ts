@@ -1,3 +1,4 @@
+import type { RunEvent } from '@inkforge/shared';
 import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
@@ -19,7 +20,7 @@ export interface QueueDeps {
   /** S0-C 角色路由透传（缺省=管线内全角色回落 provider，向后兼容） */
   providers?: RoleProviders;
   config: AppConfig;
-  emit: (e: never) => void;
+  emit: (e: RunEvent) => void; // S4-E1：never → RunEvent（R2 挂账接线；E2 消费此类型）
 }
 
 /**
@@ -78,7 +79,8 @@ async function processRun(deps: QueueDeps, runId: string): Promise<void> {
             String(hr.file.configVersion),
           );
         } else if (hr.invalid) {
-          console.error('[queue] 配置热载无效，保留上一份有效配置：' + hr.invalid); // R2：留痕不接线事件
+          console.error('[queue] 配置热载无效，保留上一份有效配置：' + hr.invalid); // 运维日志留痕保留
+          deps.emit({ type: 'run.notice', runId, code: 'config_hot_reload_invalid', message: hr.invalid, ts: new Date().toISOString() }); // S4-E1：R2 挂账接线（修正旧计划 :889 不可编译片段）
         }
       }
       const chapter = getChapter(db, run.bookId, no);

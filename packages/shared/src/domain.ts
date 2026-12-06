@@ -55,4 +55,4 @@ export type RunEvent =
       ts: string;
     }
   | { type: 'step.delta'; runId: string; chapterNo: number; step: StepName; text: string; ts: string }
-  | { type: 'run.notice'; runId: string; code: 'guidance_minimal_safe' | 'guidance_skipped' | 'guidance_shadow' | 'supply_skipped' | 'supply_shadow' | 'gate_params_skipped' | 'gate_params_shadow' | 'supply_manual' | 'triage_skipped' | 'triage_false_positive' | 'triage_shadow'; message: string; ts: string }; // ③层供给收缩两 code+⑤层 supply_manual+⑤层分诊三 code（附加式，web 非穷举消费零破坏；docs/plans/2026-12-03-l3-supply-l4-loop.md、2026-12-03-l5-l6-plan.md）
+  | { type: 'run.notice'; runId: string; code: 'guidance_minimal_safe' | 'guidance_skipped' | 'guidance_shadow' | 'supply_skipped' | 'supply_shadow' | 'gate_params_skipped' | 'gate_params_shadow' | 'supply_manual' | 'triage_skipped' | 'triage_false_positive' | 'triage_shadow' | 'config_hot_reload_invalid'; message: string; ts: string }; // ③层供给收缩两 code+⑤层 supply_manual+⑤层分诊三 code（附加式，web 非穷举消费零破坏；docs/plans/2026-12-03-l3-supply-l4-loop.md、2026-12-03-l5-l6-plan.md）| S4-E1 追加 'config_hot_reload_invalid'：章边界热载校验失败保留旧份时发射（queue.ts processRun）

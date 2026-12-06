@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { RunDto } from '@inkforge/shared';
+import type { RunDto, RunEvent } from '@inkforge/shared';
 import { loadConfig } from '../../src/config';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
@@ -16,8 +16,8 @@ import type { ChapterBlueprint } from '@inkforge/shared';
 const BP: ChapterBlueprint = { goal: 'g', beats: [], mustHaveBeats: [], bannedTopics: [] };
 let db: Database;
 let dir: string;
-const configWithDir = () =>
-  loadConfig({ STRATA_BASE_URL: 'http://x', STRATA_API_KEY: 'k', STRATA_MODEL: 'm', INKFORGE_DATA_DIR: dir });
+const configWithDir = (extra?: Record<string, string>) =>
+  loadConfig({ STRATA_BASE_URL: 'http://x', STRATA_API_KEY: 'k', STRATA_MODEL: 'm', INKFORGE_DATA_DIR: dir, ...extra });
 
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-queue-'));
@@ -39,6 +39,25 @@ function startLoop(provider: unknown): void {
   const ac = new AbortController();
   signals.push(ac);
   void runQueueLoop({ db, provider: provider as never, config: configWithDir(), emit: () => {} }, ac.signal);
+}
+
+/** S4-E1：事件捕获版 loop 启动（沿 startLoop 手法，emit 注入捕获数组） */
+function startLoopCapture(provider: unknown, extraEnv?: Record<string, string>): RunEvent[] {
+  const events: RunEvent[] = [];
+  const ac = new AbortController();
+  signals.push(ac);
+  void runQueueLoop(
+    {
+      db,
+      provider: provider as never,
+      config: configWithDir(extraEnv),
+      emit: (e) => {
+        events.push(e);
+      },
+    },
+    ac.signal,
+  );
+  return events;
 }
 
 afterEach(async () => {
@@ -258,4 +277,38 @@ COMMENT: 恒定 blocker`;
     const tail = (db.prepare("SELECT COUNT(*) AS n FROM reconcile_log WHERE type='run_tail'").get() as { n: number }).n;
     expect(tail).toBeGreaterThanOrEqual(1); // 合成 run 走完管线，尾钩子读数行在场
   });
+
+  // S4-E1：config_hot_reload_invalid 事件接线（DEC-2026-1206-04 / S3-A R2 挂账接档）。
+  // 测试 env 下 INKFORGE_PROVIDERS_FILE 指向不可读路径（setup.env.ts）→ 每章边界热载 invalid 恒触发，
+  // 为捕获断言提供确定性触发源；mock provider 走默认全过。
+  it('S4-E1 场景一：热载 invalid → emit {run.notice, config_hot_reload_invalid}（runId 匹配、message 非空）', async () => {
+    const bookId = makeBook();
+    const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 } });
+    const events = startLoopCapture(createDefaultMockProvider());
+    await pollRun(run.id, ['done'], 20000);
+    const notices = events.filter((e): e is Extract<RunEvent, { type: 'run.notice' }> & { code: 'config_hot_reload_invalid' } => e.type === 'run.notice' && e.code === 'config_hot_reload_invalid');
+    expect(notices.length).toBeGreaterThanOrEqual(1); // 章边界热载 invalid 至少触发一次
+    const n = notices[0]!;
+    expect(n.type).toBe('run.notice');
+    expect(n.runId).toBe(run.id);
+    expect(n.message.length).toBeGreaterThan(0);
+  }, 30000);
+
+  it('S4-E1 场景二：invalid 不中断 run → 三章按旧配置继续完成（run done）', async () => {
+    const bookId = makeBook();
+    const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 } });
+    startLoopCapture(createDefaultMockProvider());
+    const done = await pollRun(run.id, ['done'], 20000);
+    expect(done.status).toBe('done'); // 保留旧份语义：事件接线不破坏续跑
+    for (const no of [1, 2, 3]) expect(getChapter(db, bookId, no)!.status).toBe('done');
+  }, 30000);
+
+  it('S4-E1 场景三：mock=true 不热载不发射（捕获数组无 run.notice；D-S3-2 语义钉死）', async () => {
+    const bookId = makeBook();
+    const run = createRun(db, { bookId, mode: 'generate', chapterScope: { from: 1, to: 3 } });
+    const events = startLoopCapture(createDefaultMockProvider(), { INKFORGE_MOCK: '1' });
+    await pollRun(run.id, ['done'], 20000);
+    expect(getRun(db, run.id)!.status).toBe('done');
+    expect(events.filter((e) => e.type === 'run.notice' && e.code === 'config_hot_reload_invalid')).toHaveLength(0);
+  }, 30000);
 });
