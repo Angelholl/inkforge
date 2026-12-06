@@ -1347,3 +1347,26 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 3. S1 key 安全条款（读取面不回明文/只写、权限不低于 config.json、备份导出不新增明文暴露）仍有效，为批 2 加密的前置面。
 
 **评议状态：** 纯需求澄清（owner 独占域表态），无设计翻案、无 HIGH_RISK_OBJECTION；原迁移不可逆异议仍按新文件/旧只读/测试+演练闭环。
+
+## DEC-2026-1206-04 主模型裁决：S4 开工范围 + run.notice 转接档 + 批 2 登记（2026-12-06）
+
+**背景：** API 接入层重设计 S0→S3 批收口（12/12 卡、24 commits 积存待 owner 三门）后，owner 开工令「项目继续未完部分」+「待决部分本会话裁决开工，现在决策」，把待决开发项委托本会话裁决并开工。三门（push/发版/验收放行）owner 明示「未答复」——本会话不触碰任何门控动作，S4 新提交继续积存。主模型拟三条裁决（排序/S4 范围/批 2），decision-critic 评议产出 [HIGH_RISK_OBJECTION]（worker 旁路）+ [DEPENDENCY-IMPACT]（run.notice 推翻 R2）；code-planner 独立同证 worker 旁路（计划勘误③）；code-reader 调研范围外直连点坐实用户可达泄漏。主模型亲核 main.ts:22 / factory.ts:21 / deriveLegacyProviders（providers-file.ts:298）/ config.ts:278 / app.ts:38-52 等关键断言后拍板。
+
+**裁决（主模型，据 owner 委托 + critic 评议 + code-reader 调研）：**
+
+1. **排序：S4 → 批 2。** S4 是 S0→S3 自然延续（DEC-2026-1206-02 Q1 owner 确认「要接」）；批 2 是独立 harder 设计（DPAPI 机器绑定）。keyRef 预留加密槽使两批相容、无硬依赖，主线先行。
+
+2. **S4 范围（纯 OpenAI 协议：核心 6 卡 + 收敛补全 1 卡 + 接档 2 卡）：**
+   - **核心 6 卡**：R0（retry 下沉 isRedirectRejection + 瞬态集扩 408/全 5xx；undici 匹配经 critic Node v24.21.0 实测结案——`redirect:'error'` 抛 `TypeError('fetch failed')`/`cause.message==='unexpected redirect'`/无 cause.code，anthropic.ts:12-14 现匹配有效）、P（presets 四行 DeepSeek/Ollama/SiliconFlow/openai-compatible + 跨协议 Q3 钉测 + web 镜像同步）、D（discover 协议感知 openai→Bearer 头）、O（openai.ts `/chat/completions` + SSE 流式，对齐 anthropic 骨架）、F（factory+worker 双路径分派收敛）、T（probe 层2 按协议分支）。
+   - **S4-G（新增，分派收敛补全）**：code-reader 坐实 **rewrite-selection（routes.ts:2135）是唯一用户可达的 anthropic 硬编码泄漏**（中严重度）——state.provider（index.ts:28）经 deriveLegacyProviders 在 default profile 为 openai 时投影成 openai baseURL/key 但协议信息丢失（ProviderConfig 无 protocol 字段，providers-file.ts:279-291 projectProvider 无条件拷贝）。修法：rewrite-selection + backfill-summaries.ts:100 + style/cli.ts:44 改走 `createRoleProvider`（既有角色分派，S4-F 后继承 openai 分支，零新代码）；index.ts:28 state.provider 于 rewrite-selection 修后登记为残余（仅测试态 inlineQueue 消费，app.ts:52）；settings/test（routes.ts:2225，端点文案已明示 Anthropic 兼容地址）登记为已知限制。
+   - **移出核心 → S4 后接档（owner 批「本轮完成后就可以接档继续」= R2 提级）**：E1（`config_hot_reload_invalid` code + queue 热载 invalid 接 deps.emit）、E2（worker→service IPC 事件桥）。code-planner 调研：run.notice 变体已存在（packages/shared/src/domain.ts:58，11 code）、IPC 管道已预留（supervisor.ts:39 'ipc' stdio + :42-44 onMessage 钩子），E1/E2=两端接线非新建变体；管线全量事件接线（queue.ts:89/:107 桩拆除）仍范围外（需 IPC 洪泛评估，单独拍板）。
+   - **keyRef 纪律**（critic 裁决 1 条件，避免批 2 返工）：新增代码不直读 `profile.keyRef`，一律经 resolve 投影取 key；既有 5 处直读点（resolve.ts:60、providers-file.ts:284、probe.ts:48、discover.ts:23、routes.ts:2386）不新增；profile 增字段保持 `schemaVersion:1` 可选附加，版本升级留批 2 一次做完。验收 `grep -n "\.keyRef" apps/server/src` 直读点集合不超上述 5 处。
+
+3. **HIGH_RISK_OBJECTION 回应：采纳。** critic 指出协议分派点不止 factory——worker/main.ts:22 buildRoleProviders 硬编码 `createAnthropicProvider(resolveRole(config, role).provider)` 无视 protocol，是生产唯一真实流量路径，单改 factory 则 S4 形同虚设；且此为今日既存缺陷（API 已收 `protocol:'openai'` schemas.ts:489，绑 default 后 worker 静默走 Anthropic，S1-B「禁静默走 anthropic」不变量只钉了 createRoleProvider 未钉 worker 路径）。主模型亲核坐实。S4-F 双路径收敛 + S4-G 泄漏修复满足 critic condition C（分派收敛、worker/probe 覆盖、范围外直连点逐一处置）。
+
+4. **批 2 登记（开工前另排计划，不阻塞 S4）：** DPAPI key 加密 + 数据根可搬迁。**owner 澄清项（批 2 开工前须裁）**：「DPAPI 加密」与「换机后 key 仍有效」字面矛盾——DPAPI blob 换机不可解是其定义性质，只有口令派生密钥包裹 / 恢复码重认证 / 弱化为「仅换目录有效」几条路；此属需求层矛盾（owner 独占需求澄清域），主模型不代裁。另两技术前提：Node sidecar 无内置 DPAPI 可达路径（子进程/原生依赖/Tauri 侧，「谁调 DPAPI」待定）；DPAPI 是 Windows 专属（目标平台需确认）。
+   - **owner 已答（2026-12-06 本会话）**：「维持『DPAPI 加密』，安全性更重要」→ **裁决（解本澄清项）：DPAPI 加密保留、安全优先；「换机后 key 仍有效」相应放宽**——DPAPI blob 换机不可解是其定义性质，换机须重输 key/重迁移（如要跨机须另评安全恢复机制，但安全优先、不为跨机削弱落盘加密）；数据根**换目录**可搬迁（同机同用户）仍与 DPAPI 相容。批 2 计划按「DPAPI 落盘加密 + 换目录可搬迁、跨机不保证」约束设计（owner 独占需求域表态，主模型仅 faithful 记录；跨机确切机制批 2 计划内再确认）。原三选一裁决向「放宽跨机有效性」收敛。
+
+5. **委托留痕**（critic [INFO_GAP] 补档）：owner 指令链=「项目继续未完部分」+「未答复」（三门维持待决）+「待决部分本会话裁决开工，现在决策」（委托待决开发项裁决+开工）+「run.notice 在本轮完成后就可以接档继续」（R2 提级批准）。裁决范围覆盖：S4 细化（端点/模型/时间窗=现在；预设钉值=code-planner D1 草拟默认，验收以存在性+protocol+Q3 为准、数值可调不另开卡）/ S4→批 2 排序 / 批 2 延后。Q3 校验维持现状（validateRuntimeUniqueness 按 normalizeBaseUrl 分组、protocol 无关、mutate/loadHotReload 两写路径均强制，openai 预设自动继承，零校验代码改动，仅补跨协议钉测）——critic 提的「云端误伤/localhost 绕过」属既存限制，不在 S4 修（Q3 重设计范围外），登记已知。run.notice 经 owner 批准提级为接档。**三门（push/发版/最终验收放行）维持 owner 待决，本会话未执行任何门控动作。**
+
+**评议状态：** decision-critic [HIGH_RISK_OBJECTION]（裁决 2c worker 旁路）已采纳（S4-F+S4-G 落地）；[DEPENDENCY-IMPACT]（run.notice 推翻 R2）已处置（移出核心、owner 批准转接档）；批 2 跨机 DPAPI 矛盾登记为 owner 澄清项（不代裁）。无未决异议。owner 委托范围明确（待决开发项裁决+开工），三门不在委托内、维持待决。
