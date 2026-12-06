@@ -20,6 +20,10 @@ const PRESETS = [
   { id: 'strata', label: 'Strata', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
   { id: 'lm-studio', label: 'LM Studio', protocol: 'anthropic' as const, defaultBaseUrl: 'http://127.0.0.1:1234/api/v0', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
   { id: 'custom', label: '自定义', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 },
+  { id: 'deepseek', label: 'DeepSeek', protocol: 'openai' as const, defaultBaseUrl: 'https://api.deepseek.com', defaultModel: '', defaultContextWindow: 65536, defaultMaxOutput: 8192 },
+  { id: 'ollama', label: 'Ollama', protocol: 'openai' as const, defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModel: '', defaultContextWindow: 8192, defaultMaxOutput: 4096 },
+  { id: 'siliconflow', label: 'SiliconFlow', protocol: 'openai' as const, defaultBaseUrl: 'https://api.siliconflow.cn/v1', defaultModel: '', defaultContextWindow: 32768, defaultMaxOutput: 8192 },
+  { id: 'openai-compatible', label: 'OpenAI 兼容', protocol: 'openai' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 },
 ];
 
 const ROLE_NAMES: LlmRoleName[] = ['planner', 'drafter', 'qc', 'rewriter', 'summarizer', 'refiner'];
@@ -420,6 +424,7 @@ export default function ProfilesPanel() {
                   ...draft,
                   presetId: e.target.value,
                   ...(preset ? { ...(labelTouched ? {} : { label: preset.label }) } : {}),
+                  ...(preset ? { protocol: preset.protocol } : {}),
                   ...(preset?.defaultBaseUrl ? { baseUrl: preset.defaultBaseUrl } : {}),
                 });
               }}
@@ -443,11 +448,8 @@ export default function ProfilesPanel() {
                 onChange={(e) => setDraft({ ...draft, protocol: e.target.value as LlmProtocol })}
               >
                 <option value="anthropic">anthropic</option>
-                <option value="openai" disabled>
-                  openai
-                </option>
+                <option value="openai">openai</option>
               </select>
-              <span className="ml-2 text-xs text-muted">未实现，S4 排期</span>
             </span>
           </div>
           <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">

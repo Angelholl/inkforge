@@ -464,14 +464,14 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     expect(body.overrides.qc.profileId).toBe('p2');
   });
 
-  it('openai 选项置灰且提示「未实现，S4 排期」', async () => {
+  it('S4-P：openai 协议可选（S4 启用，disabled 与「未实现」提示移除）', async () => {
     vi.stubGlobal('fetch', stubFetchWithProfiles());
     renderPage();
 
     fireEvent.click(await screen.findByText('新建 profile'));
     const opt = screen.getByRole('option', { name: 'openai' }) as HTMLOptionElement;
-    expect(opt.disabled).toBe(true);
-    expect(screen.getByText('未实现，S4 排期')).toBeTruthy();
+    expect(opt.disabled).toBe(false);
+    expect(screen.queryByText('未实现，S4 排期')).toBeNull();
   });
 
   it('新建选 lm-studio 预设 → label 输入预填「LM Studio」，提交 body 含 label', async () => {
@@ -506,6 +506,20 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     await waitFor(() => expect(screen.getByText(/已保存，下一章开始生效（配置版本 v/)).toBeTruthy());
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST' && String(call[0]).endsWith('/api/profiles'));
     expect(JSON.parse(String(postCall?.[1]?.body)).label).toBe('我的本地模型');
+  });
+
+  it('S4-P：预设下拉含四行 OpenAI 预设；选 deepseek → baseUrl 回填 https://api.deepseek.com、protocol 回填 openai', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    const presetSelect = screen.getByLabelText('预设') as HTMLSelectElement;
+    for (const id of ['deepseek', 'ollama', 'siliconflow', 'openai-compatible']) {
+      expect(Array.from(presetSelect.options).some((o) => o.value === id), `下拉缺 ${id}`).toBe(true);
+    }
+    fireEvent.change(presetSelect, { target: { value: 'deepseek' } });
+    expect((screen.getByLabelText('端点地址') as HTMLInputElement).value).toBe('https://api.deepseek.com');
+    expect((screen.getByLabelText('协议') as HTMLSelectElement).value).toBe('openai');
   });
 
   it('列表行 label 列非空渲染（两行各有 label 文本）', async () => {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   emptyProvidersFile,
   migrateLegacyToProviders,
+  mutateProvidersFile,
   providersFilePath,
   readProvidersFile,
   validateProvidersFile,
@@ -235,5 +236,43 @@ describe('providers-file 读写/校验', () => {
       if (savedP === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
       else process.env.INKFORGE_PROVIDERS_FILE = savedP;
     }
+  });
+
+  // —— 卡 S4-P：跨协议 Q3 钉测（校验逻辑零改动，仅钉行为；Q3 protocol 无关）——
+  /** 双 profile 夹具：A=anthropic、B=openai，model 各异。 */
+  const twoProfiles = (baseA: string, baseB: string, modelA = 'm-a', modelB = 'm-b'): ProvidersFile => {
+    const f = emptyProvidersFile();
+    f.profiles.push(
+      { id: 'p_a', presetId: 'strata', label: 'A', protocol: 'anthropic', baseUrl: baseA, keyRef: 'k', model: modelA },
+      { id: 'p_b', presetId: 'openai-compatible', label: 'B', protocol: 'openai', baseUrl: baseB, keyRef: 'k', model: modelB },
+    );
+    f.roles = {
+      defaultProfileId: 'p_a',
+      overrides: { qc: { profileId: 'p_b' } },
+    };
+    return f;
+  };
+
+  it('S4-P 钉测①：跨协议（anthropic+openai）同 baseUrl 不同 model → mutate 返回违规串', () => {
+    writeProvidersFileAtomic(twoProfiles('http://127.0.0.1:1234/v0', 'http://127.0.0.1:1234/v0'));
+    const out = mutateProvidersFile((f) => ({ ...f }));
+    expect(typeof out).toBe('string');
+    expect(out as string).toContain('多个模型');
+  });
+
+  it('S4-P 钉测②：跨协议同 baseUrl 同 model → 写入成功、configVersion+1', () => {
+    writeProvidersFileAtomic(twoProfiles('http://127.0.0.1:1234/v0', 'http://127.0.0.1:1234/v0', 'same-model', 'same-model'));
+    const out = mutateProvidersFile((f) => ({ ...f }));
+    expect(typeof out).not.toBe('string');
+    const written = out as ProvidersFile;
+    expect(written.configVersion).toBe(2);
+    expect(readProvidersFile()!.configVersion).toBe(2);
+  });
+
+  it('S4-P 钉测③：baseUrl 尾斜杠差异（/v1 vs /v1/）归一化后拦截', () => {
+    writeProvidersFileAtomic(twoProfiles('http://x/v1', 'http://x/v1/'));
+    const out = mutateProvidersFile((f) => ({ ...f }));
+    expect(typeof out).toBe('string');
+    expect(out as string).toContain('多个模型');
   });
 });
