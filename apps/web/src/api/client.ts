@@ -129,6 +129,12 @@ export interface RolesPutResult {
   configVersion: number;
 }
 
+/** GET /api/profiles/:id/models：模型发现（S2-A）；supported=false=端点不支持，UI 回退手填 */
+export interface DiscoveredModels {
+  supported: boolean;
+  models: string[];
+}
+
 /** 章节摘要展示面行（T3-UI）：GET /api/books/:bookId/summaries 三字段，行形状沿 server continuity.listSummaries */
 export interface ChapterSummaryDto {
   chapterNo: number;
@@ -360,6 +366,8 @@ export const api = {
     req<{ ok: true }>(`/api/profiles/${id}`, { method: 'DELETE', body: '{}' }), // 空体会被 Fastify 拒（沿 deleteBook 先例）
   putRoles: (body: LlmRoleBindings) =>
     req<RolesPutResult>('/api/roles', { method: 'PUT', body: JSON.stringify(body) }),
+  // 模型发现（S2-A）：编辑态 profile 在线拉取模型列表
+  getProfileModels: (id: string) => req<DiscoveredModels>(`/api/profiles/${id}/models`),
   getQuality: () => req<SettingsQualityDto>('/api/settings/quality'),
   // 连接测试（owner 12-01 令）：草稿值直接测真连接，不改配置
   testSettingsConnection: (body: { strataBaseUrl?: string; strataApiKey?: string; strataModel?: string }) =>

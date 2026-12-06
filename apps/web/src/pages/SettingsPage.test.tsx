@@ -336,7 +336,12 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     vi.unstubAllGlobals();
   });
 
-  function stubFetchWithProfiles(over?: { profilesStatus?: number; deleteStatus?: number; rolesStatus?: number }) {
+  function stubFetchWithProfiles(over?: {
+    profilesStatus?: number;
+    deleteStatus?: number;
+    rolesStatus?: number;
+    models?: { status: number; body: unknown }; // S2-A：/api/profiles/:id/models 分路（缺省=supported:true 两模型）
+  }) {
     return vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/api/settings/quality')) {
         return jsonResponse(
@@ -349,6 +354,11 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
             ? { saved: true, counts: { h: 1, l: 1 }, sections: ['H', 'L'] }
             : { text: '[H]\n玉佩光\n[L]\n窗棂摇\n', counts: { h: 1, l: 1 }, sections: ['H', 'L'], path: 'C:/users/lw.txt' },
         );
+      }
+      // S2-A 模型发现分路：须在通用 /api/profiles 分路之前
+      if (url.includes('/api/profiles/') && url.endsWith('/models')) {
+        const m = over?.models;
+        return m ? jsonResponse(m.body, m.status) : jsonResponse({ supported: true, models: ['model-a', 'model-b'] });
       }
       if (url.includes('/api/profiles')) {
         if (init?.method === 'POST') return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
@@ -527,5 +537,60 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     const keyInput = screen.getByLabelText('API Key') as HTMLInputElement;
     expect(keyInput.type).toBe('password');
     expect(keyInput.value).toBe('');
+  });
+
+  // S2-A 模型发现（用例8）：编辑态获取模型列表——不支持分支→行内提示回退手填
+  it('S2-A 用例8：编辑态点获取模型列表 stub supported:false → 行内提示「该端点不支持模型发现，请手动填写」，model 仍为手填 input', async () => {
+    const fetchMock = stubFetchWithProfiles({ models: { status: 200, body: { supported: false, models: [] } } });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '获取模型列表' }));
+
+    expect(await screen.findByText('该端点不支持模型发现，请手动填写')).toBeTruthy();
+    const modelInput = screen.getByLabelText('模型名');
+    expect(modelInput.tagName).toBe('INPUT'); // 手填保留
+    const call = fetchMock.mock.calls.find((c) => String(c[0]).endsWith('/api/profiles/p1/models'));
+    expect(call).toBeTruthy();
+  });
+
+  // S2-A（用例8补，净增）：成功分支→model 字段变下拉且默认选中首项
+  it('S2-A 用例8补：编辑态获取模型列表成功 → model 字段变下拉（options=列表）', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '获取模型列表' }));
+
+    await waitFor(() => expect(screen.getByLabelText('模型名').tagName).toBe('SELECT'));
+    const select = screen.getByLabelText('模型名') as HTMLSelectElement;
+    const options = Array.from(select.options).map((o) => o.value);
+    expect(options).toEqual(['model-a', 'model-b']);
+    expect(select.value).toBe('model-a');
+  });
+
+  // S2-A（用例9，D7''）：新建态按钮不可用+提示在场
+  it('S2-A 用例9：新建态「获取模型列表」按钮 disabled 且提示「保存 profile 后可编辑获取模型列表」在场', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    const btn = screen.getByRole('button', { name: '获取模型列表' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(screen.getByText('保存 profile 后可编辑获取模型列表')).toBeTruthy();
+  });
+
+  // S2-A（补，净增）：编辑态获取失败（502）→ formError 显示服务端 error 原文
+  it('S2-A 补：编辑态获取模型列表 502 → formError 显示服务端 error 原文', async () => {
+    const fetchMock = stubFetchWithProfiles({ models: { status: 502, body: { error: 'anthropic http 502' } } });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '获取模型列表' }));
+
+    expect(await screen.findByText(/anthropic http 502/)).toBeTruthy();
   });
 });

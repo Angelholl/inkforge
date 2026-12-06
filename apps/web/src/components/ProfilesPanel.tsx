@@ -116,6 +116,11 @@ export default function ProfilesPanel() {
   const [testMsg, setTestMsg] = useState('');
   const [testError, setTestError] = useState('');
 
+  // S2-A 模型发现：编辑态拉取模型列表（supported=false 或空列表→行内提示回退手填）
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [discoverMsg, setDiscoverMsg] = useState('');
+
   const reload = async (): Promise<ProfilesResponse | null> => {
     try {
       const r = await api.getProfiles();
@@ -150,6 +155,8 @@ export default function ProfilesPanel() {
     setFormError('');
     setToast('');
     setLabelTouched(false);
+    setDiscoveredModels([]);
+    setDiscoverMsg('');
     setDraft(emptyDraft());
   };
 
@@ -157,6 +164,8 @@ export default function ProfilesPanel() {
     setFormError('');
     setToast('');
     setLabelTouched(true); // 编辑既有 profile：label=既有值，预设切换不覆盖
+    setDiscoveredModels([]);
+    setDiscoverMsg('');
     setDraft(draftFromProfile(p));
   };
 
@@ -243,6 +252,28 @@ export default function ProfilesPanel() {
       setTestError(apiErrorText(e));
     } finally {
       setTesting(false);
+    }
+  };
+
+  // S2-A：获取模型列表（编辑态；新建态按钮不可用，D7''）
+  const fetchModels = async (): Promise<void> => {
+    if (!draft?.id) return;
+    setFetchingModels(true);
+    setDiscoverMsg('');
+    setFormError('');
+    try {
+      const r = await api.getProfileModels(draft.id);
+      if (r.supported && r.models.length > 0) {
+        setDiscoveredModels(r.models);
+        if (!r.models.includes(draft.model)) setDraft({ ...draft, model: r.models[0]! });
+      } else {
+        setDiscoveredModels([]);
+        setDiscoverMsg('该端点不支持模型发现，请手动填写');
+      }
+    } catch (e) {
+      setFormError(apiErrorText(e)); // 502 等：服务端 error 原文进 formError 行
+    } finally {
+      setFetchingModels(false);
     }
   };
 
@@ -393,13 +424,28 @@ export default function ProfilesPanel() {
             <label htmlFor="profile-model" className={fieldLabel}>
               模型名
             </label>
-            <input
-              id="profile-model"
-              className={inputBase}
-              value={draft.model}
-              onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-              placeholder="模型名称"
-            />
+            {discoveredModels.length > 0 ? (
+              <select
+                id="profile-model"
+                className={selectBase}
+                value={draft.model}
+                onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+              >
+                {discoveredModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="profile-model"
+                className={inputBase}
+                value={draft.model}
+                onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                placeholder="模型名称"
+              />
+            )}
           </div>
           <fieldset className="space-y-3">
             <legend className={fieldLabel}>能力覆盖（留空=预设默认）</legend>
@@ -478,7 +524,19 @@ export default function ProfilesPanel() {
             <Button type="button" variant="secondary" loading={testing} onClick={() => void testConnection()}>
               测试连接
             </Button>
+            {/* S2-A 模型发现：编辑态可用（draft.id 非空）；新建态不可用+提示（D7''） */}
+            <Button
+              type="button"
+              variant="secondary"
+              loading={fetchingModels}
+              disabled={draft.id == null}
+              onClick={() => void fetchModels()}
+            >
+              获取模型列表
+            </Button>
           </div>
+          {draft.id == null && <p className="text-sm text-muted">保存 profile 后可编辑获取模型列表</p>}
+          {discoverMsg && <p className="text-sm text-muted">{discoverMsg}</p>}
           {testMsg && <p className="text-sm text-ok">{testMsg}</p>}
           {testError && <p className="text-sm text-danger">{testError}</p>}
         </form>

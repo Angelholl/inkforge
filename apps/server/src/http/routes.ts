@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { emptyProvidersFile, mutateProvidersFile, providersFilePath, readProvidersFile, type LlmProfile, type ProvidersFile } from '../llm/providers-file';
+import { listModels } from '../llm/discover';
 import type { Database } from '../db/open';
 import { assembleContext } from '../context/assembler';
 import * as booksRepo from '../db/repositories/books';
@@ -2372,6 +2373,21 @@ ${repairPrompt(first.errors)}`))).text,
     });
     if (typeof result === 'string') return void mutateOrReply(reply, result, { notFound: 404, referenced: 409 });
     reply.send({ ok: true });
+  });
+
+  // S2-A：模型发现（只读，零写 providers.json；D5''：数据源=readProvidersFile，不依赖 config.json STRATA_*）
+  app.get('/api/profiles/:id/models', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const file = readProvidersFile() ?? emptyProvidersFile();
+    const profile = file.profiles.find((p) => p.id === id);
+    if (!profile) return void reply.code(404).send({ error: `profile 不存在：${id}` });
+    try {
+      const result = await listModels({ baseUrl: profile.baseUrl, keyRef: profile.keyRef });
+      return result;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '模型发现失败'; // D4''：文案零 key
+      return void reply.code(502).send({ error: message });
+    }
   });
 
   app.put('/api/roles', async (req, reply) => {

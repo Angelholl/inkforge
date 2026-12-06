@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -185,5 +186,86 @@ describe('profiles CRUD + 角色绑定 + 引用保护 + Q3 拦截（S1-C）', ()
   it('用例11：providers.json 与 config.json 同目录', () => {
     expect(path.dirname(providersFilePath())).toBe(path.dirname(configFilePath()));
   });
+});
 
+// ── S2-A：模型发现端点 GET /api/profiles/:id/models ──
+describe('profiles 模型发现端点（S2-A）', () => {
+  const servers: http.Server[] = [];
+  const closeServers = async () => {
+    for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
+    servers.length = 0;
+  };
+
+  function startServer(handler: (req: http.IncomingMessage, res: http.ServerResponse) => void): Promise<number> {
+    return new Promise((resolve) => {
+      const s = http.createServer((req, res) => handler(req, res));
+      servers.push(s);
+      s.listen(0, '127.0.0.1', () => resolve((s.address() as { port: number }).port));
+    });
+  }
+
+  it('发现用例A：profile 不存在 → 404 文案「profile 不存在：」', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/profiles/p_no_such/models' });
+    expect(r.statusCode).toBe(404);
+    expect((r.json() as { error: string }).error).toContain('profile 不存在：p_no_such');
+  });
+
+  it('发现用例B：上游 200 Anthropic 形态 → 200 { supported:true, models }；captured headers 断言 x-api-key 在场', async () => {
+    let captured: http.IncomingHttpHeaders | null = null;
+    const port = await startServer((req, res) => {
+      captured = req.headers;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'm1' }, { id: 'm2' }] }));
+    });
+    const created = await postProfile({ label: 'disc', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-disc-1', model: 'm' });
+    const id = (created.json() as { id: string }).id;
+    const r = await app.inject({ method: 'GET', url: `/api/profiles/${id}/models` });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ supported: true, models: ['m1', 'm2'] });
+    expect(captured!['x-api-key']).toBe('sk-disc-1');
+    expect(captured!['anthropic-version']).toBe('2023-06-01');
+    expect(r.body).not.toContain('sk-disc-1'); // 响应零 key 回传（D4''）
+    const del = await app.inject({ method: 'DELETE', url: `/api/profiles/${id}` });
+    expect(del.statusCode).toBe(200);
+    await closeServers();
+  });
+
+  it('发现用例C：上游 401 → 端点 502 且错误含 anthropic http 401（文案不含 key）', async () => {
+    const port = await startServer((_req, res) => {
+      res.statusCode = 401;
+      res.end('unauthorized');
+    });
+    const created = await postProfile({ label: 'disc401', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-disc-2', model: 'm' });
+    const id = (created.json() as { id: string }).id;
+    const r = await app.inject({ method: 'GET', url: `/api/profiles/${id}/models` });
+    expect(r.statusCode).toBe(502);
+    const err = (r.json() as { error: string }).error;
+    expect(err).toContain('anthropic http 401');
+    expect(err).not.toContain('sk-disc-2');
+    await closeServers();
+  });
+
+  it('发现用例D：上游 404 → 200 { supported:false, models:[] }；redirect 3xx 不跟随（network 错）→ 502', async () => {
+    const port404 = await startServer((_req, res) => {
+      res.statusCode = 404;
+      res.end('nope');
+    });
+    const c1 = await postProfile({ label: 'd404', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port404}/v1`, model: 'm' });
+    const id1 = (c1.json() as { id: string }).id;
+    const r1 = await app.inject({ method: 'GET', url: `/api/profiles/${id1}/models` });
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toEqual({ supported: false, models: [] });
+    await closeServers();
+
+    const port302 = await startServer((_req, res) => {
+      res.statusCode = 302;
+      res.setHeader('location', 'http://127.0.0.1:1/x');
+      res.end();
+    });
+    const c2 = await postProfile({ label: 'd302', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port302}/v1`, model: 'm' });
+    const id2 = (c2.json() as { id: string }).id;
+    const r2 = await app.inject({ method: 'GET', url: `/api/profiles/${id2}/models` });
+    expect(r2.statusCode).toBe(502);
+    await closeServers();
+  });
 });
