@@ -14,6 +14,8 @@
 - **D4'**：profiles 系 zod schema 落点=**schemas.ts 末尾追加**（计划明写；沿该文件平铺导出惯例，末导出 blindScoreSchema :480 之后）。
 - **D5'**：`settingsPutSchema`（routes.ts:71-79 模块级私有）随 PUT 停用变死代码——**删除**；若 grep 发现其它引用则保留并停报。
 - **D6'（补集审计，L-20261206-01 应用）**：全仓 test grep 实证打主端点 `/api/settings` 的只有 settings.test.ts；distill-template.test.ts 只打子路由；settings-import.test.ts 不同前缀——**无其它补集**。web 侧 SettingsPage.tsx:120 PUT 撞 409=已知暂态（S1-D 同批修，计划 :686 明认），本卡不碰 web、勿因 web 现状停报。
+- **D7'（执行期追认，12-06）**：`/api/settings/test`（routes.ts 原 :2221）原引用 settingsPutSchema——D5' 删除时的既有耦合未覆盖；等形替换为 `settingsTestSchema`（零行为变化零测试改），主审核准。
+- **D8'（执行期勘误，12-06，主审实证后撤回）**：原「settings.test.ts 同步补设 INKFORGE_PROVIDERS_FILE」条款**撤回**——blocker 缺省即 S1-A 设计好的封闭路径（setup.env.ts 注释明言：读恒 null、写恒失败、迁移无状态、零落盘零污染；「需要真实读写的测试自行指向独立 tmp」）。settings.test 无真实 providers 写路径，补设反使 beforeEach 迁移落盘、:118「loadConfig 文件取值」用例第二次 loadConfig 走 presence-check 读既有文件（S1-A 文件压过 env 真值语义），file-only 断言恒红（执行者对照实验实证：去补设一行→10/10 绿）。**settings.test.ts 不补设、:118 零改动**；profiles.test.ts 补设保留（有真实写路径，api.test.ts:173-195 先例适用）。调研 3 警示系保守建议，主审过度外推，勘误为证。
 
 ## 继承全局约束（逐条精确值）
 
