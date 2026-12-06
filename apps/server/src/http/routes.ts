@@ -2383,7 +2383,7 @@ ${repairPrompt(first.errors)}`))).text,
     const profile = file.profiles.find((p) => p.id === id);
     if (!profile) return void reply.code(404).send({ error: `profile 不存在：${id}` });
     try {
-      const result = await listModels({ baseUrl: profile.baseUrl, keyRef: profile.keyRef });
+      const result = await listModels({ baseUrl: profile.baseUrl, keyRef: profile.keyRef }, 10000, profile.protocol); // S4-D：传协议
       return result;
     } catch (e) {
       const message = e instanceof Error ? e.message : '模型发现失败'; // D4''：文案零 key

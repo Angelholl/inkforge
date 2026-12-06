@@ -1,3 +1,4 @@
+import type { LlmProtocol } from './presets';
 import { ProviderError } from './types';
 
 /** 模型发现结果：supported=false 表示端点不支持 /v1/models（UI 回退手填）。 */
@@ -14,13 +15,19 @@ export interface DiscoveredModels {
 export async function listModels(
   prof: { baseUrl: string; keyRef: string },
   timeoutMs = 10000,
+  protocol: LlmProtocol = 'anthropic', // S4-D：缺省 anthropic=既有调用方零破坏（probe.ts 由 S4-T 补传）
 ): Promise<DiscoveredModels> {
   const url = `${prof.baseUrl.trim().replace(/\/+$/, '')}/models`;
+  // S4-D：协议感知鉴权头——openai 兼容端点（DeepSeek/SiliconFlow）要求 Bearer
+  const headers: Record<string, string> =
+    protocol === 'openai'
+      ? { 'content-type': 'application/json', Authorization: `Bearer ${prof.keyRef}` }
+      : { 'x-api-key': prof.keyRef, 'anthropic-version': '2023-06-01' };
   let resp: Response;
   try {
     resp = await fetch(url, {
       method: 'GET',
-      headers: { 'x-api-key': prof.keyRef, 'anthropic-version': '2023-06-01' },
+      headers,
       signal: AbortSignal.timeout(timeoutMs),
       redirect: 'error', // 钉死：拒绝跟随，key 不跨源重放（anthropic.ts 先例）
     });
@@ -28,7 +35,8 @@ export async function listModels(
     // undici 网络层失败 cause（如 ECONNREFUSED）并入 message 才可定位（沿 anthropic.ts:89-91 先例）
     const cause = (e as { cause?: { code?: string; message?: string } } | null | undefined)?.cause;
     const detail = cause?.code ?? cause?.message;
-    throw new ProviderError(`anthropic network error: ${(e as Error).message}${detail ? `（${detail}）` : ''}`, 'network');
+    // S4-D 改写（注明）：前缀 anthropic network error: → 协议无关 models network error:
+    throw new ProviderError(`models network error: ${(e as Error).message}${detail ? `（${detail}）` : ''}`, 'network');
   }
   if (resp.status === 404 || resp.status === 405) return { supported: false, models: [] }; // 端点不存在=回退手填
   if (!resp.ok) {

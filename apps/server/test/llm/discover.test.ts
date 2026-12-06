@@ -72,9 +72,26 @@ describe('listModels（S2-A 模型发现）', () => {
       // 挂起不响应
       void res;
     });
+    // S4-D 改写（注明）：错误文案前缀 anthropic network error: → 协议无关 models network error:
     await expect(listModels(prof(`http://127.0.0.1:${port}/v1`), 200)).rejects.toMatchObject({
       kind: 'network',
+      message: expect.stringContaining('models network error:'),
     } as Partial<ProviderError>);
+  });
+
+  // S4-D 新增：openai 协议 → Authorization: Bearer，不含 anthropic 头（现状红：第三参不存在）
+  it('用例7（S4-D）：openai 协议 → 请求头含 Authorization: Bearer sk-test，不含 x-api-key/anthropic-version', async () => {
+    let captured: http.IncomingHttpHeaders | null = null;
+    const port = await startServer((req, res) => {
+      captured = req.headers;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'm1' }, { id: 'm2' }] }));
+    });
+    const r = await listModels(prof(`http://127.0.0.1:${port}/v1`), 10000, 'openai');
+    expect(r).toEqual({ supported: true, models: ['m1', 'm2'] }); // {data:[{id}]} 解析复用
+    expect(captured!['authorization']).toBe('Bearer sk-test');
+    expect(captured!['x-api-key']).toBeUndefined();
+    expect(captured!['anthropic-version']).toBeUndefined();
   });
 
   it('用例6补：redirect error——3xx 不跟随；baseUrl 尾斜杠归一', async () => {

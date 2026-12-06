@@ -268,6 +268,26 @@ describe('profiles 模型发现端点（S2-A）', () => {
     expect(r2.statusCode).toBe(502);
     await closeServers();
   });
+  // S4-D 新增：openai profile 的模型发现走 Authorization: Bearer（红：routes.ts:2386 尚未传 protocol）
+  it('发现用例E（S4-D）：POST openai profile → GET models → fixture 校验收到 Bearer 头、无 anthropic 头', async () => {
+    let captured: http.IncomingHttpHeaders | null = null;
+    const port = await startServer((req, res) => {
+      captured = req.headers;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'dm1' }] }));
+    });
+    const created = await postProfile({ label: 'disc-openai', protocol: 'openai', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-disc-oai', model: 'm' });
+    const id = (created.json() as { id: string }).id;
+    const r = await app.inject({ method: 'GET', url: `/api/profiles/${id}/models` });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ supported: true, models: ['dm1'] });
+    expect(captured!['authorization']).toBe('Bearer sk-disc-oai');
+    expect(captured!['x-api-key']).toBeUndefined();
+    expect(captured!['anthropic-version']).toBeUndefined();
+    const del = await app.inject({ method: 'DELETE', url: `/api/profiles/${id}` });
+    expect(del.statusCode).toBe(200);
+    await closeServers();
+  });
 });
 
 // ── S2-B：双层连接测试端点 POST /api/profiles/:id/test ──
