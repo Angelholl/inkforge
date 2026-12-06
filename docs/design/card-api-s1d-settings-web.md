@@ -62,6 +62,7 @@ LlmRoleBindings 形状：{ defaultProfileId: string, overrides?: Partial<Record<
   { id: 'custom',    label: '自定义',     protocol: 'anthropic', defaultBaseUrl: '',                              defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 }
   ```
 - **旧调用移除**：PUT /api/settings 调用移除（:120 面）；GET /api/settings 区块删除（服务端 409 契约使旧表单失效——计划 :700）；testSettingsConnection/putQuality/putLandingWords 三保留调用零改动。
+- **裁决勘误（12-06，GUI 走查①d FAIL 实证）**：上方字段清单漏 **label 输入项**（计划 :697 原文未列，本卡沿袭）——走查实证：表单无 label 字段→POST body label:''→列表行 label 列恒空。裁决=**web 侧修复（server 零改动**，S1-C label:z.string() 契约不动）：编辑表单补 label 输入，**预设切换→label 输入置为新预设 label（用户可再改，手动修改后不自动覆盖）**，提交用输入当前值（trim）；测试补 3 用例（预填/修改反映/列表非空，基线 web 285 只增不减）。修复 commit=`fix(web): 设置页 profile 表单补 label 输入（预设联动预填）——GUI 走查①d 修复`，正文注「GUI 已验证（定向回归步骤①）」。**主审直修追加（09d389c）**：提交 label trim 空→回落当前预设 label（杜绝「未触预设未填名称」空 label 路径——裁决原文未含回落的执行残留边；用例 4 钉死，web 288→289；GUI 未验证路径如实注明=组件级测试钉死）。修复 commit=20a23fb+09d389c。
 
 ## 补集审计（L-20261206-01 应用——旧断言改写映射，主审钉死）
 
