@@ -96,7 +96,7 @@ export function mutateProvidersFile(mut: (f: ProvidersFile) => ProvidersFile | s
 10. `备份/导出面无明文 key`：创建带 key profile → 跑 backupBook（签名 `backupBook(db, bookId, backupDir, retain=5): string`，backup.ts:41）到 tmp → 备份目录树无 keyRef 值字符串（backup 只备 DB 现状钉死；需 seed 书——fixture 手法自定，断言目标不变）。
 11. `新文件与 config.json 同目录`：`path.dirname(providersFilePath())===path.dirname(configFilePath())`（S1-A 用例 13 同断言的 HTTP 层视角复钉）。
 
-**fixture 手法（钉）**：沿 api.test.ts:173-195 先例——beforeAll 保存并覆盖 `INKFORGE_CONFIG_FILE`+`INKFORKE_PROVIDERS_FILE` 到独立 tmpdir，afterAll 还原；`buildApp({ config, provider: createDefaultMockProvider(), db })`+inject。**settings.test.ts 同步补设 INKFORGE_PROVIDERS_FILE**（现未设——调研 3 警示；补设后迁移落盘隔离到 tmp，与 blocker 缺省语义一致）。
+**fixture 手法（钉）**：沿 api.test.ts:173-195 先例——beforeAll 保存并覆盖 `INKFORGE_CONFIG_FILE`+`INKFORGE_PROVIDERS_FILE` 到独立 tmpdir，afterAll 还原；`buildApp({ config, provider: createDefaultMockProvider(), db })`+inject。**settings.test.ts 同步补设 INKFORGE_PROVIDERS_FILE**（现未设——调研 3 警示；补设后迁移落盘隔离到 tmp，与 blocker 缺省语义一致）。
 
 **settings.test.ts 改写去向（D2'）**：:38「PUT 全字段后 GET 返回对应值…」→「PUT 全字段 → 409 钉死文案 + config.json 字节不变」；:80「PUT 空串字段视为删除…」→「PUT 空串 → 409（停用无条件）」；其余用例（:102 无文件 GET 全空、:118 loadConfig 文件取值、:139 quality 三例、:164 settings/test 三例）零改动=只读面+子路由保留钉死。
 
