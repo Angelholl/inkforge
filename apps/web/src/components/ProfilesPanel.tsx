@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   api,
   apiErrorText,
+  type LayeredTestResult,
   type LlmProfileView,
   type LlmProfileOverrides,
   type LlmProtocol,
@@ -121,6 +122,11 @@ export default function ProfilesPanel() {
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [discoverMsg, setDiscoverMsg] = useState('');
 
+  // S2-B 双层连接测试：编辑态 draft.id 对应已存 profile，探活/真测两层结果展示（D2B 双按钮并存，与既有「测试连接」互不相干）
+  const [layerTesting, setLayerTesting] = useState(false);
+  const [layerResult, setLayerResult] = useState<LayeredTestResult | null>(null);
+  const [layerError, setLayerError] = useState('');
+
   const reload = async (): Promise<ProfilesResponse | null> => {
     try {
       const r = await api.getProfiles();
@@ -157,6 +163,8 @@ export default function ProfilesPanel() {
     setLabelTouched(false);
     setDiscoveredModels([]);
     setDiscoverMsg('');
+    setLayerResult(null);
+    setLayerError('');
     setDraft(emptyDraft());
   };
 
@@ -166,6 +174,8 @@ export default function ProfilesPanel() {
     setLabelTouched(true); // 编辑既有 profile：label=既有值，预设切换不覆盖
     setDiscoveredModels([]);
     setDiscoverMsg('');
+    setLayerResult(null);
+    setLayerError('');
     setDraft(draftFromProfile(p));
   };
 
@@ -274,6 +284,21 @@ export default function ProfilesPanel() {
       setFormError(apiErrorText(e)); // 502 等：服务端 error 原文进 formError 行
     } finally {
       setFetchingModels(false);
+    }
+  };
+
+  // S2-B：双层连接测试（仅编辑态 draft.id 非空；loading 支撑长挂 ~190s，D2B）
+  const runLayerTest = async (): Promise<void> => {
+    if (!draft?.id) return;
+    setLayerTesting(true);
+    setLayerResult(null);
+    setLayerError('');
+    try {
+      setLayerResult(await api.testProfileConnection(draft.id));
+    } catch (e) {
+      setLayerError(apiErrorText(e)); // 404/502 兜底：服务端 error 原文进错误行
+    } finally {
+      setLayerTesting(false);
     }
   };
 
@@ -534,11 +559,38 @@ export default function ProfilesPanel() {
             >
               获取模型列表
             </Button>
+            {/* S2-B 双层连接测试：仅编辑态（draft.id 非空）可用；loading 支撑长挂（探活 10s+真测 180s，最坏 ~190s，D2B） */}
+            <Button
+              type="button"
+              variant="secondary"
+              loading={layerTesting}
+              disabled={draft.id == null}
+              onClick={() => void runLayerTest()}
+            >
+              测试 Profile 连接
+            </Button>
           </div>
           {draft.id == null && <p className="text-sm text-muted">保存 profile 后可编辑获取模型列表</p>}
+          {draft.id == null && <p className="text-sm text-muted">保存 profile 后可测试 Profile 连接</p>}
           {discoverMsg && <p className="text-sm text-muted">{discoverMsg}</p>}
           {testMsg && <p className="text-sm text-ok">{testMsg}</p>}
           {testError && <p className="text-sm text-danger">{testError}</p>}
+          {/* S2-B 两层结果展示：探活行 + 真测行（ok/danger 徽标 + detail + 延迟） */}
+          {layerResult && (
+            <div className="space-y-1 rounded-card border border-line px-3 py-2 text-sm">
+              <p className="flex items-center gap-2">
+                <Badge tone={layerResult.probe.ok ? 'ok' : 'danger'}>探活</Badge>
+                <span>{layerResult.probe.detail}</span>
+              </p>
+              <p className="flex items-center gap-2">
+                <Badge tone={layerResult.realTest.ok ? 'ok' : 'danger'}>真测</Badge>
+                <span>
+                  {layerResult.realTest.detail}（延迟 {layerResult.realTest.latencyMs}ms）
+                </span>
+              </p>
+            </div>
+          )}
+          {layerError && <p className="text-sm text-danger">{layerError}</p>}
         </form>
       )}
 

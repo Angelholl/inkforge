@@ -269,3 +269,51 @@ describe('profiles 模型发现端点（S2-A）', () => {
     await closeServers();
   });
 });
+
+// ── S2-B：双层连接测试端点 POST /api/profiles/:id/test ──
+describe('profiles 双层测试端点（S2-B）', () => {
+  const servers: http.Server[] = [];
+  const closeServers = async () => {
+    for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
+    servers.length = 0;
+  };
+
+  function startDualServer(onModels: (res: http.ServerResponse) => void, onChat: (res: http.ServerResponse) => void): Promise<number> {
+    return new Promise((resolve) => {
+      const s = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => (req.method === 'POST' ? onChat(res) : onModels(res)));
+      });
+      servers.push(s);
+      s.listen(0, '127.0.0.1', () => resolve((s.address() as { port: number }).port));
+    });
+  }
+
+  it('用例6：无此 profile → 404 文案「profile 不存在：」；真测失败仍 200（LayeredTestResult 数据形态）', async () => {
+    const miss = await app.inject({ method: 'POST', url: '/api/profiles/p_no_such/test', payload: {} });
+    expect(miss.statusCode).toBe(404);
+    expect((miss.json() as { error: string }).error).toContain('profile 不存在：p_no_such');
+
+    // 探活通（GET 200 models）+ 真测失败（POST /messages 401）→ 端点仍 200，失败是数据非异常（D5B）
+    const port = await startDualServer(
+      (res) => {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ data: [{ id: 'm1' }] }));
+      },
+      (res) => {
+        res.statusCode = 401;
+        res.end('unauthorized');
+      },
+    );
+    const created = await postProfile({ label: 's2b', protocol: 'anthropic', baseUrl: `http://127.0.0.1:${port}/v1`, keyRef: 'sk-s2b-1', model: 'm' });
+    const id = (created.json() as { id: string }).id;
+    const r = await app.inject({ method: 'POST', url: `/api/profiles/${id}/test`, payload: {} });
+    expect(r.statusCode).toBe(200);
+    const body = r.json() as { probe: { ok: boolean; detail: string }; realTest: { ok: boolean; detail: string; latencyMs: number } };
+    expect(body.probe.ok).toBe(true);
+    expect(body.realTest.ok).toBe(false);
+    expect(body.realTest.detail).toContain('anthropic http 401');
+    expect(r.body).not.toContain('sk-s2b-1'); // 响应零 key 回传
+    await closeServers();
+  });
+});

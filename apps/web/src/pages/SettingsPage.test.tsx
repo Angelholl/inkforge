@@ -341,6 +341,7 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     deleteStatus?: number;
     rolesStatus?: number;
     models?: { status: number; body: unknown }; // S2-A：/api/profiles/:id/models 分路（缺省=supported:true 两模型）
+    layerTest?: { status: number; body: unknown }; // S2-B：/api/profiles/:id/test 分路（缺省=两层 ok 数据）
   }) {
     return vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/api/settings/quality')) {
@@ -354,6 +355,13 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
             ? { saved: true, counts: { h: 1, l: 1 }, sections: ['H', 'L'] }
             : { text: '[H]\n玉佩光\n[L]\n窗棂摇\n', counts: { h: 1, l: 1 }, sections: ['H', 'L'], path: 'C:/users/lw.txt' },
         );
+      }
+      // S2-B 双层测试分路：须在通用 /api/profiles 分路之前
+      if (url.includes('/api/profiles/') && url.endsWith('/test')) {
+        const t = over?.layerTest;
+        return t
+          ? jsonResponse(t.body, t.status)
+          : jsonResponse({ probe: { ok: true, detail: 'GET /models 200（2 个模型）' }, realTest: { ok: true, detail: 'chat ok：你好', latencyMs: 42 } });
       }
       // S2-A 模型发现分路：须在通用 /api/profiles 分路之前
       if (url.includes('/api/profiles/') && url.endsWith('/models')) {
@@ -592,5 +600,59 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     fireEvent.click(screen.getByRole('button', { name: '获取模型列表' }));
 
     expect(await screen.findByText(/anthropic http 502/)).toBeTruthy();
+  });
+
+  // S2-B（用例9）：编辑态双层测试 stub 200 两层 ok → 探活/真测两行（ok 徽标 + detail + 延迟）渲染，请求打 /api/profiles/p1/test
+  it('S2-B 用例9：编辑态测试 Profile 连接成功 → 探活/真测两行 ok 徽标+detail+延迟渲染', async () => {
+    const fetchMock = stubFetchWithProfiles();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '测试 Profile 连接' }));
+
+    const probeBadge = await screen.findByText('探活');
+    expect(probeBadge.className).toContain('text-ok');
+    expect(screen.getByText('GET /models 200（2 个模型）')).toBeTruthy();
+    expect(screen.getByText('真测').className).toContain('text-ok');
+    expect(screen.getByText(/chat ok：你好（延迟 42ms）/)).toBeTruthy();
+    const call = fetchMock.mock.calls.find((c) => String(c[0]).endsWith('/api/profiles/p1/test') && c[1]?.method === 'POST');
+    expect(call).toBeTruthy();
+    expect(String(call?.[1]?.body)).toBe('{}');
+  });
+
+  // S2-B（用例9 补，净增）：真测失败层 → danger 徽标（探活仍 ok）
+  it('S2-B 用例9 补：真测失败层 → danger 徽标渲染失败 detail', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubFetchWithProfiles({
+        layerTest: {
+          status: 200,
+          body: {
+            probe: { ok: true, detail: 'GET /models 200（1 个模型）' },
+            realTest: { ok: false, detail: 'anthropic http 401: unauthorized', latencyMs: 17 },
+          },
+        },
+      }),
+    );
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    fireEvent.click(screen.getByRole('button', { name: '测试 Profile 连接' }));
+
+    expect(await screen.findByText(/anthropic http 401/)).toBeTruthy();
+    expect(screen.getByText('探活').className).toContain('text-ok');
+    expect(screen.getByText('真测').className).toContain('text-danger');
+  });
+
+  // S2-B（用例10，D2B）：新建态「测试 Profile 连接」按钮 disabled
+  it('S2-B 用例10：新建态「测试 Profile 连接」按钮 disabled 且提示在场', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    const btn = screen.getByRole('button', { name: '测试 Profile 连接' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(screen.getByText('保存 profile 后可测试 Profile 连接')).toBeTruthy();
   });
 });

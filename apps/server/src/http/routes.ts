@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { emptyProvidersFile, mutateProvidersFile, providersFilePath, readProvidersFile, type LlmProfile, type ProvidersFile } from '../llm/providers-file';
 import { listModels } from '../llm/discover';
+import { testProfile } from '../llm/probe';
 import type { Database } from '../db/open';
 import { assembleContext } from '../context/assembler';
 import * as booksRepo from '../db/repositories/books';
@@ -2386,6 +2387,20 @@ ${repairPrompt(first.errors)}`))).text,
       return result;
     } catch (e) {
       const message = e instanceof Error ? e.message : '模型发现失败'; // D4''：文案零 key
+      return void reply.code(502).send({ error: message });
+    }
+  });
+
+  // S2-B：双层连接测试（只读，零写 providers.json、零落盘；testProfile 全捕获不 throw——真测失败也 200 数据，D5B）
+  app.post('/api/profiles/:id/test', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const file = readProvidersFile() ?? emptyProvidersFile();
+    const profile = file.profiles.find((p) => p.id === id);
+    if (!profile) return void reply.code(404).send({ error: `profile 不存在：${id}` });
+    try {
+      return await testProfile(profile);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '连接测试失败'; // 兜底意外异常（D5B）；文案零 key
       return void reply.code(502).send({ error: message });
     }
   });

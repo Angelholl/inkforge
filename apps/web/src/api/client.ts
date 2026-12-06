@@ -135,6 +135,12 @@ export interface DiscoveredModels {
   models: string[];
 }
 
+/** POST /api/profiles/:id/test：双层连接测试（S2-B）；真测失败也是 200 数据形态（非异常），契约=server LayeredTestResult */
+export interface LayeredTestResult {
+  probe: { ok: boolean; detail: string };
+  realTest: { ok: boolean; detail: string; latencyMs: number };
+}
+
 /** 章节摘要展示面行（T3-UI）：GET /api/books/:bookId/summaries 三字段，行形状沿 server continuity.listSummaries */
 export interface ChapterSummaryDto {
   chapterNo: number;
@@ -368,6 +374,9 @@ export const api = {
     req<RolesPutResult>('/api/roles', { method: 'PUT', body: JSON.stringify(body) }),
   // 模型发现（S2-A）：编辑态 profile 在线拉取模型列表
   getProfileModels: (id: string) => req<DiscoveredModels>(`/api/profiles/${id}/models`),
+  // 双层连接测试（S2-B）：探活 10s + 真测 180s，最坏 ~190s；body '{}' 必需（沿 deleteProfile 空体先例防 Fastify 拒）
+  testProfileConnection: (id: string) =>
+    req<LayeredTestResult>(`/api/profiles/${id}/test`, { method: 'POST', body: '{}' }),
   getQuality: () => req<SettingsQualityDto>('/api/settings/quality'),
   // 连接测试（owner 12-01 令）：草稿值直接测真连接，不改配置
   testSettingsConnection: (body: { strataBaseUrl?: string; strataApiKey?: string; strataModel?: string }) =>
