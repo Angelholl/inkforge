@@ -270,6 +270,18 @@ describe('anthropic provider', () => {
     expect(count).toBe(3);
   });
 
+  it.each([408, 505])('S4-R0 retry：%i → 重试至 3 次后抛（瞬态集扩容协议路径）', async (status) => {
+    let count = 0;
+    const port = await startServer((_req, res) => {
+      count++;
+      res.statusCode = status;
+      res.end('err');
+    });
+    const p = createAnthropicProvider({ ...cfg, baseURL: `http://127.0.0.1:${port}/v1` });
+    await expect(p.complete(baseReq())).rejects.toBeInstanceOf(ProviderError);
+    expect(count).toBe(3);
+  });
+
   it('S0-B 流式：首个 delta 下发后连接中断 → 不重试，ProviderError kind stream_interrupted', async () => {
     let count = 0;
     const port = await startServer((_req, res) => {

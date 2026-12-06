@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FAST_FAIL_STATUSES,
   MAX_RETRIES,
-  TRANSIENT_STATUSES,
   isFastFailNetworkError,
   isFastFailStatus,
+  isRedirectRejection,
   isTransientStatus,
   retryDelayMs,
   withRetry,
@@ -12,11 +12,25 @@ import {
 import { ProviderError } from '../../src/llm/types';
 
 describe('retry 纯函数', () => {
-  it('TRANSIENT_STATUSES 现值逐字沿用 {429,500,502,503,504,529}', () => {
-    expect([...TRANSIENT_STATUSES].sort((a, b) => a - b)).toEqual([429, 500, 502, 503, 504, 529]);
+  // S4-R0 改写：原「TRANSIENT_STATUSES 现值逐字沿用」用例改为区间化语义断言（常量已删除，防集合漂移）
+  it('isTransientStatus：408 超时 + 429 限流 + 全 5xx（500-599）→ true；4xx 非 408/429 → false', () => {
+    expect(isTransientStatus(408)).toBe(true);
     expect(isTransientStatus(429)).toBe(true);
-    expect(isTransientStatus(408)).toBe(false);
+    expect(isTransientStatus(500)).toBe(true);
+    expect(isTransientStatus(599)).toBe(true);
     expect(isTransientStatus(401)).toBe(false);
+    expect(isTransientStatus(409)).toBe(false);
+    expect(isTransientStatus(425)).toBe(false);
+    expect(isTransientStatus(499)).toBe(false);
+    expect(isTransientStatus(600)).toBe(false);
+  });
+
+  it('isRedirectRejection：{cause:{message:"unexpected redirect"}} → true；其余 → false', () => {
+    expect(isRedirectRejection(Object.assign(new Error('fetch failed'), { cause: { message: 'unexpected redirect' } }))).toBe(true);
+    expect(isRedirectRejection(new Error('no cause'))).toBe(false);
+    expect(isRedirectRejection(Object.assign(new Error('fetch failed'), { cause: { code: 'ERR' } }))).toBe(false);
+    expect(isRedirectRejection(Object.assign(new Error('fetch failed'), { cause: { message: 'other' } }))).toBe(false);
+    expect(isRedirectRejection(undefined)).toBe(false);
   });
 
   it('FAST_FAIL_STATUSES = {401,403}', () => {
@@ -73,6 +87,70 @@ describe('withRetry', () => {
     const state = p.catch(() => {});
     await vi.advanceTimersByTimeAsync(1500); // 500..750 + 余量
     await vi.advanceTimersByTimeAsync(3000); // 1000..1250 + 余量
+    await state;
+    expect(attempts).toBe(3);
+  });
+
+  // ===== S4-R0：瞬态集扩容（408 + 全 5xx），沿旧计划 :221 挂账 =====
+
+  it('S4-R0 retry：408 → 重试至 3 次后抛（现状 408 不在瞬态集，一次即抛=红）', async () => {
+    let attempts = 0;
+    const p = withRetry(
+      async () => {
+        attempts++;
+        throw new ProviderError('http 408', 'other', 408);
+      },
+      (e) => isTransientStatus((e as ProviderError).status ?? 0),
+    );
+    const state = p.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
+    await state;
+    expect(attempts).toBe(3);
+  });
+
+  it.each([505, 507, 520])('S4-R0 retry：%i → 重试至 3 次后抛（全 5xx 区间化）', async (status) => {
+    let attempts = 0;
+    const p = withRetry(
+      async () => {
+        attempts++;
+        throw new ProviderError(`http ${status}`, 'other', status);
+      },
+      (e) => isTransientStatus((e as ProviderError).status ?? 0),
+    );
+    const state = p.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
+    await state;
+    expect(attempts).toBe(3);
+  });
+
+  it.each([409, 425])('S4-R0 retry：%i → 4xx 非 408/429 永久语义，一次即抛', async (status) => {
+    let attempts = 0;
+    await expect(
+      withRetry(
+        async () => {
+          attempts++;
+          throw new ProviderError(`http ${status}`, 'other', status);
+        },
+        (e) => isTransientStatus((e as ProviderError).status ?? 0),
+      ),
+    ).rejects.toMatchObject({ status });
+    expect(attempts).toBe(1);
+  });
+
+  it.each([429, 500, 502, 503, 504, 529])('S4-R0 retry：既有瞬态 %i → 重试 3 次行为不变', async (status) => {
+    let attempts = 0;
+    const p = withRetry(
+      async () => {
+        attempts++;
+        throw new ProviderError(`http ${status}`, 'http_500', status);
+      },
+      (e) => isTransientStatus((e as ProviderError).status ?? 0),
+    );
+    const state = p.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(3000);
     await state;
     expect(attempts).toBe(3);
   });

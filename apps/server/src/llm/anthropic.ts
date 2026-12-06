@@ -1,16 +1,11 @@
 import { ProviderError, type CompletionRequest, type CompletionResult, type LlmProvider } from './types';
-import { isFastFailNetworkError, isFastFailStatus, isTransientStatus, withRetry } from './retry';
+import { isFastFailNetworkError, isFastFailStatus, isRedirectRejection, isTransientStatus, withRetry } from './retry';
 import type { ProviderConfig } from '../config';
 
 /** stop_reason（Anthropic 词汇）归一为管线判定词汇：max_tokens → length（stitch 回路判定依赖，Card-06）。 */
 function normalizeFinishReason(stopReason: string | null | undefined): string {
   if (stopReason === 'max_tokens') return 'length';
   return stopReason ?? '';
-}
-
-/** redirect:'error' 的 undici 拒绝跟随错误（cause.message='unexpected redirect'，无 cause.code）→ 快速失败。 */
-function isRedirectRejection(e: unknown): boolean {
-  return (e as { cause?: { message?: unknown } } | null | undefined)?.cause?.message === 'unexpected redirect';
 }
 
 /** Strata 直连（Anthropic Messages 协议，DEC-2026-1111-03）。 */
