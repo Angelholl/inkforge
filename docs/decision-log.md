@@ -1390,3 +1390,23 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **owner 状态与阻塞：** owner 静默（H1/D-6/三门/「下一步」均未答，AskUserQuestion 两次未答）。批 2 执行**阻塞待 owner H1（config.json 处置）+ D-6（搬迁范围）**——owner 独占（规则变更/需求澄清），按 AGENTS.md 不代决；H1 是 HIGH_RISK 安全缺口，owner「安全性更重要」裁决要求处置完成才发版。技术地基已备（D-1/D-4 已裁、koffi 勘误实证），owner 裁后 → planner 修计划（R1-R10 + H1 处置卡 + D-6 范围）→ 开工。
 
 **评议状态：** decision-critic H1/H2 [HIGH_RISK_OBJECTION] 均采纳（H1 处置=owner 独占登记挂起不代裁；H2 alt-1 解主模型亲持）。主模型权限内无未决 HIGH_RISK。三门（push/发版/最终验收放行）维持 owner 待决，本会话未执行任何门控动作。S4+接档 commits + 本 DEC 积存待 push。
+
+## DEC-2026-1207-02 owner 批 1 裁决：H1=a 迁移后擦 key + D-6=i 壳侧指针；批 2 处置（三门挂起/EOF 亲持）；D-1/D-4 升 critic 复审（2026-12-07）
+
+**背景：** 主模型按 owner「所有待裁和需要重新裁决的都推我」令，全量呈报待裁/复裁项（批 1：H1/D-6/D-1/D-4；批 2：三门/EOF）。owner 裁批 1；批 2 三门未答→维持挂起；EOF 推主模型亲持；D-1/D-4 owner 令升 critic 复审。
+
+**owner 裁决（批 1·owner 独占域）：**
+
+1. **H1 = a 迁移后擦 key 字段**（规则变更域）：owner 授权规则变更——「config.json 只读」不变量（DEC-2026-1206-01 附加条件①）开**例外**：providers.json 经 DPAPI 加密迁移后，擦除 config.json/inkforge.env 中 STRATA_API_KEY/INKFORGE_CLOUD_API_KEY 等 key 字段，消除明文残留（同 key 不再明文暴露于同目录）。选项 b（维持只读+UI 告警）/c（接受残留，与「安全性更重要」相悖）驳回。**[DEPENDENCY-IMPACT]**：处置后另启「config.json 只读」不变量复议（本例外系批 2 迁移一次性裁决，不变量是否泛化待复议）。
+
+2. **D-6 = i 壳侧 DATA_ROOT 指针**（需求澄清域）：owner 确认「数据/exe 分离」是真实部署场景——需 **Task-04 壳卡**：壳侧读 DATA_ROOT_REDIRECT 指针（或等价机制），数据与 exe 分离（exe 升级/重装不动数据）。选项 ii（整体搬安装目录、零代码+文档）驳回。DPAPI 绑用户 SID+机器+entropy 不绑路径，换目录后密文仍可解（与 DEC-2026-1206-04「换目录可搬迁、跨机不保证」一致）。
+
+**D-1/D-4 升 critic 复审（owner 令）：** owner 选「加派 critic 复审再裁」——已派 decision-critic 独立复审（D-1=koffi FFI 直调 DPAPI；D-4=dpapi:v1: 前缀自描述/不 bump schemaVersion）。critic 结论回后主模型重裁 + 补记本 DEC。（critic 在飞。）
+
+**批 2 处置：**
+- **三门（push/发版/最终验收放行）：owner 静默，维持挂起**——owner 独占，按纪律不重复呈报、owner 未答前不执行任何门控动作。S4+接档 commits + DEC 仍积存未推。
+- **EOF 截断处置：推主模型亲持**——主模型裁=**禁静默截断**；clean EOF 无 [DONE]/message_stop 时标 finishReason='eof_truncated'，管线视该结果为不完整（重试/告警，不得当完整章入库）；双协议统一（anthropic 同款缺口）。落地=独立 backlog 卡（流区敏感码：双协议+管线消费端+红绿测试，批 2 后从容做、不抢跑）。
+
+**下一步：** critic 回 → 主模型重裁 D-1/D-4（补记本 DEC）→ planner 修批 2 计划（并入 H1=a 处置卡 + D-6=i Task-04 壳卡 + R1-R10 + D-1/D-4 终版）→ 批 2 执行。
+
+**评议状态：** decision-critic 复审 D-1/D-4 中（在飞）。主模型权限内无未决 HIGH_RISK（H1 规则变更 owner 授权、D-6 需求 owner 确认、EOF 亲持系健壮性增量）。三门维持 owner 待决，未执行任何门控动作。
