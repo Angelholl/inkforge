@@ -6,7 +6,7 @@ import { configFilePath, readSettingsFile } from '../settings';
 import type { ProviderConfig, RoleName } from '../config';
 import { getPreset } from './presets';
 import type { LlmProtocol, ProfileCapabilityOverride } from './presets';
-import { decryptKey, isEncryptedKeyRef } from './dpapi';
+import { decryptKey, encryptKey, isEncryptedKeyRef } from './dpapi';
 
 /** profile 条目：内存态 keyRef 恒=明文（B2-02a I/O 边界解密收敛）；磁盘态可为 dpapi:v1: 自描述密文引用（DEC-2026-1206-03 预留槽落地）。 */
 export interface LlmProfile {
@@ -216,11 +216,65 @@ export function loadHotReload(current: ProvidersFile, p: string = providersFileP
   return { file: read, changed: true };
 }
 
-/** 原子写入：先写 <p>.tmp 再 rename（settings.ts:45-50 同手法，同步无 await）。失败抛出（调用方决定兜底）。 */
-export function writeProvidersFileAtomic(f: ProvidersFile, p: string = providersFilePath()): void {
+/**
+ * 原子写入（B2-02b 四分支+R5）：先写 <p>.tmp 再 rename（settings.ts:45-50 同手法，同步无 await）。失败抛出（调用方决定兜底）。
+ * keyRef 落盘四分支（计划 §4.4，DEC-2026-1207-02）：
+ * ① diskKeyRefs[id] 存在且 ok 且内存 keyRef===plain → 写磁盘原串逐字节（未解密密文不动）；
+ * ② diskKeyRefs[id] 存在且 !ok 且内存 keyRef==='' → 写磁盘原串（不可解密密文上清除=无操作）；
+ * ③ diskKeyRefs[id] 存在且内存 keyRef≠plain → 真换：非空→encryptKey(新值)、''→落空；
+ * ④ 无 diskKeyRefs[id]（新建/迁移构造/无参调用）→ 非空且非前缀→加密、已带前缀→原样贯穿（幂等守卫防双重加密）、空→落空。
+ * diskKeyRefs 为第三参：既有传 p 的调用方（rewrite-fulltext/hot-switch/run-notice 测试）零破坏。
+ * R5 写后复核（计划 §4.5）：仅当本次真发生加密时，写 tmp 后重解析 tmp，对前缀值解密比对期望明文；
+ * 任一不符→删 tmp+throw（rename 未发生，原文件字节无损）；throw 消息零 key 子串。
+ */
+export function writeProvidersFileAtomic(
+  f: ProvidersFile,
+  p: string = providersFilePath(),
+  diskKeyRefs?: Record<string, DiskKeyRefState>,
+): void {
+  const encryptedIds = new Set<string>();
+  const profiles = f.profiles.map((pr) => {
+    const { keyRef: mem } = pr;
+    const st = diskKeyRefs?.[pr.id];
+    if (!st) {
+      if (mem === '' || isEncryptedKeyRef(mem)) return pr; // ④ 空照旧 / 已前缀原样贯穿（幂等守卫）
+      encryptedIds.add(pr.id);
+      return { ...pr, keyRef: encryptKey(mem) }; // ④ 明文加密
+    }
+    if (st.ok && mem === st.plain) return { ...pr, keyRef: st.disk }; // ① 磁盘原串逐字节（原串贯穿，非重加密）
+    if (!st.ok && mem === '') return { ...pr, keyRef: st.disk }; // ② 不可解密密文上清除=无操作（原串留盘）
+    if (mem === '') return { ...pr, keyRef: '' }; // ③b 真清
+    encryptedIds.add(pr.id);
+    return { ...pr, keyRef: encryptKey(mem) }; // ③a 真换
+  });
+  const payload: ProvidersFile = { ...f, profiles };
+
   fs.mkdirSync(path.dirname(p), { recursive: true });
   const tmp = `${p}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(f, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+
+  // R5：复核仅当本次发生加密（全贯穿/全空文件跳过）
+  if (encryptedIds.size > 0) {
+    let reparsed: { profiles?: { id?: string; keyRef?: string }[] };
+    try {
+      reparsed = JSON.parse(fs.readFileSync(tmp, 'utf8'));
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw new Error(`R5 写后复核失败：tmp 重解析异常（${e instanceof Error ? e.message : String(e)}），原文件未动`);
+    }
+    for (const pr of reparsed.profiles ?? []) {
+      const { id, keyRef: written } = pr;
+      if (!id || !encryptedIds.has(id)) continue;
+      const expected = f.profiles.find((x) => x.id === id);
+      const { keyRef: plain } = expected ?? { keyRef: '' };
+      const dec = decryptKey(written ?? '');
+      if (!expected || !dec.ok || dec.plain !== plain) {
+        fs.rmSync(tmp, { force: true });
+        throw new Error(`R5 写后复核失败：密文复核不符（profile ${id}），原文件未动`);
+      }
+    }
+  }
+
   fs.renameSync(tmp, p);
 }
 
@@ -262,20 +316,23 @@ export function validateRuntimeUniqueness(file: ProvidersFile): string | null {
 
 /**
  * providers.json 读改写闭环（同步无 await——读改写之间不 await，沿 settings PUT 同步手法）：
- * read → mut → validateProvidersFile + validateRuntimeUniqueness → bump configVersion+1 → writeProvidersFileAtomic。
+ * Detailed 三态读 → applyKeyState（内存明文+diskKeyRefs 对照，D-4-B）→ mut → validateProvidersFile + validateRuntimeUniqueness →
+ * bump configVersion+1 → writeProvidersFileAtomic（携带 diskKeyRefs 走四分支落盘）。
  * mut 返回 string=调用方语义错误（端点自行定状态码）；任一校验失败返回错误串（端点回 400）。
+ * R5/encryptKey throw → catch 返回错误串（tmp 已删、rename 未发生，原文件字节无损）。
  */
 export function mutateProvidersFile(mut: (f: ProvidersFile) => ProvidersFile | string): ProvidersFile | string {
-  const current = readProvidersFile();
-  if (!current) return 'providers.json 缺失或结构不合法，无法写入';
-  const next = mut(current);
+  const detailed = readProvidersFileDetailed();
+  if (detailed.kind !== 'ok') return 'providers.json 缺失或结构不合法，无法写入';
+  const { file, diskKeyRefs } = applyKeyState(detailed.file);
+  const next = mut(file);
   if (typeof next === 'string') return next;
   try {
     const valid = validateProvidersFile(next);
     const q3 = validateRuntimeUniqueness(valid);
     if (q3) return q3;
     const bumped: ProvidersFile = { ...valid, configVersion: valid.configVersion + 1 };
-    writeProvidersFileAtomic(bumped);
+    writeProvidersFileAtomic(bumped, providersFilePath(), diskKeyRefs);
     return bumped;
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
@@ -287,6 +344,8 @@ export interface MigrationOutcome {
   migrated: boolean;
   placeholderSkipped: boolean;
   writeError?: string;
+  /** D-4-A（B2-02b）：invalid 文件已改名留证（providers.json.corrupted-<epochMs>），本次以空文件内存态启动。 */
+  corruptedRenamed?: boolean;
 }
 
 /** 占位判定（main.rs:25-28 不得迁成可用 profile）：安装器占位值不产 profile。 */
@@ -334,22 +393,66 @@ function buildMigrationFile(merged: Record<string, string | undefined>): { file:
 
 /**
  * 旧配置（env STRATA_* + config.json）→ providers.json 一次性迁移。
- * 幂等=presence check：文件已在（可读可校验）→ 直接读返回 migrated=false。
+ * D-4-A（B2-02b）三态：ok（文件在且合法）→ 直接返回 migrated=false（幂等 presence check）；
+ * missing（ENOENT）→ 照旧迁移（无参写=全明文加密+R5，改法 6：迁移落盘全前缀）；
+ * invalid（文件在但坏/读失败）→ 不覆写：console.error 留痕 + 改名 providers.json.corrupted-<epochMs> 留证 →
+ *   改名成功 → corruptedRenamed:true + 空文件内存态；改名失败（仍被占用）→ 不改名不写、内存态启动+留痕。
  * 写失败（目标不可写）：writeError 记录、返回内存态 file，不抛不阻断启动（console.error 留痕）。
  */
 export function migrateLegacyToProviders(env: NodeJS.ProcessEnv, settingsReader?: () => Record<string, string>): MigrationOutcome {
-  const existing = readProvidersFile();
-  if (existing) return { file: existing, migrated: false, placeholderSkipped: false };
+  const detailed = readProvidersFileDetailed();
+  // ok 分支经 applyKeyState：返回内存明文态（与旧 readProvidersFile 契约一致，config 投影拿明文 apiKey）
+  if (detailed.kind === 'ok') return { file: applyKeyState(detailed.file).file, migrated: false, placeholderSkipped: false };
+  if (detailed.kind === 'invalid') {
+    // D-4-A：损坏/截断/共享冲突文件不覆写——改名留证，空配置内存态启动（loadHotReload 永不改名不写，零改动）
+    console.error("[providers-file] providers.json 不合法（不覆写，改名留证），本次以空配置内存态启动：", detailed.reason);
+    const p = providersFilePath();
+    try {
+      fs.renameSync(p, `${p}.corrupted-${Date.now()}`);
+      return { file: emptyProvidersFile(), migrated: false, placeholderSkipped: false, corruptedRenamed: true };
+    } catch (e2) {
+      console.error("[providers-file] 损坏文件改名失败（仍被占用？），不改名不写、以内存态启动：", e2 instanceof Error ? e2.message : String(e2));
+      return { file: emptyProvidersFile(), migrated: false, placeholderSkipped: false };
+    }
+  }
+  // missing → 照旧迁移
   const merged: Record<string, string | undefined> = { ...env, ...(settingsReader ? settingsReader() : readSettingsFile()) };
   const { file, placeholderSkipped } = buildMigrationFile(merged);
   const out: MigrationOutcome = { file, migrated: true, placeholderSkipped };
   try {
-    writeProvidersFileAtomic(file);
+    writeProvidersFileAtomic(file); // 无参=全明文加密+R5（改法 6：迁移落盘全前缀）
   } catch (e) {
     out.writeError = e instanceof Error ? e.message : String(e);
-    console.error('[providers-file] providers.json 迁移写入失败，本次以内存态运行（不阻断启动）：', out.writeError);
+    console.error("[providers-file] providers.json 迁移写入失败，本次以内存态运行（不阻断启动）：", out.writeError);
   }
   return out;
+}
+
+/**
+ * R3/R4（B2-02b，计划 §4.6）：service 启动 v1→v2 加密重写（幂等）。
+ * Detailed ok 且存在非前缀非空 keyRef → 已前缀与空值给 diskKeyRefs 走分支①贯穿、明文走分支④加密+R5 复核；
+ * 全部已前缀/全空 → no-op（文件字节零变化）；missing/invalid → 不动（迁移与留证归 migrate）；
+ * 失败（DPAPI 不可达/R5 不符）→ console.warn 留痕、文件不动、下次启动重试。
+ * 挂载点：仅 index.ts main() 内 loadConfig 之后调用（service 路径）；worker/main.ts 不挂、零触碰。
+ */
+export function rewriteProvidersEncryptionAtStartup(): void {
+  const detailed = readProvidersFileDetailed();
+  if (detailed.kind !== 'ok') return;
+  const needsRewrite = detailed.file.profiles.some((pr) => {
+    const { keyRef } = pr;
+    return keyRef !== '' && !isEncryptedKeyRef(keyRef);
+  });
+  if (!needsRewrite) return; // 幂等：全已前缀/全空 → 零字节变化
+  const diskKeyRefs: Record<string, DiskKeyRefState> = {};
+  for (const pr of detailed.file.profiles) {
+    const { keyRef } = pr;
+    if (keyRef === '' || isEncryptedKeyRef(keyRef)) diskKeyRefs[pr.id] = { disk: keyRef, plain: keyRef, ok: true };
+  }
+  try {
+    writeProvidersFileAtomic(detailed.file, providersFilePath(), diskKeyRefs);
+  } catch (e) {
+    console.warn('[providers-file] 启动加密重写失败（文件未动，下次启动重试）：', e instanceof Error ? e.message : String(e));
+  }
 }
 
 const ROLE_NAMES: readonly RoleName[] = ['planner', 'drafter', 'qc', 'rewriter', 'summarizer', 'refiner'];

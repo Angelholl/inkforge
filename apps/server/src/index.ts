@@ -7,6 +7,7 @@ import { acquireLock, SingleInstanceError } from './singleinstance';
 import { spawnWorkerSupervisor, isRunEvent, type SupervisorHandle } from './worker/supervisor';
 import { createDefaultMockProvider } from './llm/mock';
 import { createAnthropicProvider } from './llm/anthropic';
+import * as providersFile from './llm/providers-file';
 
 const WORKER_ENTRY = process.env.INKFORGE_WORKER_ENTRY ?? path.join(path.dirname(fileURLToPath(import.meta.url)), 'worker/main.ts');
 
@@ -16,6 +17,8 @@ let lock: { release(): void } | null = null;
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env); // 缺值不再抛错：零 profile 可启动（providers.json 迁移/兜底，见 llm/providers-file.ts）
+  // R3/R4：service 启动 v1→v2 加密重写（幂等；全已前缀零字节变化；worker 不挂；H1 清除门归 Task-05）
+  providersFile.rewriteProvidersEncryptionAtStartup();
   try {
     lock = acquireLock(config.dataDir);
   } catch (e) {

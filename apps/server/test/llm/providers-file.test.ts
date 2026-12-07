@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { injectDpapiFfiForTest, type DpapiFfi } from '../../src/llm/dpapi';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decryptKey, injectDpapiFfiForTest, type DpapiFfi } from '../../src/llm/dpapi';
 import {
   emptyProvidersFile,
   loadHotReload,
@@ -12,6 +12,7 @@ import {
   readProvidersFile,
   readProvidersFileDetailed,
   readProvidersFileWithKeyState,
+  rewriteProvidersEncryptionAtStartup,
   validateProvidersFile,
   writeProvidersFileAtomic,
   ProvidersValidationError,
@@ -311,7 +312,9 @@ describe('providers-file 读路径解密（B2-02a）', () => {
       { id: 'p_b', label: 'B', protocol: 'openai', baseUrl: 'http://127.0.0.1:8/v1', keyRef: diskB, model: 'm-b' },
     );
     f.roles.defaultProfileId = 'p_a';
-    writeProvidersFileAtomic(f);
+    // 主审裁断（B2-02b）：读路径夹具直写磁盘字节——02b 起无参写=全明文加密，公共写器不再是放置明文夹具的通道；
+    // 本夹具语义=精确控制磁盘串（读路径钉测），断言与调用点零改动。
+    fs.writeFileSync(process.env.INKFORGE_PROVIDERS_FILE!, JSON.stringify(f, null, 2));
     return f;
   }
 
@@ -492,6 +495,400 @@ describe('providers-file 读路径解密（B2-02a）', () => {
       // 同 configVersion → changed=false（零改动预期）
       const out2 = loadHotReload(out.file);
       expect(out2.changed).toBe(false);
+    });
+  });
+});
+
+// —— B2-02b：写路径加密（四分支+R5 写后复核+D-4-A ENOENT-only 迁移+R3/R4 启动重写；卡面=唯一真值源）——
+describe('providers-file 写路径 encryption (B2-02b)', () => {
+  const PREFIX = 'dpapi:v1:';
+  const b64Ref = (content: string): string => PREFIX + Buffer.from(content, 'utf8').toString('base64');
+
+  /** 透明假 FFI（恒等映射）：密文即 base64(明文)——跨平台确定语义，不触真 DPAPI。 */
+  const transparentFfi = (): DpapiFfi => ({
+    protect: (plain) => ({ ok: true, data: plain }),
+    unprotect: (cipher) => ({ ok: true, data: cipher }),
+  });
+
+  /** 临时改写 process.platform（加解密平台门在调用期读取；02a/dpapi.test.ts 同手法）。 */
+  function withPlatform<T>(platform: string, fn: () => T): T {
+    const desc = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true, writable: true });
+    try {
+      return fn();
+    } finally {
+      if (desc) Object.defineProperty(process, 'platform', desc);
+    }
+  }
+
+  /** 绕过写路径的夹具：手写 JSON 精确控制磁盘字节（序列化格式与 writeProvidersFileAtomic 一致）。 */
+  function writeRawFile(file: ProvidersFile): void {
+    fs.writeFileSync(process.env.INKFORGE_PROVIDERS_FILE!, JSON.stringify(file, null, 2));
+  }
+
+  /** 双 profile 夹具：p_a 磁盘密文 / p_b 明文透传；default=p_a；baseUrl 各异避 Q3。 */
+  function rawFileWith(cipherA: string, keyB = 'sk-plain-legacy'): ProvidersFile {
+    const f = emptyProvidersFile();
+    f.profiles.push(
+      { id: 'p_a', label: 'A', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', keyRef: cipherA, model: 'm-a' },
+      { id: 'p_b', label: 'B', protocol: 'openai', baseUrl: 'http://127.0.0.1:8/v1', keyRef: keyB, model: 'm-b' },
+    );
+    f.roles.defaultProfileId = 'p_a';
+    return f;
+  }
+
+  afterEach(() => {
+    injectDpapiFfiForTest(null);
+  });
+
+  it('B2-02b 红例：D-4-B mutate 仅改 label → 磁盘 keyRef 逐字节=原串，全文件行 diff 仅 label+configVersion 两处', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const cipher = b64Ref('sk-test');
+    writeRawFile(rawFileWith(cipher));
+    const rawBefore = fs.readFileSync(p, 'utf8');
+
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const out = mutateProvidersFile((f) => ({
+        ...f,
+        profiles: f.profiles.map((pr) => ({ ...pr, label: pr.id === 'p_a' ? 'A2' : pr.label })),
+      }));
+      expect(typeof out).not.toBe('string');
+    });
+
+    const rawAfter = fs.readFileSync(p, 'utf8');
+    const after = JSON.parse(rawAfter);
+    // 磁盘 keyRef 逐字节=原串（分支①贯穿）
+    expect(after.profiles[0].keyRef).toBe(cipher);
+    // 全文件行 diff：仅 label 与 configVersion 两行
+    const beforeLines = rawBefore.split('\n');
+    const afterLines = rawAfter.split('\n');
+    expect(afterLines.length).toBe(beforeLines.length);
+    const diffs: string[] = [];
+    for (let i = 0; i < beforeLines.length; i++) {
+      if (beforeLines[i] !== afterLines[i]) diffs.push(`${i}: ${beforeLines[i].trim()} -> ${afterLines[i].trim()}`);
+    }
+    expect(diffs.length).toBe(2);
+    expect(diffs.some((d) => d.includes('configVersion'))).toBe(true);
+    expect(diffs.some((d) => d.includes('label'))).toBe(true);
+  });
+
+  it('B2-02b: 分支② 不可解密密文+内存空 → 原串贯穿（不可解密密文上清除=无操作）', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const foreign = b64Ref('foreign-material');
+    writeRawFile(rawFileWith(foreign));
+    const failFfi = (): DpapiFfi => ({
+      protect: () => ({ ok: false, code: 87 }),
+      unprotect: () => ({ ok: false, code: 13 }),
+    });
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(failFfi);
+      const out = mutateProvidersFile((f) => ({
+        ...f,
+        profiles: f.profiles.map((pr) => ({ ...pr, label: pr.id === 'p_a' ? 'A2' : pr.label })),
+      }));
+      expect(typeof out).not.toBe('string');
+      // D-5 降级：内存 keyRef=''（不可解密），落盘原串照旧
+      expect((out as ProvidersFile).profiles[0].keyRef).toBe('');
+    });
+    const after = JSON.parse(fs.readFileSync(p, 'utf8'));
+    expect(after.profiles[0].keyRef).toBe(foreign); // 分支②：原串贯穿逐字节
+    expect(after.profiles[1].keyRef).toBe('sk-plain-legacy');
+    expect(after.profiles[0].label).toBe('A2');
+    expect(after.configVersion).toBe(2);
+  });
+
+  it('B2-02b: 分支③a 真换 → 新密文可解负新值（≠原密文）；明文 profile 原串贯穿', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const oldCipher = b64Ref('sk-old');
+    writeRawFile(rawFileWith(oldCipher));
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const out = mutateProvidersFile((f) => ({
+        ...f,
+        profiles: f.profiles.map((pr) => (pr.id === 'p_a' ? { ...pr, keyRef: 'sk-new' } : pr)),
+      }));
+      expect(typeof out).not.toBe('string');
+    });
+    const after = JSON.parse(fs.readFileSync(p, 'utf8'));
+    // ③a 真换：新密文 ≠ 原密文，可解出新值
+    expect(after.profiles[0].keyRef).not.toBe(oldCipher);
+    expect(after.profiles[0].keyRef.startsWith(PREFIX)).toBe(true);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const dec = decryptKey(after.profiles[0].keyRef);
+      expect(dec.ok).toBe(true);
+      if (dec.ok) expect(dec.plain).toBe('sk-new');
+    });
+    // ① 明文 profile 原串贯穿（逐字节不变）
+    expect(after.profiles[1].keyRef).toBe('sk-plain-legacy');
+  });
+
+  it('B2-02b: 分支③b 真清 → 落盘空串', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    writeRawFile(rawFileWith(b64Ref('sk-old')));
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const out = mutateProvidersFile((f) => ({
+        ...f,
+        profiles: f.profiles.map((pr) => (pr.id === 'p_a' ? { ...pr, keyRef: '' } : pr)),
+      }));
+      expect(typeof out).not.toBe('string');
+      expect((out as ProvidersFile).profiles[0].keyRef).toBe('');
+    });
+    const after = JSON.parse(fs.readFileSync(p, 'utf8'));
+    expect(after.profiles[0].keyRef).toBe(''); // ③b：真清落空（''=「未配置 key」合法语义）
+  });
+
+  it('B2-02b: 分支④ 无参写——明文加密/空照旧/已前缀原样贯穿（幂等守卫防双重加密）', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const f = emptyProvidersFile();
+    f.profiles.push(
+      { id: 'p_new', label: 'N', protocol: 'openai', baseUrl: 'http://127.0.0.1:6/v1', keyRef: 'sk-plain-new', model: 'm-n' },
+      { id: 'p_blank', label: 'E', protocol: 'openai', baseUrl: 'http://127.0.0.1:5/v1', keyRef: '', model: 'm-e' },
+      { id: 'p_pref', label: 'P', protocol: 'openai', baseUrl: 'http://127.0.0.1:4/v1', keyRef: b64Ref('sk-prefixed'), model: 'm-p' },
+    );
+    f.roles.defaultProfileId = 'p_new';
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      writeProvidersFileAtomic(f); // 无 diskKeyRefs = 分支④（新建/迁移构造语义）
+    });
+    const raw = fs.readFileSync(p, 'utf8');
+    const after = JSON.parse(raw);
+    expect(after.profiles[0].keyRef.startsWith(PREFIX)).toBe(true); // 明文 → 加密
+    expect(after.profiles[1].keyRef).toBe(''); // 空 → 空
+    expect(after.profiles[2].keyRef).toBe(b64Ref('sk-prefixed')); // 已前缀 → 原样贯穿（不双重加密）
+    // 禁明文导出通道：全文零明文 key 子串
+    expect(raw).not.toContain('sk-plain-new');
+    // 往返：读路径解密回明文
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const rd = readProvidersFile()!;
+      expect(rd.profiles[0].keyRef).toBe('sk-plain-new');
+      expect(rd.profiles[1].keyRef).toBe('');
+      expect(rd.profiles[2].keyRef).toBe('sk-prefixed');
+    });
+  });
+
+  it('B2-02b: R5 坏密文中止——throw+tmp 删除+原文件字节不变+消息零 key 子串；mutate 返回错误串', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    writeRawFile(rawFileWith(b64Ref('sk-old')));
+    const diskBefore = fs.readFileSync(p, 'utf8');
+    // trapFfi：读路径可解（只认 sk-old），加密产物必复核失败（protect  prepend TRAP 垃圾头）
+    const trapFfi = (): DpapiFfi => ({
+      protect: (plain) => ({ ok: true, data: Buffer.concat([Buffer.from('TRAP'), plain]) }),
+      unprotect: (data) => (data.equals(Buffer.from('sk-old')) ? { ok: true, data } : { ok: false, code: 13 }),
+    });
+    // 直写：加密「成功」但 R5 复核不符 → throw + tmp 删除 + 原文件字节无损
+    const next = emptyProvidersFile();
+    next.profiles.push({ id: 'p_x', label: 'X', protocol: 'openai', baseUrl: 'http://127.0.0.1:3/v1', keyRef: 'sk-rotated', model: 'm-x' });
+    next.roles.defaultProfileId = 'p_x';
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(trapFfi);
+      let msg = '';
+      try {
+        writeProvidersFileAtomic(next);
+      } catch (e) {
+        msg = e instanceof Error ? e.message : String(e);
+      }
+      expect(msg).toContain('R5 写后复核失败');
+      expect(msg).not.toContain('sk-rotated'); // 零 key 子串
+      expect(fs.existsSync(`${p}.tmp`)).toBe(false);
+    });
+    expect(fs.readFileSync(p, 'utf8')).toBe(diskBefore);
+    // mutate 语义：返回错误串（端点 400 语义既有），原文件字节不变
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(trapFfi);
+      const out = mutateProvidersFile((f) => ({
+        ...f,
+        profiles: f.profiles.map((pr) => (pr.id === 'p_a' ? { ...pr, keyRef: 'sk-rotated' } : pr)),
+      }));
+      expect(typeof out).toBe('string');
+      expect(out as string).toContain('R5 写后复核失败');
+      expect(fs.existsSync(`${p}.tmp`)).toBe(false);
+    });
+    expect(fs.readFileSync(p, 'utf8')).toBe(diskBefore);
+  });
+
+  it('B2-02b: D-4-A invalid 手写坏 JSON → 改名留证不覆写，内存空文件态', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const bad = '{"schemaVersion": 1, "profiles": [truncated';
+    fs.writeFileSync(p, bad);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // env 有值：若 invalid 被误走迁移路径会产出 profile → 断言 catches
+      const out = migrateLegacyToProviders({ STRATA_BASE_URL: 'http://env:1/v1', STRATA_API_KEY: 'env-k', STRATA_MODEL: 'env-m' });
+      expect(out.migrated).toBe(false);
+      expect(out.corruptedRenamed).toBe(true);
+      expect(out.writeError).toBeUndefined();
+      expect(out.file).toEqual(emptyProvidersFile()); // 内存空文件态（env 有值也不迁移）
+      expect(fs.existsSync(p)).toBe(false); // 不覆写
+      const names = fs.readdirSync(tmpDir).filter((n) => n.startsWith('providers.json.corrupted-'));
+      expect(names).toHaveLength(1);
+      expect(names[0]).toMatch(/^providers\.json\.corrupted-\d+$/);
+      expect(fs.readFileSync(path.join(tmpDir, names[0]), 'utf8')).toBe(bad); // 留证字节一致
+      expect(errSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('B2-02b: D-4-A 改名失败（仍被占用）→ 不改名不写、内存态启动+留痕', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const bad = '{bad';
+    fs.writeFileSync(p, bad);
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('EPERM: file in use'), { code: 'EPERM' });
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const out = migrateLegacyToProviders({});
+      expect(out.migrated).toBe(false);
+      expect(out.corruptedRenamed).toBeUndefined(); // 改名未遂
+      expect(out.file).toEqual(emptyProvidersFile());
+      expect(fs.readFileSync(p, 'utf8')).toBe(bad); // 原文件未动（不改名不写）
+      expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('providers.json.corrupted-'))).toHaveLength(0);
+      expect(errSpy).toHaveBeenCalledTimes(2); // invalid 留痕 + 改名失败留痕
+    } finally {
+      renameSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it('B2-02b: D-4-A 非 ENOENT 读失败（EACCES）→ 不写盘：不覆写不迁移，内存态启动', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const good = JSON.stringify(emptyProvidersFile(), null, 2);
+    fs.writeFileSync(p, good);
+    const realRead = fs.readFileSync;
+    const readSpy = vi.spyOn(fs, 'readFileSync').mockImplementation(
+      ((target: unknown, ...rest: unknown[]) => {
+        if (String(target) === p) {
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        }
+        return (realRead as unknown as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as unknown as typeof fs.readFileSync,
+    );
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('EBUSY: still occupied'), { code: 'EBUSY' });
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // env 有值：若 EACCES 被误当 missing 会触发迁移（migrated=true）→ 断言 catches
+      const out = migrateLegacyToProviders({ STRATA_BASE_URL: 'http://env:1/v1', STRATA_API_KEY: 'env-k', STRATA_MODEL: 'env-m' });
+      expect(out.migrated).toBe(false);
+      expect(out.corruptedRenamed).toBeUndefined();
+      expect(out.file).toEqual(emptyProvidersFile());
+      readSpy.mockRestore();
+      renameSpy.mockRestore();
+      expect(fs.readFileSync(p, 'utf8')).toBe(good); // 原文件未动：不覆写不迁移不改名
+      expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('providers.json.corrupted-'))).toHaveLength(0);
+      errSpy.mockRestore();
+    } finally {
+      readSpy.mockRestore();
+      renameSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  });
+
+  it('B2-02b: R3 启动重写——v1 明文 → 全前缀+重跑字节零变化+missing/invalid no-op', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const f = emptyProvidersFile();
+    f.profiles.push(
+      { id: 'p_v1', label: 'V1', protocol: 'openai', baseUrl: 'http://127.0.0.1:3/v1', keyRef: 'sk-legacy-plain', model: 'm-v1' },
+      { id: 'p_blank', label: 'BL', protocol: 'openai', baseUrl: 'http://127.0.0.1:2/v1', keyRef: '', model: 'm-bl' },
+    );
+    f.roles.defaultProfileId = 'p_v1';
+    writeRawFile(f);
+    expect(fs.readFileSync(p, 'utf8')).toContain('sk-legacy-plain');
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      rewriteProvidersEncryptionAtStartup();
+    });
+    const bytesV2 = fs.readFileSync(p, 'utf8');
+    expect(bytesV2).not.toContain('sk-legacy-plain'); // 禁明文导出通道
+    const after = JSON.parse(bytesV2);
+    expect(after.profiles[0].keyRef.startsWith(PREFIX)).toBe(true); // 明文 → 加密
+    expect(after.profiles[1].keyRef).toBe(''); // 空照旧
+    expect(after.configVersion).toBe(1); // 重写不 bump 版本（不触发热载）
+    // 往返可解
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const rd = readProvidersFile()!;
+      expect(rd.profiles[0].keyRef).toBe('sk-legacy-plain');
+    });
+    // 重跑幂等：文件字节零变化
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      rewriteProvidersEncryptionAtStartup();
+    });
+    expect(fs.readFileSync(p, 'utf8')).toBe(bytesV2);
+    // missing → no-op 不建文件（迁移归 migrate）
+    fs.unlinkSync(p);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      rewriteProvidersEncryptionAtStartup();
+    });
+    expect(fs.existsSync(p)).toBe(false);
+    // invalid → 不动不改名（留证归 migrate）
+    fs.writeFileSync(p, '{bad');
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      rewriteProvidersEncryptionAtStartup();
+    });
+    expect(fs.readFileSync(p, 'utf8')).toBe('{bad');
+    expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('providers.json.corrupted-'))).toHaveLength(0);
+  });
+
+  it('B2-02b: R3 启动重写失败——warn 留痕文件不动、无 tmp 残留', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const f = emptyProvidersFile();
+    f.profiles.push({ id: 'p_v1', label: 'V1', protocol: 'openai', baseUrl: 'http://127.0.0.1:3/v1', keyRef: 'sk-legacy-plain', model: 'm-v1' });
+    f.roles.defaultProfileId = 'p_v1';
+    writeRawFile(f);
+    const bytesBefore = fs.readFileSync(p, 'utf8');
+    const failFfi = (): DpapiFfi => ({
+      protect: () => ({ ok: false, code: 87 }),
+      unprotect: () => ({ ok: false, code: 87 }),
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      withPlatform('win32', () => {
+        injectDpapiFfiForTest(failFfi);
+        rewriteProvidersEncryptionAtStartup(); // encryptKey 硬抛 → rewrite 捕获 → warn
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('启动加密重写失败');
+      expect(fs.readFileSync(p, 'utf8')).toBe(bytesBefore); // 文件不动，下次启动重试
+      expect(fs.existsSync(`${p}.tmp`)).toBe(false); // 无 tmp 残留
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('B2-02b: 迁移落盘全前缀+全文零明文 key 子串+可解往返', () => {
+    writeLegacyConfig(ENV_FULL);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const out = migrateLegacyToProviders({});
+      expect(out.migrated).toBe(true);
+      expect(out.writeError).toBeUndefined();
+      expect(out.file.profiles).toHaveLength(2);
+    });
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const raw = fs.readFileSync(p, 'utf8');
+    const after = JSON.parse(raw);
+    expect(after.profiles).toHaveLength(2);
+    expect(after.profiles[0].keyRef.startsWith(PREFIX)).toBe(true); // 迁移落盘全加密（改法 6）
+    expect(after.profiles[1].keyRef.startsWith(PREFIX)).toBe(true);
+    // 禁明文导出通道：全文零明文 key 子串
+    expect(raw).not.toContain('strata-key');
+    expect(raw).not.toContain('sk-cloud');
+    // 可解往返（读路径回明文）
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const rd = readProvidersFile()!;
+      expect(rd.profiles[0].keyRef).toBe('strata-key');
+      expect(rd.profiles[1].keyRef).toBe('sk-cloud');
     });
   });
 });
