@@ -1410,3 +1410,27 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **下一步：** critic 回 → 主模型重裁 D-1/D-4（补记本 DEC）→ planner 修批 2 计划（并入 H1=a 处置卡 + D-6=i Task-04 壳卡 + R1-R10 + D-1/D-4 终版）→ 批 2 执行。
 
 **评议状态：** decision-critic 复审 D-1/D-4 中（在飞）。主模型权限内无未决 HIGH_RISK（H1 规则变更 owner 授权、D-6 需求 owner 确认、EOF 亲持系健壮性增量）。三门维持 owner 待决，未执行任何门控动作。
+
+**[补记 2026-12-07 · critic 复审回 + 主模型重裁 + owner 批 2 裁决]**
+
+**owner 批 2 裁决（AskUserQuestion 回传）：**
+- **三门 = 三门全缓**：不执行 push/发版/最终验收放行；S4+接档 commits 仍积存未推。（与上文「维持挂起」一致——owner 确认缓行，未执行任何门控动作。）
+- **EOF = 宽标 finishReason**：确认主模型亲持之宽标方案（无 [DONE] → finishReason='eof_truncated' + 管线视该结果不完整、重试/告警不当完整章入库）；落独立 backlog 卡。
+
+**decision-critic 复审回（自动后台任务事件，非 owner 输入；主模型据技术 merit 回应）：**
+- **D-1 koffi FFI：选型认可**（四依据核实 + critic 独立仓外实证：加解密往返成功 / 跨进程 service 写→worker 读解密成功 / PowerShell 逃生门同熵双向可解）。但提 **[HIGH_RISK_OBJECTION] 对验收标准**：实证发现往返测试抓不住的坏密文写法——`Buffer.from(koffi.view())`（零拷贝视图）后 `LocalFree` → use-after-free，2000 次中 1776 次字节被改写（仅 4 次解密失败，落盘间歇性坏密文）；正确写法 `Buffer.from(koffi.decode())`。增量：漏 LocalFree 每次泄漏 ~364B（长驻 service 线性增长，2 万次 +7.1MB）；错误码错熵/无熵/截断/翻转/垃圾 blob 全为 13、`koffi.errno()` 恒 0 不可用（须显式 GetLastError）；Win32 BOOL 4 字节而 koffi bool 1 字节（应声明 int）；crypt32.dll 不在 KnownDLLs（按名加载先搜 node 目录，应 System32 绝对路径加固）；CI windows-latest 有真 DPAPI 但 win32 不可用应硬失败非 skip。
+- **D-4 alt-1：方向成立但需修改**。H2 触发器封死（代码核到：providers-file.ts:60-68 literal(1)+keyRef:z.string() 过校验、:263-264 presence check、config.ts:250-252 不进迁移瞬间）。但**「销毁根因消除」不准确**——alt-1 只消除 H2 触发器，根因「读不出即视为缺失即迁移覆写」（config.ts:251→providers-file.ts:263-269）原样留在新代码。提 **[HIGH_RISK_OBJECTION]** 要三处必改。另 [MATERIAL_CONFLICT]：计划草稿 :109-114/:227/:322/:350 仍写 schemaVersion 2 / 恒写 v2，与 DEC-01 alt-1 矛盾，派卡前必改。
+
+**主模型重裁（critic 六项，全采纳——实证扎实、技术上成立）：**
+1. **D-1 四条验收 + stage 断言 → 采纳**：Task-01 验收加 ①零拷贝视图扰动比对（加密后跑多次加解密扰动内存再比对解密，抓 use-after-free）②出参钉测（koffi.decode 非 view、规约禁用 view）③LocalFree 泄漏压测（≥10⁴ 次 PrivateUsage 入平台期）④原生崩溃面模糊测试（≥10⁵ 随机 blob）⑤stage 产物断言含 @koromix/koffi-win32-x64 的 koffi.node。
+2. **D-4-A 只有 ENOENT 才迁移 → 采纳**：文件存在但非法（手改坏/截断/瞬时共享冲突 :104-107）→ 不覆写、改名留证后照常启动。关键性：H1=a 擦 config.json/env key 后，覆写非法 providers.json = 覆写唯一密文且无明文兜底 = 不可逆丢失。worker 经同一函数（main.ts:60），改一处两进程受益。
+3. **D-4-B 磁盘原串贯穿读写 → 采纳**：同一明文两次加密产物不同（实测），「重复读写无漂移」自相矛盾；解密失败 profile 内存空串，用户改标签/角色绑定即把磁盘密文写成空串。改：仅用户真换/清 key 时该 profile 磁盘串才变，其余原样；不可解密密文上清除 = 无操作。
+4. **D-4-C H1=a 擦除前置条件 → 采纳**：擦除条件须「密文在当前环境已验证可解」非「文件有 dpapi: 前缀」。反例：数据根整目录拷到新机（D-6=i 后更常见）→ 密文不可解但拷来的 config.json 明文 key 仍有效 → 「有前缀就擦」擦掉唯一可用 key。改：读回 providers.json、所有非空 keyRef 带前缀且本进程全部解密成功才擦；任一不满足不擦 + 留痕。次序 = 加密→写后复核→读回确认→再擦。（系 H1 处置卡前置条件提醒，非对 owner H1=a 裁决本身异议。）
+5. **「销毁根因消除」→「H2 触发器消除，根因由 D-4-A 另行封堵」→ 采纳**（DEC-2026-1207-01 措辞更正）。
+6. **H1=a [DEPENDENCY-IMPACT] 纳入「config.json 只读」复议 → 采纳**（DEC-2026-1207-02 已标；critic 强化：使「旧 config.json 明文源长期保留」前提失效，影响 DEC-2026-1206-01 条件①+回滚清单④安全论证）。
+
+**终版：** D-1 = koffi FFI（选型不变）+ Task-01 验收扩写（四条 + stage 断言）；D-4 = 前缀自描述/不 bump schemaVersion（方向不变）+ A/B/C 三改写入 Task-02 + H1 处置卡。
+
+**计划修订含义（planner 必并入）：** H1=a 处置卡（含 D-4-C 擦除前置）+ D-6=i Task-04 壳卡 + D-1 验收条件 + D-4 A/B/C + R1-R10 + [MATERIAL_CONFLICT] 修正（计划草稿 schemaVersion 2 旧稿）。
+
+**评议状态（更新）：** decision-critic 两项 [HIGH_RISK_OBJECTION]（D-1 验收标准 / D-4 不可逆迁移）均**采纳**；critic 返回系自动后台任务、非 owner 输入，主模型据技术 merit 重裁。主模型权限内无未决 HIGH_RISK。三门 = owner 裁缓，未执行任何门控动作。
