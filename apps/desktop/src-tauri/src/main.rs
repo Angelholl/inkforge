@@ -75,11 +75,22 @@ fn spawn_service(app: &tauri::AppHandle) -> Option<Child> {
     let res = app.path().resource_dir().ok()?;
     let legacy_dir = app.path().app_config_dir().ok()?;
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()))?;
-    // DEC-2026-1123-01（owner 拍板）：数据根=安装目录\data\ 扁平放置；一次性迁移旧 %APPDATA%；不可写回退并落日志
-    let (cfg_root, notes) = dataroot::choose_data_root(&exe_dir, &legacy_dir);
-    for n in &notes {
-      dataroot::log_line(&cfg_root, n);
-    }
+    // DEC-2026-1123-01（owner 拍板）：数据根=安装目录\data\ 扁平放置；一次性迁移旧 %APPDATA%；不可写回退并落日志。
+    // 卡 B2-04（DEC-2026-1207-02 D-6=i，裁断点 1=严档）：DATA_ROOT_REDIRECT 指针解析 Err → fail-stop 拒启——
+    // log_line 留痕（无控制台壳唯一可观测通道，尽力落 exe_dir\data）→ 壳不 spawn service → exit 非零（R9/R10 不静默换根）。
+    let cfg_root = match dataroot::choose_data_root(&exe_dir, &legacy_dir) {
+      Ok((root, notes)) => {
+        for n in &notes {
+          dataroot::log_line(&root, n);
+        }
+        root
+      }
+      Err(reason) => {
+        dataroot::failstop_log(&exe_dir, &reason);
+        // MessageBox 弹窗=不做清单（§12.9），不做；windows_subsystem=windows 下用户可见=应用未启动+log 可查
+        std::process::exit(1);
+      }
+    };
     let env_file = cfg_root.join("inkforge.env");
     if !env_file.exists() {
       let _ = std::fs::create_dir_all(&cfg_root);
@@ -95,6 +106,8 @@ fn spawn_service(app: &tauri::AppHandle) -> Option<Child> {
       .env("INKFORGE_WEB_DIST", res.join("resources").join("web").join("dist").display().to_string())
       .env("INKFORGE_CLIQUES_PATH", server_root.join("config").join("quality").join("cliches.default.txt").display().to_string())
       .env("INKFORGE_LANDING_WORDS_PATH", server_root.join("config").join("quality").join("landing-words.default.txt").display().to_string())
+      // env 注入链零改动钉（卡 B2-04）：cfg_root=choose_data_root 返回根，返回根即全链根——
+      // 下列三 env（LANDING_WORDS_USER_PATH/DATA_DIR/CONFIG_FILE）同根，指针采纳/回退不破此链（测试 redirect_root_three_envs_same_root 断言）。
       .env("INKFORGE_LANDING_WORDS_USER_PATH", cfg_root.join("landing-words.txt").display().to_string())
       .env("INKFORGE_DATA_DIR", cfg_root.display().to_string())
       .env("INKFORGE_CONFIG_FILE", cfg_root.join("config.json").display().to_string())
@@ -123,13 +136,18 @@ mod dataroot {
   pub const MARKER_NEW: &str = ".inkforge-data-migrated";
   pub const MARKER_LEGACY: &str = ".inkforge-data-migrated-to";
   pub const SHELL_LOG: &str = "inkforge-shell.log";
+  /** 卡 B2-04（DEC-2026-1207-02 D-6=i）：数据根搬迁指针——exe_dir\data\DATA_ROOT_REDIRECT，
+   *  内容=目标根绝对路径（禁相对防 cwd 混淆）；指针自身不随迁（skip_name 追加）、留在默认根、目标根不回写。 */
+  pub const DATA_ROOT_REDIRECT: &str = "DATA_ROOT_REDIRECT";
 
-  /// pid/锁与标记自身不迁移：拷贝来的陈旧 pid 遇 Windows pid 复用会白走陈旧接管判定（critic 硬修正③）
+  /// pid/锁与标记自身不迁移：拷贝来的陈旧 pid 遇 Windows pid 复用会白走陈旧接管判定（critic 硬修正③）。
+  /// 卡 B2-04：DATA_ROOT_REDIRECT 指针自身同样不随迁——指针留在默认根，目标根不回写。
   fn skip_name(name: &OsStr) -> bool {
     let s = name.to_string_lossy();
     s == MARKER_NEW
       || s == MARKER_LEGACY
       || s == SHELL_LOG
+      || s == DATA_ROOT_REDIRECT
       || s == ".write-test"
       || s == "service.pid"
       || s == "worker.lock"
@@ -206,21 +224,88 @@ mod dataroot {
     false
   }
 
-  /// 返回 (所选数据根, 留痕注记)。new_root 可写则迁移判定在其内完成；不可写/迁移失败回退 legacy（半拷残留供下次续跑）。
-  pub fn choose_data_root(exe_dir: &Path, legacy_dir: &Path) -> (PathBuf, Vec<String>) {
+  /// 返回 (所选数据根, 留痕注记)；Err=fail-stop 原因（卡 B2-04 严档，DEC-2026-1207-02 裁断点 1：R9/R10 不静默换根）。
+  /// new_root 可写则迁移判定在其内完成；不可写/迁移失败回退 legacy（半拷残留供下次续跑）。
+  /// DPAPI × 搬迁相容：blob 绑 user SID+machine+entropy、不绑路径——数据根搬迁不影响解密
+  /// （跨目录用例结果见卡 B2-01/Task-01）。
+  pub fn choose_data_root(exe_dir: &Path, legacy_dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let mut notes = Vec::new();
-    let new_root = exe_dir.join("data");
-    let probe = new_root.join(".write-test");
-    let writable = fs::create_dir_all(&new_root).is_ok()
+    let default_root = exe_dir.join("data");
+    let probe = default_root.join(".write-test");
+    let writable = fs::create_dir_all(&default_root).is_ok()
       && fs::write(&probe, "x").is_ok()
       && fs::remove_file(&probe).is_ok(); // 试写残留删除，避免误导未来判定（critic c-3）
     if !writable {
       notes.push(format!(
         "安装目录不可写（{}），回退旧数据目录（%APPDATA%），数据仍落 C 盘",
-        new_root.display()
+        default_root.display()
       ));
-      return (legacy_dir.to_path_buf(), notes);
+      return Ok((legacy_dir.to_path_buf(), notes)); // 零漂移回退：指针解析不涉及（解析序=默认根判定后）
     }
+    // 卡 B2-04 解析序（严档版）：默认根判定后、迁移判定前读指针。
+    // 无指针 → 既有逻辑零漂移；有指针 → 有效且可达采纳目标根，否则一律 Err fail-stop。
+    let new_root = match resolve_redirect_root(&default_root) {
+      Ok(Some(target)) => {
+        // 留痕：指针采纳落一行目标根 shell log（卡 B2-04 留痕节：每次指针采纳落一行）
+        log_line(&target, &format!("DATA_ROOT_REDIRECT 指针采纳：数据根已重定向至 {}", target.display()));
+        target
+      }
+      Ok(None) => default_root,
+      // 严档：指针存在但解不出有效可达绝对根（含相对路径/垃圾内容）→ 一律拒启。
+      // fail-stop 不碰数据文件：不写标记、不迁移、不回退——不静默换根（R9/R10）；留痕由 spawn_service 经 failstop_log 落。
+      Err(reason) => return Err(reason),
+    };
+    Ok(migration_phase(new_root, legacy_dir, notes))
+  }
+
+  /// DATA_ROOT_REDIRECT 指针解析（卡 B2-04 §8 严档版，五步）：
+  /// 1. 不存在 → Ok(None)（既有逻辑零漂移）；2. trim 后为空 → Err（R10：意图明确但未完成）；
+  /// 3. 非空但非有效绝对路径（相对/垃圾/不可读）→ Err（严档，取代计划 §8 第 3 步 planner 默认「无效忽略+notes+默认根」）；
+  /// 4. 有效绝对路径且目标目录存在+试写通过 → Ok(Some(target))；5. 目标不可达/不可写 → Err（R9）。
+  /// 指针语义：仅绝对路径（禁相对防 cwd 混淆）；指针自身不随迁（skip_name）、留默认根、目标根不回写。
+  fn resolve_redirect_root(default_root: &Path) -> Result<Option<PathBuf>, String> {
+    let ptr = default_root.join(DATA_ROOT_REDIRECT);
+    if !ptr.exists() {
+      return Ok(None); // 步骤 1：指针不存在 → 零漂移
+    }
+    let raw = fs::read_to_string(&ptr).map_err(|e| {
+      format!("DATA_ROOT_REDIRECT 指针文件存在但读取失败（{}）：{e}，拒绝启动（严档 R10）", ptr.display())
+    })?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+      // 步骤 2：R10——用户配置意图明确但未完成（空指针），不静默换根
+      return Err(format!(
+        "DATA_ROOT_REDIRECT 指针文件为空（{}），拒绝启动（R10：配置意图明确但未完成，不静默换根）",
+        ptr.display()
+      ));
+    }
+    let target = PathBuf::from(trimmed);
+    if !target.is_absolute() {
+      // 步骤 3：严档——相对路径/垃圾内容一律拒启（取代计划 §8 第 3 步 planner 默认「无效忽略+notes+默认根」）
+      return Err(format!(
+        "DATA_ROOT_REDIRECT 指针内容不是绝对路径（{trimmed:?}）：禁相对防 cwd 混淆，拒绝启动（严档 R10）"
+      ));
+    }
+    // 步骤 4/5：目标目录存在且试写通过 → 采纳；否则视为不可达/不可写 → fail-stop（R9：不静默换根）
+    let probe = target.join(".write-test");
+    let reachable = target.is_dir() && fs::write(&probe, "x").is_ok() && fs::remove_file(&probe).is_ok();
+    if !reachable {
+      return Err(format!(
+        "DATA_ROOT_REDIRECT 目标根不可达或不可写（{trimmed}），拒绝启动（R9：有效指针但目标不可达，不静默换根）"
+      ));
+    }
+    Ok(Some(target))
+  }
+
+  /// fail-stop 留痕（卡 B2-04 §8）：与 spawn_service release 分支同通道——无控制台壳的唯一可观测通道，
+  /// 尽力落 exe_dir\data（log_line 自 create_dir_all 吞错）；MessageBox 弹窗=不做清单（§12.9），不做。
+  pub fn failstop_log(exe_dir: &Path, reason: &str) {
+    log_line(&exe_dir.join("data"), &format!("fail-stop 拒启：{reason}"));
+  }
+
+  /// 迁移/互锁阶段（卡 B2-04 解析序步骤 4：默认根或指针采纳的目标根，均走同一套）：
+  /// 互锁标记（MARKER_NEW/MARKER_LEGACY）/has_migratable_content/copy_contents（永不删源）以 new_root 为目标根，语义零漂移。
+  fn migration_phase(new_root: PathBuf, legacy_dir: &Path, mut notes: Vec<String>) -> (PathBuf, Vec<String>) {
     let marker_new = new_root.join(MARKER_NEW);
     if marker_new.exists() {
       return (new_root, notes); // 已迁移或已初始化
@@ -300,7 +385,8 @@ mod dataroot {
     #[test]
     fn fresh_install_no_legacy() {
       let s = Sandbox::new("fresh");
-      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy);
+      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
       assert_eq!(root, s.exe_dir.join("data"));
       assert!(notes.is_empty());
       assert!(root.join(MARKER_NEW).exists());
@@ -319,7 +405,8 @@ mod dataroot {
       s.touch(&s.legacy, "data/worker.lock", "456");
       s.touch(&s.legacy, "data/worker.pid.stale", "789");
       let new_root = s.exe_dir.join("data");
-      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy);
+      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
       assert_eq!(root, new_root);
       assert_eq!(fs::read(new_root.join("config.json")).unwrap(), b"{\"a\":1}");
       assert_eq!(String::from_utf8(fs::read(new_root.join("landing-words.txt")).unwrap()).unwrap(), "[H]\n玉佩\n");
@@ -346,7 +433,8 @@ mod dataroot {
       let new_root = s.exe_dir.join("data");
       fs::create_dir_all(&new_root).unwrap();
       fs::write(new_root.join("config.json"), "NEW").unwrap(); // 半拷残留且内容不同
-      let (root, _) = choose_data_root(&s.exe_dir, &s.legacy);
+      let (root, _) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
       assert_eq!(root, new_root);
       assert_eq!(fs::read(new_root.join("config.json")).unwrap(), b"NEW"); // 已存在不覆盖
       assert_eq!(fs::read(new_root.join("inkforge.db")).unwrap(), b"DBFULL"); // 缺失补齐
@@ -359,7 +447,8 @@ mod dataroot {
       s.touch(&s.legacy, "data/inkforge.db", "STALE");
       fs::write(s.legacy.join(MARKER_LEGACY), "D:\\elsewhere\\data").unwrap();
       let new_root = s.exe_dir.join("data");
-      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy);
+      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
       assert_eq!(root, new_root);
       assert!(!new_root.join("inkforge.db").exists()); // 陈旧库不拷入
       assert!(new_root.join(MARKER_NEW).exists()); // 全新初始化
@@ -372,7 +461,8 @@ mod dataroot {
       // exe_dir 本身是文件 → create_dir_all(exe_dir/data) 必失败
       let file_exe_dir = s.exe_dir.join("not-a-dir");
       fs::write(&file_exe_dir, "x").unwrap();
-      let (root, notes) = choose_data_root(&file_exe_dir, &s.legacy);
+      let (root, notes) = choose_data_root(&file_exe_dir, &s.legacy)
+        .expect("不可写回退路径不应 fail-stop");
       assert_eq!(root, s.legacy);
       assert!(notes.iter().any(|n| n.contains("不可写")));
       // 回退留痕可观测：log_line 落文件（硬修正①）
@@ -389,9 +479,136 @@ mod dataroot {
       let new_root = s.exe_dir.join("data");
       fs::create_dir_all(&new_root).unwrap();
       fs::write(new_root.join(MARKER_NEW), "done").unwrap();
-      let (root, _) = choose_data_root(&s.exe_dir, &s.legacy);
+      let (root, _) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
       assert_eq!(root, new_root);
       assert!(!new_root.join("inkforge.db").exists()); // 标记在=不再迁
+    }
+
+    // ── 卡 B2-04：DATA_ROOT_REDIRECT 数据根搬迁指针（严档，DEC-2026-1207-02 裁断点 1）──
+    // R9/R10：指针异常（空内容/相对路径/垃圾/目标不可达）一律 fail-stop 拒启，不静默换根；指针自身不随迁。
+
+    /// ① 指针有效+目标根可写 → 采纳目标根（后续互锁/迁移全以目标根为 new_root 走同一套）；
+    ///    指针留默认根、目标根不回写；采纳在 log_line 留痕（卡面：留痕每次指针采纳落一行）。
+    #[test]
+    fn redirect_adopted_target_root_writable() {
+      let s = Sandbox::new("redir-ok");
+      let target = s.root.join("elsewhere-data");
+      fs::create_dir_all(&target).unwrap();
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", &format!("{}\n", target.display()));
+      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("有效指针+可写目标不应 fail-stop");
+      assert_eq!(root, target);
+      assert!(notes.is_empty());
+      // 指针不随迁：留默认根，目标根不回写
+      assert!(s.exe_dir.join("data").join(DATA_ROOT_REDIRECT).exists());
+      assert!(!target.join(DATA_ROOT_REDIRECT).exists());
+      // 留痕：采纳行落目标根 shell log（卡面改法步骤 5）
+      let log = fs::read_to_string(target.join(SHELL_LOG)).unwrap();
+      assert!(log.contains(DATA_ROOT_REDIRECT), "采纳留痕须含指针事件行: {log}");
+    }
+
+    /// ①b 采纳目标根后迁移走同一套：旧目录内容扁平拷入目标根、互锁标记落目标根、永不删源
+    #[test]
+    fn redirect_adopted_target_receives_migration() {
+      let s = Sandbox::new("redir-mig");
+      s.touch(&s.legacy, "config.json", "{\"old\":true}");
+      s.touch(&s.legacy, "data/inkforge.db", "DB");
+      let target = s.root.join("moved-root");
+      fs::create_dir_all(&target).unwrap();
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", &target.display().to_string());
+      let (root, notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("有效指针不应 fail-stop");
+      assert_eq!(root, target);
+      assert_eq!(fs::read(target.join("config.json")).unwrap(), b"{\"old\":true}");
+      assert_eq!(fs::read(target.join("inkforge.db")).unwrap(), b"DB");
+      assert!(target.join(MARKER_NEW).exists());
+      assert!(s.legacy.join("config.json").exists()); // 永不删源
+      assert!(notes.iter().any(|n| n.contains("迁移")));
+    }
+
+    /// ② 目标不可达/不可写 → fail-stop Err（R9：不静默换根）；Err 文案断言；
+    ///    fail-stop 经 failstop_log 留痕（spawn_service release 分支同通道）。
+    #[test]
+    fn redirect_target_unwritable_failstop() {
+      let s = Sandbox::new("redir-unw");
+      let blocker = s.root.join("not-a-dir"); // 绝对路径但是文件 → 目标不可达
+      fs::write(&blocker, "x").unwrap();
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", &blocker.display().to_string());
+      let err = choose_data_root(&s.exe_dir, &s.legacy).unwrap_err();
+      assert!(err.contains(DATA_ROOT_REDIRECT), "fail-stop 文案须含指针名: {err}");
+      assert!(err.contains("不可达") || err.contains("不可写"), "fail-stop 文案须含原因: {err}");
+      // fail-stop 不碰数据：默认根无标记、旧目录未被迁移
+      assert!(!s.exe_dir.join("data").join(MARKER_NEW).exists());
+      assert!(!s.legacy.join(MARKER_NEW).exists());
+      // 留痕通道：与 spawn_service fail-stop 分支同源
+      failstop_log(&s.exe_dir, &err);
+      let log = fs::read_to_string(s.exe_dir.join("data").join(SHELL_LOG)).unwrap();
+      assert!(log.contains(DATA_ROOT_REDIRECT), "fail-stop 留痕须含指针事件行: {log}");
+    }
+
+    /// ③ 指针存在但 trim 后为空 → fail-stop（R10：配置意图明确但未完成，不静默换根）
+    #[test]
+    fn redirect_empty_pointer_failstop() {
+      let s = Sandbox::new("redir-empty");
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", "   \n\t ");
+      let err = choose_data_root(&s.exe_dir, &s.legacy).unwrap_err();
+      assert!(err.contains("空"), "空指针 fail-stop 文案: {err}");
+      assert!(!s.exe_dir.join("data").join(MARKER_NEW).exists()); // 无迁移副作用
+    }
+
+    /// ④ 指针相对路径/垃圾内容 → fail-stop（严档，取代计划 §8 第 3 步 planner 默认「无效忽略+notes+默认根」）
+    #[test]
+    fn redirect_relative_or_garbage_failstop() {
+      let s = Sandbox::new("redir-garbage");
+      // 相对路径（禁：防 cwd 混淆）
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", "relative\\data-root");
+      let err = choose_data_root(&s.exe_dir, &s.legacy).unwrap_err();
+      assert!(err.contains("绝对路径"), "相对路径 fail-stop 文案: {err}");
+      // 垃圾内容（非绝对路径）
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", "这不是路径 %^&*");
+      let err2 = choose_data_root(&s.exe_dir, &s.legacy).unwrap_err();
+      assert!(err2.contains("绝对路径"), "垃圾内容 fail-stop 文案: {err2}");
+      // 非 UTF-8 字节 → 读失败同样 fail-stop（严档：解不出有效根一律拒启）
+      fs::write(s.exe_dir.join("data").join(DATA_ROOT_REDIRECT), [0xffu8, 0xfe, 0xfd]).unwrap();
+      let err3 = choose_data_root(&s.exe_dir, &s.legacy).unwrap_err();
+      assert!(err3.contains(DATA_ROOT_REDIRECT), "指针不可读 fail-stop 文案: {err3}");
+      assert!(!s.exe_dir.join("data").join(MARKER_NEW).exists());
+    }
+
+    /// ⑤ 指针不随迁（skip_name）：旧目录中的同名文件迁移不拷入、源永不删
+    #[test]
+    fn redirect_pointer_not_migrated_along() {
+      let s = Sandbox::new("redir-skip");
+      assert!(skip_name(OsStr::new(DATA_ROOT_REDIRECT)), "skip_name 须含指针自身");
+      s.touch(&s.legacy, DATA_ROOT_REDIRECT, "D:\\should-not-migrate");
+      s.touch(&s.legacy, "config.json", "{}");
+      let (root, _notes) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("无指针场景不应 fail-stop");
+      let new_root = s.exe_dir.join("data");
+      assert_eq!(root, new_root);
+      assert_eq!(fs::read(new_root.join("config.json")).unwrap(), b"{}");
+      assert!(!new_root.join(DATA_ROOT_REDIRECT).exists()); // 指针不随迁
+      assert!(s.legacy.join(DATA_ROOT_REDIRECT).exists()); // 永不删源
+    }
+
+    /// 三 env 同根钉（卡面：env 注入链零改动——LANDING_WORDS_USER_PATH/DATA_DIR/CONFIG_FILE 同根）：
+    /// spawn_service 三条 env 注入表达式全部派生自 choose_data_root 返回根；指针采纳场景下同根不破。
+    #[test]
+    fn redirect_root_three_envs_same_root() {
+      let s = Sandbox::new("redir-env");
+      let target = s.root.join("env-root");
+      fs::create_dir_all(&target).unwrap();
+      s.touch(&s.exe_dir, "data/DATA_ROOT_REDIRECT", &target.display().to_string());
+      let (root, _) = choose_data_root(&s.exe_dir, &s.legacy)
+        .expect("有效指针不应 fail-stop");
+      assert_eq!(root, target);
+      // 与 spawn_service 注入表达式同构：三路径均派生自 root 且回指 root
+      let landing = root.join("landing-words.txt");
+      let config = root.join("config.json");
+      assert_eq!(landing.parent().unwrap(), root.as_path());
+      assert_eq!(config.parent().unwrap(), root.as_path());
+      assert_eq!(root, target); // INKFORGE_DATA_DIR=返回根本身
     }
   }
 }
