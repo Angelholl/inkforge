@@ -2,12 +2,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { injectDpapiFfiForTest, type DpapiFfi } from '../../src/llm/dpapi';
 import {
   emptyProvidersFile,
+  loadHotReload,
   migrateLegacyToProviders,
   mutateProvidersFile,
   providersFilePath,
   readProvidersFile,
+  readProvidersFileDetailed,
+  readProvidersFileWithKeyState,
   validateProvidersFile,
   writeProvidersFileAtomic,
   ProvidersValidationError,
@@ -274,5 +278,220 @@ describe('providers-file 读写/校验', () => {
     const out = mutateProvidersFile((f) => ({ ...f }));
     expect(typeof out).toBe('string');
     expect(out as string).toContain('多个模型');
+  });
+});
+
+// —— B2-02a：读路径解密（keyState + R8 + 内存明文不变量；卡面=唯一真值源）——
+describe('providers-file 读路径解密（B2-02a）', () => {
+  const PREFIX = 'dpapi:v1:';
+  const b64Ref = (content: string): string => PREFIX + Buffer.from(content, 'utf8').toString('base64');
+
+  /** 透明假 FFI（恒等映射）：密文即 base64(明文)——跨平台确定语义，不触真 DPAPI。 */
+  const transparentFfi = (): DpapiFfi => ({
+    protect: (plain) => ({ ok: true, data: plain }),
+    unprotect: (cipher) => ({ ok: true, data: cipher }),
+  });
+
+  /** 临时改写 process.platform（decryptKey 平台门在调用期读取；dpapi.test.ts 同手法）。 */
+  function withPlatform<T>(platform: string, fn: () => T): T {
+    const desc = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true, writable: true });
+    try {
+      return fn();
+    } finally {
+      if (desc) Object.defineProperty(process, 'platform', desc);
+    }
+  }
+
+  /** 双 profile 夹具：p_a=磁盘密文 / p_b=明文透传；default=p_a；baseUrl 各异避 Q3。 */
+  function writeCipherFile(diskA: string, diskB = 'sk-plain-legacy'): ProvidersFile {
+    const f = emptyProvidersFile();
+    f.profiles.push(
+      { id: 'p_a', label: 'A', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', keyRef: diskA, model: 'm-a' },
+      { id: 'p_b', label: 'B', protocol: 'openai', baseUrl: 'http://127.0.0.1:8/v1', keyRef: diskB, model: 'm-b' },
+    );
+    f.roles.defaultProfileId = 'p_a';
+    writeProvidersFileAtomic(f);
+    return f;
+  }
+
+  afterEach(() => {
+    injectDpapiFfiForTest(null);
+  });
+
+  it('B2-02a 红例：dpapi:v1: 密文读 → 内存 keyRef=明文，磁盘原串字节+mtime 不变', () => {
+    const cipher = b64Ref('sk-test-1');
+    writeCipherFile(cipher);
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    const diskBefore = fs.readFileSync(p, 'utf8');
+    const mtimeBefore = fs.statSync(p).mtimeMs;
+
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const f = readProvidersFile();
+      expect(f).not.toBeNull();
+      expect(f!.profiles[0].keyRef).toBe('sk-test-1');
+    });
+
+    // 本卡不写盘：字节+mtime 零变化
+    expect(fs.readFileSync(p, 'utf8')).toBe(diskBefore);
+    expect(fs.statSync(p).mtimeMs).toBe(mtimeBefore);
+  });
+
+  it('B2-02a: WithKeyState 形状钉测——file/keyErrors/diskKeyRefs 三段，disk=磁盘原串，明文 ok:true 透传', () => {
+    const cipher = b64Ref('sk-state-1');
+    writeCipherFile(cipher);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const s = readProvidersFileWithKeyState();
+      expect(Object.keys(s).sort()).toEqual(['diskKeyRefs', 'file', 'keyErrors']);
+      expect(s.keyErrors).toEqual({});
+      expect(s.file.schemaVersion).toBe(1);
+      expect(s.file.configVersion).toBe(1);
+      expect(s.diskKeyRefs.p_a).toEqual({ disk: cipher, plain: 'sk-state-1', ok: true });
+      expect(s.diskKeyRefs.p_b).toEqual({ disk: 'sk-plain-legacy', plain: 'sk-plain-legacy', ok: true });
+      expect(s.file.profiles.map((pr) => pr.keyRef)).toEqual(['sk-state-1', 'sk-plain-legacy']);
+    });
+  });
+
+  it('B2-02a: 解密失败降级——内存 keyRef=""、R8 mismatch 文案、零 key 子串、其余 profile 隔离', () => {
+    // markFfi：哨兵往返成功（自检过 → 分类=mismatch），外来密文 unprotect 失败（code 13）
+    const MARK = Buffer.from('MARK');
+    const markFfi = (): DpapiFfi => ({
+      protect: (plain) => ({ ok: true, data: Buffer.concat([MARK, plain]) }),
+      unprotect: (data) =>
+        data.subarray(0, 4).equals(MARK) ? { ok: true, data: data.subarray(4) } : { ok: false, code: 13 },
+    });
+    const foreignCipher = b64Ref('foreign-secret-material');
+    const okCipher = PREFIX + Buffer.concat([MARK, Buffer.from('sk-ok-2', 'utf8')]).toString('base64');
+    writeCipherFile(foreignCipher, okCipher);
+
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(markFfi);
+      const s = readProvidersFileWithKeyState();
+      // p_a 解密失败 → D-5 降级：内存 ''+R8 文案+磁盘原串留证
+      expect(s.file.profiles[0].keyRef).toBe('');
+      expect(s.keyErrors.p_a).toBe('加密密钥无法解密：可能换了电脑或 Windows 用户，请重新输入 key');
+      expect(s.diskKeyRefs.p_a).toEqual({ disk: foreignCipher, plain: '', ok: false });
+      // p_b 隔离不受影响（另一枚密文照常解密）
+      expect(s.file.profiles[1].keyRef).toBe('sk-ok-2');
+      expect(s.keyErrors.p_b).toBeUndefined();
+      expect(s.diskKeyRefs.p_b).toEqual({ disk: okCipher, plain: 'sk-ok-2', ok: true });
+      // 约束：keyErrors 零 key 子串
+      for (const reason of Object.values(s.keyErrors)) {
+        expect(reason).not.toContain('foreign-secret-material');
+        expect(reason).not.toContain('sk-ok-2');
+        expect(reason).not.toContain(foreignCipher);
+      }
+      // 包装形状：解密失败文件仍可整体读（非 null），其余字段保全
+      const f = readProvidersFile();
+      expect(f).not.toBeNull();
+      expect(f!.profiles[0].keyRef).toBe('');
+      expect(f!.profiles[1].keyRef).toBe('sk-ok-2');
+      expect(f!.schemaVersion).toBe(1);
+      expect(f!.roles.defaultProfileId).toBe('p_a');
+    });
+  });
+
+  it('B2-02a: R8 不可达分支——自检往返即失败 → 系统层文案', () => {
+    const failAll = (): DpapiFfi => ({
+      protect: () => ({ ok: false, code: 87 }),
+      unprotect: () => ({ ok: false, code: 87 }),
+    });
+    const cipher = b64Ref('whatever');
+    writeCipherFile(cipher);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(failAll);
+      const s = readProvidersFileWithKeyState();
+      expect(s.keyErrors.p_a).toBe('DPAPI 不可达（系统层），请重启应用或联系支持');
+      expect(s.file.profiles[0].keyRef).toBe('');
+      expect(s.diskKeyRefs.p_a).toEqual({ disk: cipher, plain: '', ok: false });
+      expect(Object.values(s.keyErrors).every((r) => !r.includes('whatever'))).toBe(true);
+    });
+  });
+
+  it('B2-02a: 非前缀明文透传（v1 惰性未迁）——零触解密路径（tripwire 不炸）', () => {
+    writeCipherFile('sk-v1-legacy');
+    // tripwire：明文若误入解密路径，loader 抛错立炸
+    injectDpapiFfiForTest(() => {
+      throw new Error('tripwire: 明文不得进入解密路径');
+    });
+    const s = readProvidersFileWithKeyState();
+    expect(s.file.profiles[0].keyRef).toBe('sk-v1-legacy');
+    expect(s.diskKeyRefs.p_a).toEqual({ disk: 'sk-v1-legacy', plain: 'sk-v1-legacy', ok: true });
+    expect(s.keyErrors).toEqual({});
+    const f = readProvidersFile();
+    expect(f!.profiles[0].keyRef).toBe('sk-v1-legacy');
+  });
+
+  it('B2-02a: Detailed 三态与 WithKeyState 占位——ok/missing/invalid 各钉一例', () => {
+    const p = process.env.INKFORGE_PROVIDERS_FILE!;
+    // ok：写入即可读回
+    const f0 = emptyProvidersFile();
+    writeProvidersFileAtomic(f0);
+    const ok = readProvidersFileDetailed();
+    expect(ok.kind).toBe('ok');
+    if (ok.kind === 'ok') expect(ok.file).toEqual(f0);
+    // missing：ENOENT → 唯一可触发迁移的态
+    fs.unlinkSync(p);
+    expect(readProvidersFileDetailed()).toEqual({ kind: 'missing' });
+    expect(readProvidersFile()).toBeNull();
+    const sMissing = readProvidersFileWithKeyState();
+    expect(sMissing.file).toEqual(emptyProvidersFile());
+    expect(sMissing.keyErrors).toEqual({});
+    expect(sMissing.diskKeyRefs).toEqual({});
+    // invalid ①：JSON 非法
+    fs.writeFileSync(p, '{not json');
+    const invJson = readProvidersFileDetailed();
+    expect(invJson.kind).toBe('invalid');
+    if (invJson.kind === 'invalid') expect(invJson.reason).toContain('JSON 非法');
+    expect(readProvidersFile()).toBeNull();
+    // invalid ②：schema 不符（schemaVersion literal(1) 零触碰的判定面）
+    fs.writeFileSync(p, JSON.stringify({ schemaVersion: 2 }));
+    expect(readProvidersFileDetailed().kind).toBe('invalid');
+    // invalid ③：引用完整性失败（悬空 defaultProfileId）
+    const dangling = emptyProvidersFile();
+    dangling.roles.defaultProfileId = 'p_ghost';
+    fs.writeFileSync(p, JSON.stringify(dangling));
+    expect(readProvidersFileDetailed().kind).toBe('invalid');
+  });
+
+  it('B2-02a: loadHotReload 钉测①——有效密文热更：changed 照常、invalid 空、内存明文', () => {
+    const current = emptyProvidersFile();
+    const next = emptyProvidersFile();
+    next.configVersion = 2;
+    next.profiles.push({ id: 'p_h', label: 'H', protocol: 'openai', baseUrl: 'http://127.0.0.1:7/v1', keyRef: b64Ref('sk-hot-1'), model: 'm-h' });
+    next.roles.defaultProfileId = 'p_h';
+    writeProvidersFileAtomic(next);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(transparentFfi);
+      const out = loadHotReload(current);
+      expect(out.changed).toBe(true);
+      expect(out.invalid).toBeUndefined();
+      expect(out.file.profiles[0].keyRef).toBe('sk-hot-1');
+    });
+  });
+
+  it('B2-02a: loadHotReload 钉测②——解密失败文件：changed 按 configVersion 照常、invalid 空（D-5）、同版本零改动', () => {
+    const current = emptyProvidersFile();
+    const failAll = (): DpapiFfi => ({
+      protect: () => ({ ok: false, code: 87 }),
+      unprotect: () => ({ ok: false, code: 87 }),
+    });
+    const next = emptyProvidersFile();
+    next.configVersion = 2;
+    next.profiles.push({ id: 'p_h', label: 'H', protocol: 'openai', baseUrl: 'http://127.0.0.1:7/v1', keyRef: b64Ref('junk'), model: 'm-h' });
+    next.roles.defaultProfileId = 'p_h';
+    writeProvidersFileAtomic(next);
+    withPlatform('win32', () => {
+      injectDpapiFfiForTest(failAll);
+      const out = loadHotReload(current);
+      expect(out.changed).toBe(true);
+      expect(out.invalid).toBeUndefined();
+      expect(out.file.profiles[0].keyRef).toBe('');
+      // 同 configVersion → changed=false（零改动预期）
+      const out2 = loadHotReload(out.file);
+      expect(out2.changed).toBe(false);
+    });
   });
 });

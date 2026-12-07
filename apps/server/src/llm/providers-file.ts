@@ -6,8 +6,9 @@ import { configFilePath, readSettingsFile } from '../settings';
 import type { ProviderConfig, RoleName } from '../config';
 import { getPreset } from './presets';
 import type { LlmProtocol, ProfileCapabilityOverride } from './presets';
+import { decryptKey, isEncryptedKeyRef } from './dpapi';
 
-/** profile 条目：keyRef 本轮=明文密钥值（key 加密批 2 挂账，字段名预留加密引用槽；DEC-2026-1206-03）。 */
+/** profile 条目：内存态 keyRef 恒=明文（B2-02a I/O 边界解密收敛）；磁盘态可为 dpapi:v1: 自描述密文引用（DEC-2026-1206-03 预留槽落地）。 */
 export interface LlmProfile {
   id: string; // 'p_' + randomUUID()
   presetId?: string; // 缺省=custom 语义
@@ -97,25 +98,102 @@ export function validateProvidersFile(raw: unknown): ProvidersFile {
   return parsed;
 }
 
-/** 缺失 / JSON 非法 / 校验失败 → null（不抛，调用方走迁移或保留旧份）。 */
-export function readProvidersFile(p: string = providersFilePath()): ProvidersFile | null {
+/**
+ * 三态读基元（B2-02a/计划 §4.3）：missing=ENOENT（唯一可触发迁移的态）；
+ * invalid=文件存在但读取失败（共享冲突等）/JSON 非法/校验失败（带 reason）；ok=正常。
+ * 本卡只建判定；改名留证与 migrate 接入动作归 02b。
+ */
+export type ReadProvidersDetailed =
+  | { kind: 'ok'; file: ProvidersFile }
+  | { kind: 'missing' }
+  | { kind: 'invalid'; reason: string };
+
+export function readProvidersFileDetailed(p: string = providersFilePath()): ReadProvidersDetailed {
   let raw: string;
   try {
     raw = fs.readFileSync(p, 'utf8');
-  } catch {
-    return null;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { kind: 'missing' };
+    return { kind: 'invalid', reason: `providers.json 读取失败：${e instanceof Error ? e.message : String(e)}` };
   }
   let json: unknown;
   try {
     json = JSON.parse(raw);
-  } catch {
-    return null;
+  } catch (e) {
+    return { kind: 'invalid', reason: `providers.json JSON 非法：${e instanceof Error ? e.message : String(e)}` };
   }
   try {
-    return validateProvidersFile(json);
-  } catch {
-    return null;
+    return { kind: 'ok', file: validateProvidersFile(json) };
+  } catch (e) {
+    return { kind: 'invalid', reason: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** 单 profile 磁盘/内存对照：disk=磁盘原串，plain=内存明文（解密失败=''），ok=解密可用。 */
+export interface DiskKeyRefState {
+  disk: string;
+  plain: string;
+  ok: boolean;
+}
+
+export interface ProvidersKeyState {
+  file: ProvidersFile;
+  /** profileId → R8 分类用户文案（固定常量，零 key 子串）。 */
+  keyErrors: Record<string, string>;
+  /** profileId → 磁盘原串对照态。 */
+  diskKeyRefs: Record<string, DiskKeyRefState>;
+}
+
+/**
+ * R8 分类文案（D-5/卡面）：decryptKey 的 reason 携带分类细节（不可达/不可用 vs 环境不匹配），
+ * 映射为两条固定用户文案——零 key 子串、零错误码泄漏。
+ */
+function r8UserText(reason: string): string {
+  return reason.includes('不可达') || reason.includes('不可用')
+    ? 'DPAPI 不可达（系统层），请重启应用或联系支持'
+    : '加密密钥无法解密：可能换了电脑或 Windows 用户，请重新输入 key';
+}
+
+/** 加解密收敛在 I/O 边界（计划 §4.2）：逐 profile 前缀判定 → decryptKey → 内存 keyRef 恒=明文（失败='' + keyErrors）。 */
+function applyKeyState(file: ProvidersFile): ProvidersKeyState {
+  const keyErrors: Record<string, string> = {};
+  const diskKeyRefs: Record<string, DiskKeyRefState> = {};
+  const profiles = file.profiles.map((profile) => {
+    const { keyRef: disk } = profile; // 解构读取：收敛点即此，直读点集合零增量
+    if (!isEncryptedKeyRef(disk)) {
+      // 非前缀明文（v1 惰性未迁）→ 原样入内存
+      diskKeyRefs[profile.id] = { disk, plain: disk, ok: true };
+      return profile;
+    }
+    const res = decryptKey(disk);
+    if (res.ok) {
+      diskKeyRefs[profile.id] = { disk, plain: res.plain, ok: true };
+      return { ...profile, keyRef: res.plain };
+    }
+    // D-5 降级：内存 ''（=「未保存 key」语义）+ R8 文案；其余 profile 隔离不受影响
+    diskKeyRefs[profile.id] = { disk, plain: '', ok: false };
+    keyErrors[profile.id] = r8UserText(res.reason);
+    return { ...profile, keyRef: '' };
+  });
+  return { file: { ...file, profiles }, keyErrors, diskKeyRefs };
+}
+
+/**
+ * 带 key 态读入口（B2-02a）：解密随读发生（每 profile 一次进程内 CryptUnprotectData，亚毫秒级；不做 mtime 缓存——§12 不做清单）。
+ * missing/invalid → 零 profile 占位 + 空记录（三态判定归 readProvidersFileDetailed；改名留证归 02b）。本卡不写盘。
+ */
+export function readProvidersFileWithKeyState(p: string = providersFilePath()): ProvidersKeyState {
+  const detailed = readProvidersFileDetailed(p);
+  if (detailed.kind !== 'ok') return { file: emptyProvidersFile(), keyErrors: {}, diskKeyRefs: {} };
+  return applyKeyState(detailed.file);
+}
+
+/** 缺失 / JSON 非法 / 校验失败 → null（不抛，调用方走迁移或保留旧份）。B2-02a：改经三态基元包装，外部形状 ProvidersFile | null 不变（调用方零破坏）；内存 keyRef=明文（I/O 边界解密收敛）。 */
+export function readProvidersFile(p: string = providersFilePath()): ProvidersFile | null {
+  const detailed = readProvidersFileDetailed(p);
+  if (detailed.kind !== 'ok') return null;
+  return applyKeyState(detailed.file).file;
 }
 
 /** 热载结果（S3-A）：changed=true 时 file 为新份（调用方整体替换 config.llm）；invalid 非空=保留旧份留痕。 */
