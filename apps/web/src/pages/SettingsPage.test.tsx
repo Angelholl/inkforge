@@ -726,3 +726,68 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     expect(screen.queryByText('两进程版本不一致，等待下一章边界对齐')).toBeNull();
   });
 });
+
+// —— B2-03：key 需重输徽标（keyUnavailable 跨机降级 UX；自足 stub，既有例零改动只增）——
+describe('SettingsPage profile key 需重输徽标（B2-03）', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  /** 自足 stub：只钉 GET /api/profiles 行形状（keyUnavailable 三态）；其余端点沿文件级 stub catch-all 语义。 */
+  function stubWithKeyRows(rows: Record<string, unknown>[]) {
+    const fallback = {
+      profiles: rows,
+      roles: { defaultProfileId: (rows[0] as { id?: string } | undefined)?.id ?? '' },
+      configVersion: 3,
+      configPath: 'C:/inkforge/providers.json',
+    };
+    return vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/settings/quality')) return jsonResponse({ scoreThreshold: 8, isDefault: true });
+      if (url.endsWith('/api/landing-words'))
+        return jsonResponse({ text: '[H]\n玉佩光\n[L]\n窗棂摇\n', counts: { h: 1, l: 1 }, sections: ['H', 'L'], path: 'C:/users/lw.txt' });
+      const profiles = url.includes('/api/profiles') || url.endsWith('/api/roles');
+      if (profiles && init?.method === 'POST') return jsonResponse({ id: 'p-new', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true }, 201);
+      if (profiles && init?.method === 'PUT') return jsonResponse({ id: 'p1', label: 'x', protocol: 'anthropic', baseUrl: '', model: '', hasKey: true });
+      if (profiles && init?.method === 'DELETE') return jsonResponse({ ok: true });
+      return jsonResponse(fallback);
+    });
+  }
+
+  it('keyUnavailable 行 → warn 徽标「key 需重输」+ title=reason；优先于 hasKey；正常行不受影响', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubWithKeyRows([
+        { id: 'p_dead', label: '死机档', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'm-dead', hasKey: false, keyUnavailable: true, keyUnavailableReason: '加密密钥无法解密：可能换了电脑或 Windows 用户，请重新输入 key' },
+        { id: 'p_ghost', label: '幽灵优先', protocol: 'openai', baseUrl: 'http://127.0.0.1:8/v1', model: 'm-ghost', hasKey: true, keyUnavailable: true, keyUnavailableReason: 'DPAPI 不可达（系统层），请重启应用或联系支持' },
+        { id: 'p_ok', label: '正常行', protocol: 'anthropic', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', hasKey: true },
+      ]),
+    );
+    renderPage();
+
+    // keyUnavailable 优先于 hasKey：p_ghost 虽 hasKey:true 仍「key 需重输」
+    const badges = await screen.findAllByText('key 需重输');
+    expect(badges).toHaveLength(2);
+    // warn 徽标（沿 S3-B 用例 3 同口径：text-warn 类）
+    expect(badges[0]!.className).toContain('text-warn');
+    // 正常行不受影响：「key 已保存」在位
+    expect(screen.getByText('key 已保存')).toBeTruthy();
+    // title=reason（tooltip 承载 R8 文案）
+    expect(screen.getByTitle('加密密钥无法解密：可能换了电脑或 Windows 用户，请重新输入 key')).toBeTruthy();
+    expect(screen.getByTitle('DPAPI 不可达（系统层），请重启应用或联系支持')).toBeTruthy();
+  });
+
+  it('keyUnavailable 无 reason → title=兜底文案「换机或换用户后加密密钥不可解，请重新输入」', async () => {
+    vi.stubGlobal(
+      'fetch',
+      stubWithKeyRows([
+        { id: 'p_noreason', label: '无因行', protocol: 'openai', baseUrl: 'http://127.0.0.1:7/v1', model: 'm-nr', hasKey: false, keyUnavailable: true },
+      ]),
+    );
+    renderPage();
+
+    const badge = await screen.findByText('key 需重输');
+    expect(badge.className).toContain('text-warn');
+    expect(screen.getByTitle('换机或换用户后加密密钥不可解，请重新输入')).toBeTruthy();
+  });
+});

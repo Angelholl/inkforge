@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { emptyProvidersFile, mutateProvidersFile, providersFilePath, readProvidersFile, type LlmProfile, type ProvidersFile } from '../llm/providers-file';
+import { emptyProvidersFile, mutateProvidersFile, providersFilePath, readProvidersFile, readProvidersFileWithKeyState, type LlmProfile, type ProvidersFile } from '../llm/providers-file';
 import { listModels } from '../llm/discover';
 import { testProfile } from '../llm/probe';
 import type { Database } from '../db/open';
@@ -2285,9 +2285,16 @@ ${repairPrompt(first.errors)}`))).text,
   });
 
   // ── profiles（S1-C：providers.json 写入口；keyRef 只写不读回——响应/日志/错误消息三面零明文，掩码=hasKey 布尔）──
-  const profileView = (p: LlmProfile): Record<string, unknown> => {
+  /** B2-03：keyErrors 可选入参——仅 GET /api/profiles 传（解密失败行附 keyUnavailable+R8 固定文案）；POST/PUT 不传=形状零漂移。 */
+  const profileView = (p: LlmProfile, keyErrors?: Record<string, string>): Record<string, unknown> => {
     const { keyRef, ...rest } = p;
-    return { ...rest, hasKey: keyRef !== '' };
+    const view: Record<string, unknown> = { ...rest, hasKey: keyRef !== '' };
+    const reason = keyErrors?.[p.id];
+    if (reason !== undefined) {
+      view.keyUnavailable = true;
+      view.keyUnavailableReason = reason;
+    }
+    return view;
   };
   const mutateOrReply = (reply: FastifyReply, result: ProvidersFile | string, codeOverrides?: { notFound?: number; referenced?: number }): void => {
     if (typeof result === 'string') {
@@ -2306,9 +2313,10 @@ ${repairPrompt(first.errors)}`))).text,
   };
 
   app.get('/api/profiles', async () => {
-    const file = readProvidersFile() ?? emptyProvidersFile();
+    // B2-03：keyState 读——解密失败行附 keyUnavailable+reason（D-5 降级）；missing/invalid=零 profile 占位（与旧 ?? emptyProvidersFile() 零漂移）
+    const { file, keyErrors } = readProvidersFileWithKeyState();
     return {
-      profiles: file.profiles.map(profileView),
+      profiles: file.profiles.map((p) => profileView(p, keyErrors)),
       roles: file.roles,
       configVersion: file.configVersion,
       configPath: providersFilePath(),

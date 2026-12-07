@@ -89,6 +89,10 @@ export interface LlmProfileView {
   model: string;
   overrides?: LlmProfileOverrides;
   hasKey: boolean;
+  /** key 不可解（换机/换用户/DPAPI 不可达，D-5 降级；仅 GET /api/profiles 行在解密失败时附带，B2-03） */
+  keyUnavailable?: boolean;
+  /** R8 分类用户文案（固定常量，零 key 子串；缺省时 web 侧用兜底文案） */
+  keyUnavailableReason?: string;
   /** 仅 POST/PUT /api/profiles 响应附带（S3-A R1 章边界热生效语义；可选兼容，D-S3B-2） */
   effective?: 'next_chapter';
 }

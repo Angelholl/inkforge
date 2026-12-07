@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app';
 import { loadConfig } from '../../src/config';
 import { openDb, type Database } from '../../src/db/open';
@@ -10,6 +10,7 @@ import { backupBook } from '../../src/db/backup';
 import { configFilePath } from '../../src/settings';
 import { createDefaultMockProvider } from '../../src/llm/mock';
 import { providersFilePath } from '../../src/llm/providers-file';
+import { injectDpapiFfiForTest, type DpapiFfi } from '../../src/llm/dpapi';
 
 // 卡 S1-C fixture（钉：沿 api.test.ts:173-195 先例）——beforeAll 保存并覆盖到独立 tmpdir，afterAll 还原
 let dir: string;
@@ -375,5 +376,98 @@ describe('profiles effective + runtime-config（S3-A）', () => {
     const get = await app.inject({ method: 'GET', url: '/api/profiles' });
     expect(body.serviceConfigVersion).toBe((get.json() as { configVersion: number }).configVersion);
     expect(r.body).not.toContain('sk-'); // 只读端点零 key
+  });
+});
+
+// —— B2-03：keyUnavailable 露出（跨机降级 UX，D-5+§9；卡面=唯一真值源）——
+describe('profiles keyUnavailable 露出（B2-03）', () => {
+  const PREFIX = 'dpapi:v1:';
+  /** 假 FFI：哨兵往返成功（自检过 → mismatch 分类=换机/换用户文案）；外来密文 unprotect 失败。 */
+  const MARK = Buffer.from('MARK');
+  const markFfi = (): DpapiFfi => ({
+    protect: (plain) => ({ ok: true, data: Buffer.concat([MARK, plain]) }),
+    unprotect: (data) => (data.subarray(0, 4).equals(MARK) ? { ok: true, data: data.subarray(4) } : { ok: false, code: 13 }),
+  });
+
+  afterEach(() => {
+    injectDpapiFfiForTest(null);
+  });
+
+  /** 平台门调用期读取：临时钉 win32（本机即 win32，此为保证跨机可移植；测毕恢复描述符）。 */
+  async function withWin32<T>(fn: () => Promise<T>): Promise<T> {
+    const desc = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true, writable: true });
+    try {
+      return await fn();
+    } finally {
+      if (desc) Object.defineProperty(process, 'platform', desc);
+    }
+  }
+
+  it('红例：解密失败 profile → keyUnavailable:true+R8 文案+hasKey:false；响应零明文零 blob', async () => {
+    const foreign = PREFIX + Buffer.from('foreign-cipher-material', 'utf8').toString('base64');
+    fs.writeFileSync(
+      providersFilePath(),
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          configVersion: 1,
+          profiles: [{ id: 'p_dead', label: '死机档', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', keyRef: foreign, model: 'm-dead' }],
+          roles: { defaultProfileId: 'p_dead' },
+        },
+        null,
+        2,
+      ),
+    );
+    injectDpapiFfiForTest(markFfi);
+    const body = await withWin32(async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/profiles' });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { profiles: Record<string, unknown>[] };
+    });
+    const row = body.profiles[0]!;
+    expect(row.hasKey).toBe(false); // 与内存 '' 一致（D-5 降级）
+    expect(row.keyUnavailable).toBe(true);
+    expect(row.keyUnavailableReason).toBe('加密密钥无法解密：可能换了电脑或 Windows 用户，请重新输入 key');
+    // 响应面零明文零 blob（S1 读取面条款）：磁盘密文/明文材料/前缀/keyRef 字段均不出现
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain(foreign);
+    expect(raw).not.toContain('dpapi:v1:');
+    expect(raw).not.toContain('foreign-cipher-material');
+    expect(raw).not.toContain('keyRef');
+  });
+
+  it('正常 profile 不附 keyUnavailable：legacy 明文透传+可解密密文均 hasKey:true 且零新字段（形状钉）', async () => {
+    const okCipher = PREFIX + Buffer.concat([MARK, Buffer.from('sk-ok-material', 'utf8')]).toString('base64');
+    fs.writeFileSync(
+      providersFilePath(),
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          configVersion: 1,
+          profiles: [
+            { id: 'p_plain', label: '明文旧档', protocol: 'openai', baseUrl: 'http://127.0.0.1:9/v1', keyRef: 'sk-plain-legacy', model: 'm-plain' },
+            { id: 'p_ok', label: '密文可解', protocol: 'openai', baseUrl: 'http://127.0.0.1:8/v1', keyRef: okCipher, model: 'm-ok' },
+          ],
+          roles: { defaultProfileId: 'p_plain' },
+        },
+        null,
+        2,
+      ),
+    );
+    injectDpapiFfiForTest(markFfi);
+    const body = await withWin32(async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/profiles' });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { profiles: Record<string, unknown>[] };
+    });
+    expect(body.profiles[0]!.hasKey).toBe(true);
+    expect(body.profiles[0]!.keyUnavailable).toBeUndefined();
+    expect(body.profiles[1]!.hasKey).toBe(true);
+    expect(body.profiles[1]!.keyUnavailable).toBeUndefined();
+    // 零明文：内存明文（解密产物）与 legacy 明文均不出现在响应
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain('sk-ok-material');
+    expect(raw).not.toContain('sk-plain-legacy');
   });
 });

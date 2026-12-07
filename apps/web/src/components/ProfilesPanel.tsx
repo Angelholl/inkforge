@@ -368,7 +368,16 @@ export default function ProfilesPanel() {
             <Badge tone="info">{p.protocol}</Badge>
             <span className="text-muted">{p.model}</span>
             <span className="truncate text-muted">{p.baseUrl || '（无端点）'}</span>
-            {p.hasKey ? <Badge tone="ok">key 已保存</Badge> : <Badge tone="muted">key 未保存</Badge>}
+            {/* B2-03 三态：keyUnavailable 优先（跨机降级，warn+tooltip 承载 R8 文案或兜底）；重输路径=编辑表单 PUT 三态（undefined=不改/''=清除） */}
+            {p.keyUnavailable ? (
+              <span title={p.keyUnavailableReason ?? '换机或换用户后加密密钥不可解，请重新输入'}>
+                <Badge tone="warn">key 需重输</Badge>
+              </span>
+            ) : p.hasKey ? (
+              <Badge tone="ok">key 已保存</Badge>
+            ) : (
+              <Badge tone="muted">key 未保存</Badge>
+            )}
             <span className="ml-auto flex gap-2">
               <Button type="button" size="sm" onClick={() => startEdit(p)}>
                 编辑
