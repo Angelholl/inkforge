@@ -466,7 +466,21 @@ describe('S3-A 双进程集成（spawn index.ts）', () => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    if (root) fs.rmSync(root, { recursive: true, force: true });
+    if (root) {
+      // 时序裕量（hot-switch e2e 第二例负载抖动，S3-A 观察项「再犯即修」兑现）：taskkill /F 的句柄释放是异步的——
+      // 被杀进程树（service→supervisor→worker 孙进程）的 SQLite db/-wal/-shm 句柄在 taskkill 返回后可能仍未被 OS 回收，
+      // 立即 rmSync 与之竞态 → Windows EPERM（12-07 全量负载下两连实证；单跑无争用恒绿）。退避重试至到期。
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        try {
+          fs.rmSync(root, { recursive: true, force: true });
+          break;
+        } catch (e) {
+          if (Date.now() > deadline) throw e;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+    }
   });
 
   it('用例5：章 1 不变（fixture A 收到请求）→ 章 2 生效（fixture B 收到请求、configVersion 新值）', async () => {
