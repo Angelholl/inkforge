@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, apiErrorText } from '../api/client';
 import ProfilesPanel from '../components/ProfilesPanel';
-import { Badge, Button } from '../components/ui';
+import { Button } from '../components/ui';
 import { fieldLabel, numberBase, textareaBase } from '../components/Field';
 import { SectionHeader } from '../components/Section';
 
-/** 设置页（S1-D 重构为 profile 管理面：列表/编辑/绑定/状态见 ProfilesPanel）；质量/落地分级词表/flag 观测区块逐字节保留。 */
+/** 设置页（S1-D 重构为 profile 管理面：列表/编辑/绑定/状态见 ProfilesPanel）；质量/落地分级词表区块逐字节保留；「重构开关（只读观测）」分区按 owner 12-07 反馈②隐藏（用户无法理解；flags 端点与 client 方法保留，git 史可复原）。 */
 export default function SettingsPage() {
   const [scoreThreshold, setScoreThreshold] = useState('8');
   const [qualityMsg, setQualityMsg] = useState('');
@@ -15,28 +15,6 @@ export default function SettingsPage() {
   const [lwPath, setLwPath] = useState('');
   const [lwSaving, setLwSaving] = useState(false);
   const [lwMsg, setLwMsg] = useState('');
-  // L6-B flag 观测面（只读非控制）：30s 轮询，16 布尔 Badge 展示，无任何写回控件
-  const [flags, setFlags] = useState<Record<string, boolean> | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      api
-        .getRefactorFlags()
-        .then((r) => {
-          if (!cancelled) setFlags(r.flags ?? null);
-        })
-        .catch(() => {
-          /* 服务未连：保持空显示 */
-        });
-    };
-    load();
-    const t = setInterval(load, 30000);
-    return () => {
-      cancelled = true;
-      clearInterval(t);
-    };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,20 +139,6 @@ export default function SettingsPage() {
           </Button>
         </div>
         {lwMsg && <p className="mt-2 text-sm text-ok">{lwMsg}</p>}
-      </section>
-      <section className="mt-8">
-        <SectionHeader title="重构开关（只读观测）" size="lg" />
-        <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
-          {flags
-            ? Object.entries(flags).map(([k, v]) => (
-                <div key={k} className="flex items-center gap-2">
-                  <span className="font-mono">{k}</span>
-                  <Badge tone={v ? 'ok' : 'muted'}>{v ? 'on' : 'off'}</Badge>
-                </div>
-              ))
-            : <p className="col-span-2 text-muted">服务未连接</p>}
-        </div>
-        <p className="mt-2 text-xs text-muted">只读观测面：开关由环境变量控制，本页零写回。</p>
       </section>
     </main>
   );

@@ -292,40 +292,32 @@ describe('SettingsPage', () => {
   });
 });
 
-// L6-B：重构开关只读观测分区——16 项 Badge on/off，无 input 控件（参数零写回验收锚）
-describe('SettingsPage 重构开关分区（L6-B）', () => {
+// L6-B → owner 12-07 反馈②：「重构开关（只读观测）」分区隐藏（对用户无法理解）——钉隐藏态+flags 端点零调用（原 16 项渲染验收锚随分区移除，git 史可复原）
+describe('SettingsPage 重构开关分区（已隐藏，owner 12-07）', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
   });
 
-  const FLAG_KEYS = ['l1Contract','l1ContractShadow','wdigest','l2Operator','l2OperatorShadow','l3Supply','l3SupplyShadow','l4GateBind','l4GateBindShadow','l4Mem','l4MemShadow','l4Telem','l5QcReal','l5QcRealShadow','l5Triage','l5TriageShadow'];
-
-  it('重构开关分区渲染 16 项且只读（无 input 控件）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (url.endsWith('/api/refactor/flags')) {
-          const flags: Record<string, boolean> = {};
-          for (const k of FLAG_KEYS) flags[k] = k === 'l5Triage';
-          return jsonResponse({ flags });
-        }
-        if (url.endsWith('/api/settings/quality')) {
-          return jsonResponse(init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true });
-        }
-        if (url.endsWith('/api/landing-words')) {
-          return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
-        }
-        if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
-        return jsonResponse(profilesResponse);
-      }),
-    );
+  it('重构开关分区不再渲染，且不再调用 /api/refactor/flags', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/refactor/flags')) return jsonResponse({ flags: { l5Triage: true } });
+      if (url.endsWith('/api/settings/quality')) {
+        return jsonResponse(init?.method === 'PUT' ? { saved: true, restartRequired: false } : { scoreThreshold: 8, isDefault: true });
+      }
+      if (url.endsWith('/api/landing-words')) {
+        return jsonResponse({ text: '', counts: { h: 0, l: 0 }, sections: ['H', 'L'], path: 'x' });
+      }
+      if (init?.method === 'PUT') return jsonResponse({ saved: true, restartRequired: true });
+      return jsonResponse(profilesResponse);
+    });
+    vi.stubGlobal('fetch', fetchMock);
     renderPage();
 
-    expect(await screen.findByText('重构开关（只读观测）')).toBeTruthy();
-    await waitFor(() => expect(screen.getByText('l5Triage').textContent).toBeTruthy());
-    for (const k of FLAG_KEYS) expect(screen.getByText(k)).toBeTruthy();
-    expect(screen.getByText('l5Triage').closest('section')!.querySelectorAll('input').length).toBe(0);
+    await waitFor(() => expect(screen.getAllByTestId('profile-row')).toHaveLength(2));
+    expect(screen.queryByText('重构开关（只读观测）')).toBeNull();
+    expect(screen.queryByText('l5Triage')).toBeNull();
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('/api/refactor/flags'))).toHaveLength(0);
   });
 });
 
@@ -414,6 +406,30 @@ describe('SettingsPage profile 管理面（S1-D）', () => {
     expect(body.keyRef).toBe('sk-new-key');
     // 界面任何位置不回显已存 key 明文
     expect(screen.queryByText('sk-new-key')).toBeNull();
+  });
+
+  it('新建表单含「取消」按钮 → 点击关闭表单（owner 12-07 反馈①：新建后无取消出口）', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click(await screen.findByText('新建 profile'));
+    expect(screen.getByRole('button', { name: '保存' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '取消' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保存' })).toBeNull());
+    expect(screen.queryByLabelText('API Key')).toBeNull();
+  });
+
+  it('编辑表单「取消」同样关闭（退出不必保存）', async () => {
+    vi.stubGlobal('fetch', stubFetchWithProfiles());
+    renderPage();
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '编辑' }))[0]);
+    expect(screen.getByRole('button', { name: '取消' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保存' })).toBeNull());
   });
 
   it('编辑留空 key → PUT 请求体无 keyRef 键（只写语义钉死）', async () => {

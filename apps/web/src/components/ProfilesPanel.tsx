@@ -193,6 +193,8 @@ export default function ProfilesPanel() {
     setDiscoverMsg('');
     setLayerResult(null);
     setLayerError('');
+    setTestMsg(''); // 同族防泄漏（取消按钮配套）：重开表单不带旧测试结果
+    setTestError('');
     setDraft(emptyDraft());
   };
 
@@ -204,7 +206,22 @@ export default function ProfilesPanel() {
     setDiscoverMsg('');
     setLayerResult(null);
     setLayerError('');
+    setTestMsg(''); // 同族防泄漏：重开表单不带旧测试结果
+    setTestError('');
     setDraft(draftFromProfile(p));
+  };
+
+  // owner 12-07 反馈①：表单无退出出口——取消=关表单并清空表单相关状态（列表数据零触碰）
+  const cancelForm = (): void => {
+    setDraft(null);
+    setFormError('');
+    setToast('');
+    setTestMsg('');
+    setTestError('');
+    setDiscoverMsg('');
+    setDiscoveredModels([]);
+    setLayerResult(null);
+    setLayerError('');
   };
 
   const saveProfile = async (): Promise<void> => {
@@ -586,6 +603,10 @@ export default function ProfilesPanel() {
           <div className="flex items-center gap-3">
             <Button type="submit" variant="primary" loading={saving}>
               保存
+            </Button>
+            {/* owner 12-07 反馈①：取消出口（新建/编辑态同用） */}
+            <Button type="button" variant="secondary" onClick={cancelForm}>
+              取消
             </Button>
             <Button type="button" variant="secondary" loading={testing} onClick={() => void testConnection()}>
               测试连接
