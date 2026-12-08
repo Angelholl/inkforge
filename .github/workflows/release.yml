@@ -62,7 +62,7 @@ jobs:
         shell: bash
 
       - name: Audit
-        run: pnpm audit --prod || (sleep 15 && pnpm audit --prod)
+        run: node scripts/ci-audit.mjs
         shell: bash
 
       - name: Sidecar node
