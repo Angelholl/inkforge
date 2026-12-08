@@ -14,17 +14,10 @@ import {
 import { Badge, Button } from './ui';
 import { fieldLabel, inputBase, numberBase, selectBase } from './Field';
 import { SectionHeader } from './Section';
+import { PROVIDER_PRESETS } from '@inkforge/shared';
 
-// 预设镜像常量（与 apps/server/src/llm/presets.ts 同步；钉值=S1-A presets.ts 实读转录，改动须双侧同步）
-const PRESETS = [
-  { id: 'strata', label: 'Strata', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
-  { id: 'lm-studio', label: 'LM Studio', protocol: 'anthropic' as const, defaultBaseUrl: 'http://127.0.0.1:1234/api/v0', defaultModel: '', defaultContextWindow: 524288, defaultMaxOutput: 8192 },
-  { id: 'custom', label: '自定义', protocol: 'anthropic' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 },
-  { id: 'deepseek', label: 'DeepSeek', protocol: 'openai' as const, defaultBaseUrl: 'https://api.deepseek.com', defaultModel: '', defaultContextWindow: 65536, defaultMaxOutput: 8192 },
-  { id: 'ollama', label: 'Ollama', protocol: 'openai' as const, defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModel: '', defaultContextWindow: 8192, defaultMaxOutput: 4096 },
-  { id: 'siliconflow', label: 'SiliconFlow', protocol: 'openai' as const, defaultBaseUrl: 'https://api.siliconflow.cn/v1', defaultModel: '', defaultContextWindow: 32768, defaultMaxOutput: 8192 },
-  { id: 'openai-compatible', label: 'OpenAI 兼容', protocol: 'openai' as const, defaultBaseUrl: '', defaultModel: '', defaultContextWindow: 200000, defaultMaxOutput: 8192 },
-];
+// 预设单一真值源=@inkforge/shared（JC#2 迁移，双侧镜像同步负担消除）；别名保消费点零改动
+const PRESETS = PROVIDER_PRESETS;
 
 const ROLE_NAMES: LlmRoleName[] = ['planner', 'drafter', 'qc', 'rewriter', 'summarizer', 'refiner'];
 const ROLE_LABELS: Record<LlmRoleName, string> = {
