@@ -102,7 +102,7 @@ import type { AppConfig } from '../config';
 import type { CompiledGuidance, GuidanceOutcome } from './compiler';
 import type { ContractBody } from '../contract/types';
 import { compileGuidance } from './compiler';
-import * as contractsRepo from '../db/repositories/contracts';
+import { resolveContractBody, hasContractBodyShape } from '../contract/body';
 
 export type ChapterGuidanceOutcome =
   | { kind: 'off' }
@@ -110,22 +110,14 @@ export type ChapterGuidanceOutcome =
   | { kind: 'skipped'; reason: 'no_contract_hash' | 'contract_row_missing' | 'contract_body_corrupt' }
   | { kind: 'compiled'; outcome: CompiledGuidance };
 
-/** 双 flag 消费入口：off=零行为；shadow 主 off=只算不注入；主 on=契约钉版取数编译，缺席三态显式 skip（禁静默默认）。shadow 与主同开=主优先（章程 §5 影子开≠切流）。 */
+/** 双 flag 消费入口：off=零行为；shadow 主 off=只算不注入；主 on=契约钉版取数编译，缺席三态显式 skip（禁静默默认）。shadow 与主同开=主优先（章程 §5 影子开≠切流）。JC#1：取数链收口 resolveContractBody 共享原语（行为零变化，library-resolve 特征化钉死）。 */
 export function resolveChapterGuidance(db: Database, config: AppConfig, input: { runRow: { contractHash?: string } | undefined; chapterNo: number }): ChapterGuidanceOutcome {
   if (config.l2Operator) {
-    if (!input.runRow?.contractHash) return { kind: 'skipped', reason: 'no_contract_hash' };
-    const row = contractsRepo.getContractVersionByHash(db, input.runRow.contractHash);
-    if (!row) return { kind: 'skipped', reason: 'contract_row_missing' };
-    let body: unknown;
-    try {
-      body = JSON.parse(row.bodyJson);
-    } catch {
-      return { kind: 'skipped', reason: 'contract_body_corrupt' }; // parse 抛错转显式 skip，非兜底
+    const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
+    if (res.kind !== 'ok') {
+      return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' }; // 缺席三态显式 skip，非兜底
     }
-    const contractBody = body as ContractBody;
-    if (!contractBody || typeof contractBody !== 'object' || !('styleProfile' in contractBody) || !('voice' in contractBody)) {
-      return { kind: 'skipped', reason: 'contract_body_corrupt' };
-    }
+    const contractBody = res.body as ContractBody;
     ensureOperatorSeeds(db);
     const outcome = compileGuidance({
         contractBody,
@@ -140,16 +132,8 @@ export function resolveChapterGuidance(db: Database, config: AppConfig, input: {
   if (config.l2OperatorShadow) {
     ensureOperatorSeeds(db);
     // shadow=只算不注入：body 同主路径（契约钉版），缺席=空 axes 占位（观测选配面；影子读数非条件真值消费）
-    const row = input.runRow?.contractHash ? contractsRepo.getContractVersionByHash(db, input.runRow.contractHash) : undefined;
-    let contractBody: ContractBody | undefined;
-    if (row) {
-      try {
-        const parsed = JSON.parse(row.bodyJson) as ContractBody;
-        if (parsed && typeof parsed === 'object' && 'styleProfile' in parsed && 'voice' in parsed) contractBody = parsed;
-      } catch {
-        /* 坏形=占位 */
-      }
-    }
+    const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
+    const contractBody = res.kind === 'ok' ? (res.body as ContractBody) : undefined; // 行缺/坏 JSON/坏形=占位（原语 corrupt 覆盖原宽松读取语义）
     const shadowBody = contractBody ?? ({ schemaVersion: 1, styleProfile: { axes: {} }, voice: {} } as unknown as ContractBody);
     return { kind: 'shadow', outcome: compileGuidance({ contractBody: shadowBody, chapterNo: input.chapterNo, step: 'draft', rows: listActiveOperators(db), fallbackRows: listMinimalSafeOperators(db) }) };
   }

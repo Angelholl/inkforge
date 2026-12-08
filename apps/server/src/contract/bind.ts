@@ -1,7 +1,7 @@
 import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
 import { L1_GATE_PARAM_DEFAULTS } from './defaults';
-import * as contractsRepo from '../db/repositories/contracts';
+import { resolveContractBody } from './body';
 
 /** 派生自契约四项（defaults.ts notation 白名单）；独立红线四项结构性不在场=禁消费的落地形态。 */
 export interface BoundGateParams {
@@ -32,22 +32,17 @@ function extractDerived(gateParams: unknown): BoundGateParams | undefined {
   return out as BoundGateParams;
 }
 
-/** 双 flag 消费入口（resolveChapterGuidance 先例同构）：主 on=契约 gateParams 四派生项出件；shadow=与 L1_GATE_PARAM_DEFAULTS 差分；主 on 缺席三态显式 skip（禁静默默认）。 */
+/** 双 flag 消费入口（resolveChapterGuidance 先例同构）：主 on=契约 gateParams 四派生项出件；shadow=与 L1_GATE_PARAM_DEFAULTS 差分；主 on 缺席三态显式 skip（禁静默默认）。JC#1：取数链收口 resolveContractBody 共享原语（行为零变化，bind.test.ts 钉死）。 */
 export function resolveBoundGateParams(db: Database, config: AppConfig, runRow: { contractHash?: string } | undefined): GateBindOutcome {
   if (!config.l4GateBind && !config.l4GateBindShadow) return { kind: 'off' };
   const defaultsDerived = extractDerived(L1_GATE_PARAM_DEFAULTS)!;
   const shadowAbsent = (): GateBindOutcome => ({ kind: 'shadow', bound: defaultsDerived, diffs: [] }); // shadow 缺席=defaults 占位（影子读数非条件真值消费，guidance shadow 先例同构）：无差分不出件
-  if (!runRow?.contractHash) return config.l4GateBind ? { kind: 'skipped', reason: 'no_contract_hash' } : shadowAbsent();
-  const row = contractsRepo.getContractVersionByHash(db, runRow.contractHash);
-  if (!row) return config.l4GateBind ? { kind: 'skipped', reason: 'contract_row_missing' } : shadowAbsent();
-  let body: unknown;
-  try {
-    body = JSON.parse(row.bodyJson);
-  } catch {
-    return config.l4GateBind ? { kind: 'skipped', reason: 'contract_body_corrupt' } : shadowAbsent(); // parse 抛错：主 on 转显式 skip 非兜底；shadow 占位
+  const res = resolveContractBody(db, runRow?.contractHash, (b) => extractDerived((b as { gateParams?: unknown } | undefined)?.gateParams) !== undefined);
+  if (res.kind !== 'ok') {
+    if (!config.l4GateBind) return shadowAbsent(); // shadow 缺席=占位；主 on 转显式 skip 非兜底
+    return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' };
   }
-  const derived = extractDerived((body as { gateParams?: unknown } | undefined)?.gateParams);
-  if (!derived) return config.l4GateBind ? { kind: 'skipped', reason: 'contract_body_corrupt' } : shadowAbsent();
+  const derived = extractDerived((res.body as { gateParams?: unknown }).gateParams)!; // validate 已保证四键有限正数，重提取必出件
   if (config.l4GateBind) return { kind: 'bound', bound: derived }; // 主 on 优先（shadow 与主同开=主优先）
   const diffs = DERIVED_KEYS.filter((k) => derived[k] !== L1_GATE_PARAM_DEFAULTS[k]).map((k) => ({ key: k, contract: derived[k], current: L1_GATE_PARAM_DEFAULTS[k] }));
   return { kind: 'shadow', bound: derived, diffs };

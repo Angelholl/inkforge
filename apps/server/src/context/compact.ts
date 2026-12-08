@@ -4,7 +4,7 @@ import { assembleContext } from './assembler';
 import type { AppConfig } from '../config';
 import { STYLE_DIMENSIONS } from '@inkforge/shared';
 import type { Database } from '../db/open';
-import * as contractsRepo from '../db/repositories/contracts';
+import { resolveContractBody, hasContractBodyShape } from '../contract/body';
 
 /** 契约稳定前缀（D-2 行序钉值；机械拼接禁转述；执行者禁改表头字面）。
  * 行序：【契约·声线目标】medianSentenceLen=…/p90SentenceLen=…/dialogueRatio=…/uniqueCharRatio=…
@@ -76,39 +76,19 @@ export type CompactSupplyOutcome =
   | { kind: 'skipped'; reason: 'no_contract_hash' | 'contract_row_missing' | 'contract_body_corrupt' }
   | { kind: 'compiled'; body: ContractBody };
 
-function readContractBodyLoose(db: Database, hash: string): ContractBody | undefined {
-  const row = contractsRepo.getContractVersionByHash(db, hash);
-  if (!row) return undefined;
-  try {
-    const parsed = JSON.parse(row.bodyJson) as ContractBody;
-    if (parsed && typeof parsed === 'object' && 'styleProfile' in parsed && 'voice' in parsed) return parsed;
-  } catch {
-    /* 坏形=占位 */
-  }
-  return undefined;
-}
-
 /** 双 flag 消费入口（形态=resolveChapterGuidance guidance/library.ts 逐点同构）：
- * off=零行为；shadow 单开=契约读取坏形占位（影子读数非条件真值消费）；主 on=契约缺席三态显式 skip（禁静默默认）。shadow 与主同开=主优先（影子开≠切流）。 */
+ * off=零行为；shadow 单开=契约读取坏形占位（影子读数非条件真值消费）；主 on=契约缺席三态显式 skip（禁静默默认）。shadow 与主同开=主优先（影子开≠切流）。JC#1：取数链收口 resolveContractBody 共享原语（行为零变化，compact-resolve 特征化钉死；原 readContractBodyLoose 语义由原语 corrupt 态覆盖）。 */
 export function resolveCompactSupply(db: Database, config: AppConfig, input: { runRow: { contractHash?: string } | undefined }): CompactSupplyOutcome {
   if (config.l3Supply) {
-    if (!input.runRow?.contractHash) return { kind: 'skipped', reason: 'no_contract_hash' };
-    const row = contractsRepo.getContractVersionByHash(db, input.runRow.contractHash);
-    if (!row) return { kind: 'skipped', reason: 'contract_row_missing' };
-    let body: unknown;
-    try {
-      body = JSON.parse(row.bodyJson);
-    } catch {
-      return { kind: 'skipped', reason: 'contract_body_corrupt' }; // parse 抛错转显式 skip，非兜底
+    const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
+    if (res.kind !== 'ok') {
+      return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' }; // 缺席三态显式 skip，非兜底
     }
-    const contractBody = body as ContractBody;
-    if (!contractBody || typeof contractBody !== 'object' || !('styleProfile' in contractBody) || !('voice' in contractBody)) {
-      return { kind: 'skipped', reason: 'contract_body_corrupt' };
-    }
-    return { kind: 'compiled', body: contractBody };
+    return { kind: 'compiled', body: res.body as ContractBody };
   }
   if (config.l3SupplyShadow) {
-    const body = input.runRow?.contractHash ? readContractBodyLoose(db, input.runRow.contractHash) : undefined;
+    const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
+    const body = res.kind === 'ok' ? (res.body as ContractBody) : undefined; // 行缺/坏 JSON/坏形=body 省略（原 readContractBodyLoose 语义）
     return { kind: 'shadow', ...(body ? { body } : {}) };
   }
   return { kind: 'off' };
