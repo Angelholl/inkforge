@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resolveContractBody, hasContractBodyShape } from '../../src/contract/body';
+import { resolveContractBody, hasContractBodyShape, contractSkipReason } from '../../src/contract/body';
 import { migrate } from '../../src/db/migrate';
 import { openDb, type Database } from '../../src/db/open';
 import * as contractsRepo from '../../src/db/repositories/contracts';
@@ -49,6 +49,12 @@ describe('resolveContractBody 共享原语（JC#1）', () => {
     insertContract('h4', JSON.stringify({ anything: 1 }));
     expect(resolveContractBody(db, 'h4').kind).toBe('ok');
     expect(resolveContractBody(db, 'h4', () => false)).toEqual({ kind: 'corrupt' });
+  });
+
+  it('contractSkipReason：非 ok 三态 → skip 原因全映射（评审修正 JC#1）', () => {
+    expect(contractSkipReason({ kind: 'no_hash' })).toBe('no_contract_hash');
+    expect(contractSkipReason({ kind: 'row_missing' })).toBe('contract_row_missing');
+    expect(contractSkipReason({ kind: 'corrupt' })).toBe('contract_body_corrupt');
   });
 
   it('hasContractBodyShape：styleProfile+voice 双键在场（null/非对象/单键均 false）', () => {

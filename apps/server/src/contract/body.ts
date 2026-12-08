@@ -39,3 +39,11 @@ export function resolveContractBody(
   if (validate && !validate(body)) return { kind: 'corrupt' };
   return { kind: 'ok', body };
 }
+
+/** 非 ok 三态（评审修正 JC#1：bind/library/compact 三站点逐字重复收口）。 */
+export type FailedContractBody = Exclude<ContractBodyResult, { kind: 'ok' }>;
+
+/** 结果→skip 原因全映射（纯函数零行为改变；body.test 钉死）。 */
+export function contractSkipReason(res: FailedContractBody): 'no_contract_hash' | 'contract_row_missing' | 'contract_body_corrupt' {
+  return res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt';
+}

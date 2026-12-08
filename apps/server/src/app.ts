@@ -44,10 +44,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     const res = reply.raw;
     let statusCode = res.statusCode;
     statusCode = statusCode >= 400 && statusCode <= 599 ? statusCode : 500;
-    const e = error as Error & { headers?: unknown; statusCode?: unknown; status?: unknown };
-    if (e.headers !== undefined) reply.headers(e.headers as Record<string, string>);
-    if ((e.statusCode as number) >= 400 && (e.statusCode as number) <= 599) statusCode = e.statusCode as number;
-    else if ((e.status as number) >= 400 && (e.status as number) <= 599) statusCode = e.status as number;
+    // error != null 守卫沿 fastify 5.12.8 setErrorHeaders 原样（评审修正：throw null 边角不偏离默认 handler）
+    const e = error as (Error & { headers?: unknown; statusCode?: unknown; status?: unknown }) | null;
+    if (e != null) {
+      if (e.headers !== undefined) reply.headers(e.headers as Record<string, string>);
+      if ((e.statusCode as number) >= 400 && (e.statusCode as number) <= 599) statusCode = e.statusCode as number;
+      else if ((e.status as number) >= 400 && (e.status as number) <= 599) statusCode = e.status as number;
+    }
     reply.code(statusCode).send(error);
   });
   app.get('/api/health', async () => ({ ok: true, version: '0.3.0' }));

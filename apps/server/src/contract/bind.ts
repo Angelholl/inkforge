@@ -1,7 +1,7 @@
 import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
 import { L1_GATE_PARAM_DEFAULTS } from './defaults';
-import { resolveContractBody } from './body';
+import { resolveContractBody, contractSkipReason } from './body';
 
 /** 派生自契约四项（defaults.ts notation 白名单）；独立红线四项结构性不在场=禁消费的落地形态。 */
 export interface BoundGateParams {
@@ -40,7 +40,7 @@ export function resolveBoundGateParams(db: Database, config: AppConfig, runRow: 
   const res = resolveContractBody(db, runRow?.contractHash, (b) => extractDerived((b as { gateParams?: unknown } | undefined)?.gateParams) !== undefined);
   if (res.kind !== 'ok') {
     if (!config.l4GateBind) return shadowAbsent(); // shadow 缺席=占位；主 on 转显式 skip 非兜底
-    return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' };
+    return { kind: 'skipped', reason: contractSkipReason(res) };
   }
   const derived = extractDerived((res.body as { gateParams?: unknown }).gateParams)!; // validate 已保证四键有限正数，重提取必出件
   if (config.l4GateBind) return { kind: 'bound', bound: derived }; // 主 on 优先（shadow 与主同开=主优先）

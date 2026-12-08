@@ -102,7 +102,7 @@ import type { AppConfig } from '../config';
 import type { CompiledGuidance, GuidanceOutcome } from './compiler';
 import type { ContractBody } from '../contract/types';
 import { compileGuidance } from './compiler';
-import { resolveContractBody, hasContractBodyShape } from '../contract/body';
+import { resolveContractBody, hasContractBodyShape, contractSkipReason } from '../contract/body';
 
 export type ChapterGuidanceOutcome =
   | { kind: 'off' }
@@ -115,7 +115,7 @@ export function resolveChapterGuidance(db: Database, config: AppConfig, input: {
   if (config.l2Operator) {
     const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
     if (res.kind !== 'ok') {
-      return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' }; // 缺席三态显式 skip，非兜底
+      return { kind: 'skipped', reason: contractSkipReason(res) }; // 缺席三态显式 skip，非兜底
     }
     const contractBody = res.body as ContractBody;
     ensureOperatorSeeds(db);

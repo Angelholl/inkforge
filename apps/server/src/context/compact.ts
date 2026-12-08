@@ -4,7 +4,7 @@ import { assembleContext } from './assembler';
 import type { AppConfig } from '../config';
 import { STYLE_DIMENSIONS } from '@inkforge/shared';
 import type { Database } from '../db/open';
-import { resolveContractBody, hasContractBodyShape } from '../contract/body';
+import { resolveContractBody, hasContractBodyShape, contractSkipReason } from '../contract/body';
 
 /** 契约稳定前缀（D-2 行序钉值；机械拼接禁转述；执行者禁改表头字面）。
  * 行序：【契约·声线目标】medianSentenceLen=…/p90SentenceLen=…/dialogueRatio=…/uniqueCharRatio=…
@@ -82,7 +82,7 @@ export function resolveCompactSupply(db: Database, config: AppConfig, input: { r
   if (config.l3Supply) {
     const res = resolveContractBody(db, input.runRow?.contractHash, hasContractBodyShape);
     if (res.kind !== 'ok') {
-      return { kind: 'skipped', reason: res.kind === 'no_hash' ? 'no_contract_hash' : res.kind === 'row_missing' ? 'contract_row_missing' : 'contract_body_corrupt' }; // 缺席三态显式 skip，非兜底
+      return { kind: 'skipped', reason: contractSkipReason(res) }; // 缺席三态显式 skip，非兜底
     }
     return { kind: 'compiled', body: res.body as ContractBody };
   }

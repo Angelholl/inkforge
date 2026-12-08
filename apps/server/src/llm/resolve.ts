@@ -2,7 +2,7 @@ import { getPreset } from './presets';
 import type { LlmProtocol } from './presets';
 import type { AppConfig, ProviderConfig, RoleName } from '../config';
 
-/** 零 profile/解析落空（S1-B）：HTTP 层转 503（routes.ts llmGuard）；mock 演示豁免见 resolveRole。 */
+/** 零 profile/解析落空（S1-B）：HTTP 层转 503（app.ts setErrorHandler 全局映射；JC#3 收敛原 routes.ts llmGuard）；mock 演示豁免见 resolveRole。 */
 export class NoProfileError extends Error {}
 
 export interface RoleResolution {

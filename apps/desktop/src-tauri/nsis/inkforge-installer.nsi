@@ -30,6 +30,7 @@ ManifestDPIAwareness PerMonitorV2
 !include "StrFunc.nsh"
 ${StrCase}
 ${StrLoc}
+${UnStrCase} ; HR-1 评审修正：卸载段内 Call 只许 un.* 函数（NSIS 硬规则）——生成 Function un.StrCase 供 Section Uninstall 守卫大小写规范化用
 
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -483,6 +484,8 @@ Var HR1_HEAD
 Var HR1_SILENT
 Var HR1_PTR
 Var HR1_FILE
+Var HR1_TLOW
+Var HR1_ILOW
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
 Function un.ConfirmShow ; Add add a `Delete app data` check box
@@ -5480,12 +5483,14 @@ Section Uninstall
     Goto hr1_end ; 第3字符非分隔符 → 不生效（如 "C:data" 盘相对）
     hr1_adopt:
     StrCpy $HR1_TARGET "$HR1_CONTENT"
-    ; 守卫：target == $INSTDIR 或 target 为 $INSTDIR 祖先目录 → 跳过删除（防灾难性删除；与 IDNO 语义一致=数据保留）
-    StrCmp "$HR1_TARGET" "$INSTDIR" hr1_end
-    StrLen $HR1_LEN $HR1_TARGET
-    StrCpy $HR1_HEAD "$INSTDIR" $HR1_LEN ; INSTDIR 前 LEN 字符
-    StrCmp "$HR1_HEAD" "$HR1_TARGET" 0 hr1_prompt ; 前缀不符 → 非祖先 → 正常提示
-    StrCpy $HR1_CHAR "$INSTDIR" 1 $HR1_LEN ; INSTDIR[LEN]（空串=串尾）
+    ; 守卫（大小写规范化比较——Windows 路径大小写不敏感，评审修正）：target == $INSTDIR 或祖先 → 跳过删除（防灾难性删除；与 IDNO 语义一致=数据保留）
+    ${UnStrCase} $HR1_TLOW $HR1_TARGET "L"
+    ${UnStrCase} $HR1_ILOW $INSTDIR "L"
+    StrCmp "$HR1_TLOW" "$HR1_ILOW" hr1_end
+    StrLen $HR1_LEN $HR1_TLOW
+    StrCpy $HR1_HEAD "$HR1_ILOW" $HR1_LEN ; INSTDIR（小写化）前 LEN 字符
+    StrCmp "$HR1_HEAD" "$HR1_TLOW" 0 hr1_prompt ; 前缀不符 → 非祖先 → 正常提示
+    StrCpy $HR1_CHAR "$HR1_ILOW" 1 $HR1_LEN ; INSTDIR[LEN]（空串=串尾）
     StrCmp "$HR1_CHAR" "" hr1_end ; INSTDIR == TARGET → 跳过
     StrCmp "$HR1_CHAR" "\" hr1_end ; 祖先目录 → 跳过
     StrCmp "$HR1_CHAR" "/" hr1_end ; 祖先目录 → 跳过
