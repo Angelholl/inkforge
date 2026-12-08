@@ -132,15 +132,6 @@ export interface RouteState {
 export async function registerRoutes(app: FastifyInstance, state: RouteState): Promise<void> {
   const { db, config, provider, bus, runAborts } = state;
 
-  // 卡 S1-B：LLM 路由 503 guard——零 profile=配置缺失非业务降级，503 优先于 502/degraded/warnings
-  const llmGuard = (reply: FastifyReply, e: unknown): boolean => {
-    if (e instanceof NoProfileError) {
-      reply.code(503).send({ error: e.message });
-      return true;
-    }
-    return false;
-  };
-
   await app.register(cors, {
     origin: ['http://localhost:5173', 'tauri://localhost', 'http://tauri.localhost'],
     // 默认仅 GET/HEAD/POST，DELETE 预检会被浏览器拒（书架删除 Failed to fetch 根因）
@@ -215,13 +206,9 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     const book0 = booksRepo.getBook(db, bookId)!; // 上方已验存在
     if (!book0.spectrumProfileId) return reply.code(400).send({ error: '未绑定人物光谱档案' });
     // planner 注入缝沿 plot/spectrum 测试先例（缺省 createRoleProvider 指向真实地址会挂死）
-    try {
-      const provider = state.plannerProvider ?? createRoleProvider(config, 'planner');
-      reply.send(await instantiateCharacters({ db, provider }, { bookId, maxCards: body.maxCards }));
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
-    }
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const provider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    reply.send(await instantiateCharacters({ db, provider }, { bookId, maxCards: body.maxCards }));
   });
 
   app.put('/api/books/:bookId/characters/:characterId', async (req, reply) => {
@@ -420,7 +407,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
           booksRepo.setBookStyleBinding(db, bookId, { primaryProfileId: profileId, auxProfileIds: [], dimsSource: {} }, JSON.stringify(bundle));
           styleProfileId = profileId;
         } catch (e) {
-          if (llmGuard(reply, e)) return; // S1-B：零 profile=配置缺失，503 优先于 warnings 降级
+          if (e instanceof NoProfileError) throw e; // JC#3：零 profile → 全局 handler 503 优先于 warnings 降级
           warnings.push(`文风节导入风格档案失败：${(e as Error).message}（书已建成，可在蒸馏工作台手动蒸馏）`);
         }
       }
@@ -455,7 +442,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       );
       reply.send(result);
     } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile=配置缺失，503 优先于 502
+      if (e instanceof NoProfileError) throw e; // JC#3：零 profile → 全局 handler 503 优先于 502
       reply.code(502).send({ error: 'refine failed', reason: (e as Error).message });
     }
   });
@@ -532,13 +519,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       seedBrief = renderSeedBrief(renderBlueprintText(parsed.blueprint)) || undefined;
     }
     // FB-F5-1（DEC-2026-1125-03）：核心提取为 suggestBlueprintCore，单章路由与批量端点共用同一装配/合并语义
-    let r;
-    try {
-      r = await suggestBlueprintCore(bookId, body.chapterNo, seed, seedBrief);
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
-    }
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const r = await suggestBlueprintCore(bookId, body.chapterNo, seed, seedBrief);
     return reply.code(r.code).send(r.payload);
   });
 
@@ -546,9 +528,8 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
     // FB-F5-1（DEC-2026-1125-03）：批量蓝图建议——逐章串行、只落蓝图不跑正文（critic 锁边界）
     const { bookId } = req.params as { bookId: string };
     if (!booksRepo.getBook(db, bookId)) return reply.code(404).send({ error: 'not found' });
-    let result;
-    try {
-      result = await batchBlueprintSuggest(
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const result = await batchBlueprintSuggest(
       {
         db,
         config,
@@ -560,11 +541,7 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
         },
       },
       { bookId },
-      );
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
-    }
+    );
     reply.send(result);
   });
 
@@ -606,26 +583,21 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       { name: 'characters', content: charactersText, budgetChars: 1500, stable: false, keep: 'head' as const },
       { name: 'task', content: taskText, budgetChars: 800, stable: false, keep: 'head' as const },
     ].filter((s) => s.content !== '');
-    let res;
-    try {
-      const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
-      const totalBudget = plannerCap.contextWindow - plannerCap.maxOutput - 500;
-      const assembled = assembleContext(slots, totalBudget);
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const totalBudget = plannerCap.contextWindow - plannerCap.maxOutput - 500;
+    const assembled = assembleContext(slots, totalBudget);
 
-      const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
-      res = await plannerProvider.complete({
-        system: assembled.system,
-        user: assembled.user,
-        temperature: plannerCap.temperature ?? 0.3, // S1-B 收编：profile.overrides.temperature
-        topP: plannerCap.topP ?? 0.9, // S1-B 收编
-        maxOutputTokens: plannerCap.maxOutput,
-        timeoutMs: plannerCap.timeoutMs ?? 180000, // S1-B 收编
-        meta: { step: 'summarize' as const },
-      });
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
-    }
+    const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    const res = await plannerProvider.complete({
+      system: assembled.system,
+      user: assembled.user,
+      temperature: plannerCap.temperature ?? 0.3, // S1-B 收编：profile.overrides.temperature
+      topP: plannerCap.topP ?? 0.9, // S1-B 收编
+      maxOutputTokens: plannerCap.maxOutput,
+      timeoutMs: plannerCap.timeoutMs ?? 180000, // S1-B 收编
+      meta: { step: 'summarize' as const },
+    });
     const description = normalizeDescriptionDraft(res.text);
     if (description === '') return reply.code(502).send({ error: 'description suggest failed: empty output' });
     // 只回草稿供预览；落库仍走 PUT /meta，本端点任何路径不写库。
@@ -783,44 +755,40 @@ export async function registerRoutes(app: FastifyInstance, state: RouteState): P
       { name: 'task', content: renderOutlineTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
     // DEC-2026-1130-02：输出预算随章数放大，prompt 预算反向让位（沿 chapter.ts 槽位合计口径）。
-    try {
-      const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
-      const outputBudget = estimateOutputBudget(
-        chapterCount * 70,
-        slots.reduce((sum, s) => sum + s.budgetChars, 0),
-        plannerCap.provider,
-      );
-      const totalBudget = plannerCap.contextWindow - outputBudget - 500;
-      const assembled = assembleContext(slots, totalBudget);
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const outputBudget = estimateOutputBudget(
+      chapterCount * 70,
+      slots.reduce((sum, s) => sum + s.budgetChars, 0),
+      plannerCap.provider,
+    );
+    const totalBudget = plannerCap.contextWindow - outputBudget - 500;
+    const assembled = assembleContext(slots, totalBudget);
 
-      const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
-      const baseReq = (user: string) => ({
-        system: assembled.system,
-        user,
-        temperature: plannerCap.temperature ?? 0.3, // S1-B 收编
-        topP: plannerCap.topP ?? 0.9, // S1-B 收编
-        maxOutputTokens: outputBudget,
-        timeoutMs: estimateRequestTimeoutMs(outputBudget, 600_000), // 卡面不动清单：估算式非固定 timeout，不收编
-        signal: ac.signal,
-        meta: { step: 'summarize' as const, chapterNo: 1 },
-      });
+    const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    const baseReq = (user: string) => ({
+      system: assembled.system,
+      user,
+      temperature: plannerCap.temperature ?? 0.3, // S1-B 收编
+      topP: plannerCap.topP ?? 0.9, // S1-B 收编
+      maxOutputTokens: outputBudget,
+      timeoutMs: estimateRequestTimeoutMs(outputBudget, 600_000), // 卡面不动清单：估算式非固定 timeout，不收编
+      signal: ac.signal,
+      meta: { step: 'summarize' as const, chapterNo: 1 },
+    });
 
-      const first = parseOutline((await plannerProvider.complete(baseReq(assembled.user))).text, chapterCount);
-      let report = first;
-      if (first.errors.length > 0) {
-        report = parseOutline(
-          (await plannerProvider.complete(baseReq(`${assembled.user}
+    const first = parseOutline((await plannerProvider.complete(baseReq(assembled.user))).text, chapterCount);
+    let report = first;
+    if (first.errors.length > 0) {
+      report = parseOutline(
+        (await plannerProvider.complete(baseReq(`${assembled.user}
 
 ${repairPrompt(first.errors)}`))).text,
-          chapterCount,
-        );
-      }
-      if (report.errors.length > 0) return reply.code(502).send({ error: 'outline parse failed', errors: report.errors });
-      reply.send({ outline: report.outline, source: 'llm' });
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
+        chapterCount,
+      );
     }
+    if (report.errors.length > 0) return reply.code(502).send({ error: 'outline parse failed', errors: report.errors });
+    reply.send({ outline: report.outline, source: 'llm' });
   });
 
   // ── 三级大纲树（卷→阶段→滚动卡；suggest 产 draft 不入库，PUT 整树替换）──
@@ -850,41 +818,37 @@ ${repairPrompt(first.errors)}`))).text,
       { name: 'task', content: renderOutlineTreeTask({ bookTitle: book.title, chapterCount }), budgetChars: ob.task, stable: false, keep: 'head' as const },
     ];
     // DEC-2026-1130-02：树固定 600s，系数 25（N=200→22048 token，实测贴边可行）。
-    try {
-      const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
-      const outputBudget = estimateOutputBudget(
-        chapterCount * 25,
-        slots.reduce((sum, s) => sum + s.budgetChars, 0),
-        plannerCap.provider,
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const outputBudget = estimateOutputBudget(
+      chapterCount * 25,
+      slots.reduce((sum, s) => sum + s.budgetChars, 0),
+      plannerCap.provider,
+    );
+    const totalBudget = plannerCap.contextWindow - outputBudget - 500;
+    const assembled = assembleContext(slots, totalBudget);
+
+    const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    const baseReq = (user: string) => ({
+      system: assembled.system,
+      user,
+      temperature: plannerCap.temperature ?? 0.3, // S1-B 收编
+      topP: plannerCap.topP ?? 0.9, // S1-B 收编
+      maxOutputTokens: outputBudget,
+      timeoutMs: plannerCap.timeoutMs ?? 600000, // S1-B 收编（D3：按现值 600000）
+      signal: ac.signal,
+      meta: { step: 'summarize' as const, chapterNo: 1 },
+    });
+
+    const first = parseOutlineTree((await plannerProvider.complete(baseReq(assembled.user))).text);
+    let report = first;
+    if (first.errors.length > 0) {
+      report = parseOutlineTree(
+        (await plannerProvider.complete(baseReq(`${assembled.user}\n\n${repairPrompt(first.errors)}`))).text,
       );
-      const totalBudget = plannerCap.contextWindow - outputBudget - 500;
-      const assembled = assembleContext(slots, totalBudget);
-
-      const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
-      const baseReq = (user: string) => ({
-        system: assembled.system,
-        user,
-        temperature: plannerCap.temperature ?? 0.3, // S1-B 收编
-        topP: plannerCap.topP ?? 0.9, // S1-B 收编
-        maxOutputTokens: outputBudget,
-        timeoutMs: plannerCap.timeoutMs ?? 600000, // S1-B 收编（D3：按现值 600000）
-        signal: ac.signal,
-        meta: { step: 'summarize' as const, chapterNo: 1 },
-      });
-
-      const first = parseOutlineTree((await plannerProvider.complete(baseReq(assembled.user))).text);
-      let report = first;
-      if (first.errors.length > 0) {
-        report = parseOutlineTree(
-          (await plannerProvider.complete(baseReq(`${assembled.user}\n\n${repairPrompt(first.errors)}`))).text,
-        );
-      }
-      if (report.errors.length > 0) return reply.code(502).send({ error: 'outline-tree parse failed', errors: report.errors });
-      reply.send({ tree: report.tree, source: 'llm' });
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
     }
+    if (report.errors.length > 0) return reply.code(502).send({ error: 'outline-tree parse failed', errors: report.errors });
+    reply.send({ tree: report.tree, source: 'llm' });
   });
 
   app.get('/api/books/:bookId/outline-tree', async (req, reply) => {
@@ -923,23 +887,19 @@ ${repairPrompt(first.errors)}`))).text,
     const cardsText = renderOutlineCardSchedule(cards);
     if (cardsText === '') return reply.code(400).send({ error: '大纲树中无可比对的卡安排' });
 
-    try {
-      const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
-      const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
-      const res = await plannerProvider.complete({
-        system: OUTLINE_CHECK_HARD_RULES,
-        user: renderOutlineCheckTask({ summariesText, cardsText }),
-        temperature: plannerCap.temperature ?? 0.2, // S1-B 收编
-        topP: plannerCap.topP ?? 0.9, // S1-B 收编
-        maxOutputTokens: plannerCap.maxOutput,
-        timeoutMs: plannerCap.timeoutMs ?? config.timeouts.summarize, // S1-B 收编
-        meta: { step: 'summarize' as const, chapterNo: upTo },
-      });
-      reply.send({ report: res.text });
-    } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile → 503
-      throw e;
-    }
+    // JC#3：原 try/catch 收口全局 handler（NoProfileError→503 / 默认形态→500），去壳
+    const plannerCap = resolveRole(config, 'planner'); // S0-D（bug③）：预算/上限按角色解析，不再直读 local 档
+    const plannerProvider = state.plannerProvider ?? createRoleProvider(config, 'planner');
+    const res = await plannerProvider.complete({
+      system: OUTLINE_CHECK_HARD_RULES,
+      user: renderOutlineCheckTask({ summariesText, cardsText }),
+      temperature: plannerCap.temperature ?? 0.2, // S1-B 收编
+      topP: plannerCap.topP ?? 0.9, // S1-B 收编
+      maxOutputTokens: plannerCap.maxOutput,
+      timeoutMs: plannerCap.timeoutMs ?? config.timeouts.summarize, // S1-B 收编
+      meta: { step: 'summarize' as const, chapterNo: upTo },
+    });
+    reply.send({ report: res.text });
   });
 
   /** 重构①L1（flag INKFORGE_REFACTOR_L1_CONTRACT，缺省 off）：run 创建时编译契约并返回钉版 hash。
@@ -1498,7 +1458,7 @@ ${repairPrompt(first.errors)}`))).text,
       const draft = await analyzeImitation({ db, provider, providerConfig: resolveRole(config, 'summarizer').provider, signal: ac.signal }, body); // S0-D（bug③）
       reply.send({ draft });
     } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile=配置缺失，503 优先于 502
+      if (e instanceof NoProfileError) throw e; // JC#3：零 profile → 全局 handler 503 优先于 502
       reply.code(502).send({ error: (e as Error).message });
     }
   });
@@ -1777,7 +1737,7 @@ ${repairPrompt(first.errors)}`))).text,
       // profileName 映射层已退役，TensionRow 与 TensionRowDto 同形，直发即可
       return reply.send({ rows, degraded: false });
     } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile=配置缺失，503 优先于 degraded 降级
+      if (e instanceof NoProfileError) throw e; // JC#3：零 profile → 全局 handler 503 优先于 degraded 降级
       return reply.send({ rows: [], degraded: true, degradeReason: `张力对照调用失败：${(e as Error).message}` });
     }
   });
@@ -1938,7 +1898,7 @@ ${repairPrompt(first.errors)}`))).text,
       const result: SummaryGenerateResultDto = { ...payload, baseVersionId: ch.currentVersionId };
       reply.send(result);
     } catch (e) {
-      if (llmGuard(reply, e)) return; // S1-B：零 profile=配置缺失，503 优先于 502
+      if (e instanceof NoProfileError) throw e; // JC#3：零 profile → 全局 handler 503 优先于 502
       reply.code(502).send({ error: '摘要生成失败', reason: (e as Error).message });
     }
   });
