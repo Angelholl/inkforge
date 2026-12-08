@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { useLandingWordsFixture } from '../helpers/landing-words-fixture';
+
+// CI hermetic：契约六源词表在 runner 不存在→回落 0 词默认模板→ContractSourceError（helper 注释详）
+const wordsFixture = useLandingWordsFixture();
+afterAll(() => {
+  wordsFixture.restore();
+});
 import { loadConfig } from '../../src/config';
 import { buildApp } from '../../src/app';
 import { openDb, type Database } from '../../src/db/open';

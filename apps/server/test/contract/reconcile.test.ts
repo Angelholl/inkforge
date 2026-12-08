@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLandingWordsFixture } from '../helpers/landing-words-fixture';
+
+// CI hermetic：契约六源词表在 runner 不存在→回落 0 词默认模板→ContractSourceError（helper 注释详）
+const wordsFixture = useLandingWordsFixture();
+afterAll(() => {
+  wordsFixture.restore();
+});
 import { loadConfig } from '../../src/config';
 import { openDb, type Database } from '../../src/db/open';
 import { migrate } from '../../src/db/migrate';
