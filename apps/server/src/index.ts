@@ -20,12 +20,15 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env); // 缺值不再抛错：零 profile 可启动（providers.json 迁移/兜底，见 llm/providers-file.ts）
   // R3/R4：service 启动 v1→v2 加密重写（幂等；全已前缀零字节变化；worker 不挂）
   providersFile.rewriteProvidersEncryptionAtStartup();
-  // H1=a（Task-05）：D-4-C 三门过 → 擦 config.json/inkforge.env 明文 key 字段；门不过 warn 不擦不阻断启动（worker 不擦——R4 同款纪律）
+  // H1=a（Task-05）+ HR-2 扩域（DEC-2026-1207-03③）：D-4-C 三门过 → 擦 config.json/inkforge.env 明文 key 字段（含旧 %APPDATA% 迁移源）；门不过 warn 不擦不阻断启动（worker 不擦——R4 同款纪律）
   const eraseGate = shouldEraseLegacyKeys();
   if (eraseGate.erase) {
     const erased = eraseLegacyKeyFields();
     if (erased.erasedConfig || erased.erasedEnv) {
       console.log('[key-erase] 已擦除 config.json/inkforge.env 明文 key 字段');
+    }
+    if (erased.erasedLegacyConfig || erased.erasedLegacyEnv) {
+      console.log('[key-erase] 已擦除旧 %APPDATA% 迁移源明文 key 字段（HR-2 扩域）');
     }
   } else {
     console.warn('[key-erase] D-4-C 擦除前置门未过，legacy 明文 key 未擦除：', eraseGate.reason);

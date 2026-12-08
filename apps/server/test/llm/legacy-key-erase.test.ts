@@ -15,14 +15,17 @@ const PREFIX = 'dpapi:v1:';
 const b64Ref = (content: string): string => PREFIX + Buffer.from(content, 'utf8').toString('base64');
 
 let tmpDir: string;
-const saved = { config: undefined as string | undefined, providers: undefined as string | undefined };
+const saved = { config: undefined as string | undefined, providers: undefined as string | undefined, appdata: undefined as string | undefined };
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkforge-erase-'));
   saved.config = process.env.INKFORGE_CONFIG_FILE;
   saved.providers = process.env.INKFORGE_PROVIDERS_FILE;
+  saved.appdata = process.env.APPDATA; // HR-2 扩域用例管 APPDATA（legacyAppDataDir 调用期现读）
   process.env.INKFORGE_CONFIG_FILE = path.join(tmpDir, 'config.json');
   process.env.INKFORGE_PROVIDERS_FILE = path.join(tmpDir, 'providers.json');
+  // HR-2 隔离硬门：默认指向 tmp 内不存在目录——防测试误触真实 %APPDATA% 迁移源（owner 机真实 legacy key 误擦风险）
+  process.env.APPDATA = path.join(tmpDir, 'no-legacy-appdata');
 });
 
 afterEach(() => {
@@ -31,6 +34,8 @@ afterEach(() => {
   else process.env.INKFORGE_CONFIG_FILE = saved.config;
   if (saved.providers === undefined) delete process.env.INKFORGE_PROVIDERS_FILE;
   else process.env.INKFORGE_PROVIDERS_FILE = saved.providers;
+  if (saved.appdata === undefined) delete process.env.APPDATA;
+  else process.env.APPDATA = saved.appdata;
   injectDpapiFfiForTest(null);
 });
 
@@ -188,5 +193,98 @@ describe('legacy-key-erase eraseLegacyKeyFields', () => {
     expect(r.erasedConfig).toBe(false); // 无 key 字段 → no-op
     expect(fs.readFileSync(process.env.INKFORGE_CONFIG_FILE!, 'utf8')).toBe(before);
     expect(fs.statSync(process.env.INKFORGE_CONFIG_FILE!).mtimeMs).toBe(mtimeBefore); // 未重写
+  });
+});
+
+// —— HR-2 扩域（DEC-2026-1207-03③）：旧 %APPDATA% 迁移源擦除——legacyAppDataDir=%APPDATA%\dev.inkforge.app ——
+describe('HR-2 扩域：旧 %APPDATA% 迁移源擦除', () => {
+  /** 造 legacy 源目录（tmp 内假 APPDATA，afterEach 随 tmpDir 清场）。 */
+  function seedLegacy(appdataName: string, files: { config?: string; env?: string }): string {
+    const appdataDir = path.join(tmpDir, appdataName);
+    const legacyDir = path.join(appdataDir, 'dev.inkforge.app');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    process.env.APPDATA = appdataDir;
+    if (files.config !== undefined) fs.writeFileSync(path.join(legacyDir, 'config.json'), files.config);
+    if (files.env !== undefined) fs.writeFileSync(path.join(legacyDir, 'inkforge.env'), files.env);
+    return legacyDir;
+  }
+
+  it('legacy 源有 key → config.json/inkforge.env key 字段一并擦除（未知键/注释/其余键保留）', () => {
+    fs.writeFileSync(process.env.INKFORGE_CONFIG_FILE!, JSON.stringify({ STRATA_BASE_URL: 'http://s:1/v1' })); // 当前根无 key
+    const legacyDir = seedLegacy('legacy-appdata', {
+      config: JSON.stringify({ STRATA_API_KEY: 'sk-legacy', INKFORGE_CLOUD_API_KEY: 'sk-c', OTHER: 'keep' }, null, 2),
+      env: '# c\nSTRATA_API_KEY=sk-legacy\nINKFORGE_CLOUD_API_KEY=sk-c\nMOCK=1\n',
+    });
+
+    const r = eraseLegacyKeyFields();
+    expect(r.erasedLegacyConfig).toBe(true);
+    expect(r.erasedLegacyEnv).toBe(true);
+
+    const cfgAfter = JSON.parse(fs.readFileSync(path.join(legacyDir, 'config.json'), 'utf8')) as Record<string, string>;
+    expect(cfgAfter.STRATA_API_KEY).toBeUndefined();
+    expect(cfgAfter.INKFORGE_CLOUD_API_KEY).toBeUndefined();
+    expect(cfgAfter.OTHER).toBe('keep'); // 未知键保留（raw parse 口径同当前根）
+    const envAfter = fs.readFileSync(path.join(legacyDir, 'inkforge.env'), 'utf8');
+    expect(envAfter).not.toContain('STRATA_API_KEY');
+    expect(envAfter).not.toContain('INKFORGE_CLOUD_API_KEY');
+    expect(envAfter).toContain('# c');
+    expect(envAfter).toContain('MOCK=1');
+  });
+
+  it('legacy 目录/文件缺失 → 跳过零异常（不抛、不创建）', () => {
+    process.env.APPDATA = path.join(tmpDir, 'no-appdata'); // 目录不存在
+    fs.writeFileSync(process.env.INKFORGE_CONFIG_FILE!, JSON.stringify({ STRATA_API_KEY: 'sk-x' }));
+    const r = eraseLegacyKeyFields();
+    expect(r.erasedConfig).toBe(true); // 当前根擦除不受影响
+    expect(r.erasedLegacyConfig).toBe(false);
+    expect(r.erasedLegacyEnv).toBe(false);
+    expect(fs.existsSync(path.join(tmpDir, 'no-appdata'))).toBe(false); // 未创建
+  });
+
+  it('回退场景（当前根==legacy 目录）→ legacy 趟路径相等跳过（不双重擦除）', () => {
+    const appdataDir = path.join(tmpDir, 'fb-appdata');
+    const legacyDir = path.join(appdataDir, 'dev.inkforge.app');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    process.env.APPDATA = appdataDir;
+    process.env.INKFORGE_CONFIG_FILE = path.join(legacyDir, 'config.json'); // 当前根==legacy 目录
+    fs.writeFileSync(process.env.INKFORGE_CONFIG_FILE, JSON.stringify({ STRATA_API_KEY: 'sk-fb', OTHER: 'keep' }));
+
+    const r = eraseLegacyKeyFields();
+    expect(r.erasedConfig).toBe(true); // 当前根趟擦除
+    expect(r.erasedLegacyConfig).toBe(false); // legacy 趟相等跳过
+    const after = JSON.parse(fs.readFileSync(process.env.INKFORGE_CONFIG_FILE!, 'utf8')) as Record<string, string>;
+    expect(after.STRATA_API_KEY).toBeUndefined();
+    expect(after.OTHER).toBe('keep');
+  });
+
+  it('幂等：二次调用 legacy 文件 no-op（字节+mtime 不变）', () => {
+    fs.writeFileSync(process.env.INKFORGE_CONFIG_FILE!, JSON.stringify({}));
+    const legacyDir = seedLegacy('idem-appdata', { config: JSON.stringify({ STRATA_API_KEY: 'sk-i' }) });
+    const legacyCfg = path.join(legacyDir, 'config.json');
+
+    const r1 = eraseLegacyKeyFields();
+    expect(r1.erasedLegacyConfig).toBe(true);
+    const before = fs.readFileSync(legacyCfg, 'utf8');
+    const mtimeBefore = fs.statSync(legacyCfg).mtimeMs;
+
+    const r2 = eraseLegacyKeyFields();
+    expect(r2.erasedLegacyConfig).toBe(false); // no-op（字段已不存在）
+    expect(fs.readFileSync(legacyCfg, 'utf8')).toBe(before);
+    expect(fs.statSync(legacyCfg).mtimeMs).toBe(mtimeBefore); // 未重写
+  });
+
+  it('APPDATA 缺失 → legacy 趟跳过+留痕（不抛）', () => {
+    delete process.env.APPDATA;
+    fs.writeFileSync(process.env.INKFORGE_CONFIG_FILE!, JSON.stringify({ STRATA_API_KEY: 'sk-y' }));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const r = eraseLegacyKeyFields();
+      expect(r.erasedConfig).toBe(true); // 当前根不受影响
+      expect(r.erasedLegacyConfig).toBe(false);
+      expect(r.erasedLegacyEnv).toBe(false);
+      expect(warnSpy).toHaveBeenCalled(); // 留痕
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
