@@ -418,7 +418,9 @@ export function deleteBook(db: Database, id: string): boolean {
     db.prepare('DELETE FROM prompt_snapshots WHERE version_id IN (SELECT v.id FROM chapter_versions v JOIN chapters c ON c.id = v.chapter_id WHERE c.book_id = ?)').run(id); // HY-SRV 项⑤：0018 两表无 FK，删书清孤儿
     db.prepare('DELETE FROM contract_versions WHERE book_id = ?').run(id);
     db.prepare('DELETE FROM attribution_log WHERE book_id = ?').run(id); // L6-A：0022 归因遥测无 FK，删书清孤儿（backlog 清账项 2）
-    db.prepare('DELETE FROM worldview_profiles WHERE id IN (SELECT worldview_digest_id FROM books WHERE id = ?)').run(id); // L6-A R6（DEC-2026-1203-09）：0020 绑定列无 FK，删书清孤儿
+    db.prepare(`DELETE FROM worldview_profiles
+      WHERE id IN (SELECT worldview_digest_id FROM books WHERE id = ?)
+        AND id NOT IN (SELECT worldview_digest_id FROM books WHERE id != ? AND worldview_digest_id IS NOT NULL)`).run(id, id); // JC#6：条件化孤儿清理——仅无他书引用才删（L6-A R6/DEC-2026-1203-09「删书清孤儿」+ OPEN-7 追认 DEC-2026-1205-01④ 本意=孤儿清理；共享档案非孤儿，修跨书绑定悬空。NOT IN 子查询带 IS NOT NULL 防 NULL 陷阱；本句先于 DELETE FROM books 执行，id != ? 正确排除被删书自身）
     db.prepare('DELETE FROM partial_outputs WHERE run_step_id IN (SELECT rs.id FROM run_steps rs JOIN runs r ON r.id = rs.run_id WHERE r.book_id = ?)').run(id);
     db.prepare('DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE book_id = ?)').run(id);
     db.prepare('DELETE FROM runs WHERE book_id = ?').run(id);

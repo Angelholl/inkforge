@@ -7,6 +7,7 @@ import { loadConfig } from '../../src/config';
 import { buildApp } from '../../src/app';
 import { createDefaultMockProvider } from '../../src/llm/mock';
 import { openDb, type Database } from '../../src/db/open';
+import { queryWorldviewDigest } from '../../src/context/service';
 
 let dir: string;
 let db: Database;
@@ -191,5 +192,25 @@ describe('DELETE /api/books/:bookId', () => {
     expect((db.prepare("SELECT COUNT(*) AS n FROM worldview_profiles WHERE id = 'wp-del-a'").get() as { n: number }).n).toBe(0);
     expect((db.prepare("SELECT COUNT(*) AS n FROM worldview_profiles WHERE id = 'wp-del-b'").get() as { n: number }).n).toBe(1);
     db.prepare("DELETE FROM worldview_profiles WHERE id = 'wp-del-b'").run(); // 对照行清场
+  });
+
+  it('共享档案绑定随删书存活（他书绑定完好+消费路径可达——JC#6 悬空修复红绿钉）', async () => {
+    const createdA = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '共享档案书A' } });
+    const createdB = await app.inject({ method: 'POST', url: '/api/books', payload: { title: '共享档案书B' } });
+    const bookA = (createdA.json() as { id: string }).id;
+    const bookB = (createdB.json() as { id: string }).id;
+    const now = new Date().toISOString();
+    // 种：一档案同绑两书（books.worldview_digest_id 无 FK/无互斥检查，跨书共享结构上允许）
+    db.prepare("INSERT INTO worldview_profiles(id, name, created_at) VALUES('wp-shared', '共享档案', ?)").run(now);
+    db.prepare('UPDATE books SET worldview_digest_id = ? WHERE id IN (?, ?)').run('wp-shared', bookA, bookB);
+
+    const del = await app.inject({ method: 'DELETE', url: `/api/books/${bookA}` });
+    expect(del.statusCode).toBe(200);
+    // 档案行存活（共享≠孤儿：OPEN-7 追认 DEC-2026-1205-01④ 清理本意=仅删无人再引用者）
+    expect((db.prepare("SELECT COUNT(*) AS n FROM worldview_profiles WHERE id = 'wp-shared'").get() as { n: number }).n).toBe(1);
+    // 他书绑定完好 + 消费路径可达（queryWorldviewDigest 不静默降级 undefined）
+    expect((db.prepare('SELECT worldview_digest_id AS wid FROM books WHERE id = ?').get(bookB) as { wid: string }).wid).toBe('wp-shared');
+    expect(queryWorldviewDigest(db, bookB)).toBeDefined();
+    db.prepare("DELETE FROM worldview_profiles WHERE id = 'wp-shared'").run(); // 清场不污染后续用例
   });
 });
