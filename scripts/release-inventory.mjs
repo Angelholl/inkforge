@@ -4,10 +4,12 @@
 // 差异面经主审核实 git diff 1bc6d8c..e5c0f30 资源路径仅此一支；实测 FILE_TOTAL 3740/MACRO 3737 与新钉吻合。
 // v0.2.6 重录（2026-11-30）：+2 文件=迁移 0016_character_aliases.sql + 0017_drop_style_weights.sql（补摘要批/weights 退役批），
 // 差异面经主审核实 git diff v0.2.5..HEAD 资源路径仅 migrations 0016/0017 两支（无依赖/dist 变更）。
+// v0.3.0 重录（2026-12-08）：+6 文件=迁移 0018-0023（重构六层/API 重设计/G1 对账批），
+// 差异面经主审核实 git diff v0.2.6..HEAD 资源路径仅 migrations 0018-0023 六支（package.json/pnpm-lock 零变更=依赖面不变；web dist 走 File /r 目录装载哈希免疫）。
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 
-const EXPECT_FILE_TOTAL = 3742;   // = MACRO 3739 + MAINBIN 1 + WEBVIEW2COND 2
-const EXPECT_MACRO      = 3739;   // File 行含 "${INKFORGE_RES}
+const EXPECT_FILE_TOTAL = 3748;   // = MACRO 3745 + MAINBIN 1 + WEBVIEW2COND 2
+const EXPECT_MACRO      = 3745;   // File 行含 "${INKFORGE_RES}
 const EXPECT_MAINBIN    = 1;      // File "${MAINBINARYSRCPATH}"
 const EXPECT_WEBVIEW2COND = 2;    // File /oname=$TEMP\...${WEBVIEW2BOOTSTRAPPERPATH|WEBVIEW2INSTALLERPATH}
 const EXPECT_QUOTED_ABS = 6;      // 全文 /"[A-Z]:\\/g 命中数（仅 6 机器 define 行）
