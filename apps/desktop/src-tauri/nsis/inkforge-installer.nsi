@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 ; Inkforge: tauri-cli NSIS includes dir (build aid)
 !addincludedir "I:\inkforge\apps\desktop\src-tauri\target\release\nsis\x64"
 ManifestDPIAware true
@@ -474,6 +474,15 @@ FunctionEnd
 ; 1. Confirm uninstall page
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
+; HR-1 (DEC-2026-1207-03②): 数据根搬迁指针提示变量（Section Uninstall 顶部块消费）
+Var HR1_CONTENT
+Var HR1_TARGET
+Var HR1_CHAR
+Var HR1_LEN
+Var HR1_HEAD
+Var HR1_SILENT
+Var HR1_PTR
+Var HR1_FILE
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
 Function un.ConfirmShow ; Add add a `Delete app data` check box
@@ -5405,6 +5414,87 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  ; —— HR-1 (DEC-2026-1207-03②): 数据根搬迁指针提示 ——
+  ; 指针生效（存在+trim 非空+绝对路径/UNC）→ MessageBox 显式让用户选择外部根数据删除或保留；
+  ; RMDir /r 必在显式 IDYES+守卫通过后（不盲目跟随用户可编辑的指针文件递归删除）；
+  ; 无效指针（空/相对/垃圾/读不出→内容空）→ 不提示=维持现状（外部根数据留盘）；
+  ; 静默(/S)/被动(/P)/更新(/UPDATE) → 不提示（无法获得显式选择→保留，同 DeleteAppData ${AndIf} $UpdateMode <> 1 纪律族）。
+  StrCpy $HR1_SILENT 0
+  ${GetOptions} $CMDLINE "/S" $HR1_CHAR
+  ${IfNot} ${Errors}
+    StrCpy $HR1_SILENT 1
+  ${EndIf}
+  ${If} $HR1_SILENT <> 1
+  ${AndIf} $PassiveMode <> 1
+  ${AndIf} $UpdateMode <> 1
+    StrCpy $HR1_PTR "$INSTDIR\data\DATA_ROOT_REDIRECT"
+    IfFileExists $HR1_PTR 0 hr1_end
+    FileOpen $HR1_FILE $HR1_PTR r
+    StrCpy $HR1_CONTENT ""
+    FileRead $HR1_FILE $HR1_CONTENT ; 打开/读取失败 → 内容空 → 按不生效处置（零漂移）
+    FileClose $HR1_FILE
+    ; 前导 trim（空格/\t/\r/\n）——近似 main.rs trim 语义
+    hr1_trim_left:
+    StrCpy $HR1_CHAR "$HR1_CONTENT" 1 0
+    StrCmp "$HR1_CHAR" "" hr1_trim_right
+    StrCmp "$HR1_CHAR" " " hr1_cut_left
+    StrCmp "$HR1_CHAR" "$\t" hr1_cut_left
+    StrCmp "$HR1_CHAR" "$\r" hr1_cut_left
+    StrCmp "$HR1_CHAR" "$\n" hr1_cut_left
+    Goto hr1_trim_right
+    hr1_cut_left:
+    StrCpy $HR1_CONTENT "$HR1_CONTENT" 1 ; 去首字符
+    Goto hr1_trim_left
+    ; 尾部 trim（空白+尾部路径分隔符——防尾分隔符破坏守卫比较）
+    hr1_trim_right:
+    StrLen $HR1_LEN $HR1_CONTENT
+    ${If} $HR1_LEN == 0
+      Goto hr1_end ; 空 → 不生效
+    ${EndIf}
+    StrCpy $HR1_CHAR "$HR1_CONTENT" 1 -1 ; 末字符
+    StrCmp "$HR1_CHAR" " " hr1_cut_right
+    StrCmp "$HR1_CHAR" "$\t" hr1_cut_right
+    StrCmp "$HR1_CHAR" "$\r" hr1_cut_right
+    StrCmp "$HR1_CHAR" "$\n" hr1_cut_right
+    StrCmp "$HR1_CHAR" "\" hr1_cut_right
+    StrCmp "$HR1_CHAR" "/" hr1_cut_right
+    Goto hr1_validate
+    hr1_cut_right:
+    IntOp $HR1_LEN $HR1_LEN - 1
+    StrCpy $HR1_CONTENT "$HR1_CONTENT" 0 $HR1_LEN ; 去末字符
+    Goto hr1_trim_right
+    ; 生效判定：长度 ≥4（防 "C:\" 盘根灾难）+ 盘符形态（第2字符=':' 且第3字符=分隔符）或 UNC（前2字符='\\'）
+    hr1_validate:
+    StrLen $HR1_LEN $HR1_CONTENT
+    ${If} $HR1_LEN < 4
+      Goto hr1_end ; 过短 → 不生效
+    ${EndIf}
+    StrCpy $HR1_CHAR "$HR1_CONTENT" 2 0
+    StrCmp "$HR1_CHAR" "\\" hr1_adopt ; UNC → 采纳
+    StrCpy $HR1_CHAR "$HR1_CONTENT" 1 1
+    StrCmp "$HR1_CHAR" ":" 0 hr1_end ; 第2字符非冒号 → 非盘符形态 → 不生效
+    StrCpy $HR1_CHAR "$HR1_CONTENT" 1 2
+    StrCmp "$HR1_CHAR" "\" hr1_adopt
+    StrCmp "$HR1_CHAR" "/" hr1_adopt
+    Goto hr1_end ; 第3字符非分隔符 → 不生效（如 "C:data" 盘相对）
+    hr1_adopt:
+    StrCpy $HR1_TARGET "$HR1_CONTENT"
+    ; 守卫：target == $INSTDIR 或 target 为 $INSTDIR 祖先目录 → 跳过删除（防灾难性删除；与 IDNO 语义一致=数据保留）
+    StrCmp "$HR1_TARGET" "$INSTDIR" hr1_end
+    StrLen $HR1_LEN $HR1_TARGET
+    StrCpy $HR1_HEAD "$INSTDIR" $HR1_LEN ; INSTDIR 前 LEN 字符
+    StrCmp "$HR1_HEAD" "$HR1_TARGET" 0 hr1_prompt ; 前缀不符 → 非祖先 → 正常提示
+    StrCpy $HR1_CHAR "$INSTDIR" 1 $HR1_LEN ; INSTDIR[LEN]（空串=串尾）
+    StrCmp "$HR1_CHAR" "" hr1_end ; INSTDIR == TARGET → 跳过
+    StrCmp "$HR1_CHAR" "\" hr1_end ; 祖先目录 → 跳过
+    StrCmp "$HR1_CHAR" "/" hr1_end ; 祖先目录 → 跳过
+    hr1_prompt:
+    MessageBox MB_YESNO|MB_ICONQUESTION "墨炉检测到数据根搬迁$\n$\n外部数据根： $HR1_TARGET$\n$\n是否删除外部数据根的数据？$\n$\n选「是」将递归删除该目录下全部数据（书籍/档案/生成记录等）；选「否」数据保留在磁盘。" /SD IDNO IDNO hr1_end
+    ; IDYES → RMDir /r（显式用户选择=DEC ②「用户显式选择」语义兑现点；守卫已在上方通过）
+    RMDir /r "$HR1_TARGET"
+  ${EndIf}
+  hr1_end:
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
