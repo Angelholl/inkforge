@@ -2,12 +2,13 @@ import type { RunEvent } from '@inkforge/shared';
 import type { Database } from '../db/open';
 import type { AppConfig } from '../config';
 import type { LlmProvider } from '../llm/types';
-import { backupBook } from '../db/backup';
+import { backupBook, maybePruneSnapshots } from '../db/backup';
 import { getRun, resumePoint, updateRunStatus, takeoverStaleSteps } from '../db/repositories/runs';
 import { getChapter, setChapterStatus } from '../db/repositories/chapters';
 import { runChapterPipeline, type RoleProviders } from '../pipeline/chapter';
 import { loadHotReload } from '../llm/providers-file';
 import { maybeRunDailyReconcile } from '../contract/reconcile';
+import { maybeRunPrune } from '../db/repositories/runCleanup';
 import { ensureMandateBeat } from '../pipeline/mandate';
 import { runPolishChapter } from '../pipeline/polish';
 import { keepSystemAwake } from '../power';
@@ -36,6 +37,8 @@ export async function runQueueLoop(deps: QueueDeps, signal?: AbortSignal): Promi
     if (signal?.aborted) return;
     takeoverStaleSteps(db, staleMs); // 周期性接管死亡 worker 的 inflight 步
     maybeRunDailyReconcile(db, deps.config); // G1 每日对账（D4：DB day 锚+60s 节流；内部吞错）
+    maybeRunPrune(db, deps.config); // 往期 run 自动清理（owner 令 2026-12-09：60s 节流+终态白名单+未评分盲评豁免+VACUUM；内部吞错）
+    maybePruneSnapshots(`${deps.config.dataDir}/backups`, deps.config.backupSnapshotCap); // 整库快照全局帽（owner 令 2026-12-09 磁盘动机：10min 节流+吞错）
     const row = db
       .prepare("SELECT id FROM runs WHERE status IN ('queued','running') ORDER BY created_at, rowid LIMIT 1")
       .get() as { id: string } | undefined;

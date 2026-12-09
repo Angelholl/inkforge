@@ -1454,3 +1454,22 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **owner 裁决（规则变更域，消息原文）：** 「『config.json 只读』不变量泛化取消，调整为可变」。
 
 **落裁内容：** 「config.json 只读」不变量（DEC-2026-1206-01 附加条件①/:1304、DEC-2026-1206-02 重申/:1330）**调整为可变**——config.json 为应用可写文件；「泛化复议」程序随本裁决闭合（不再另行复议）。既有擦除路径护栏（D-4-C 三门/原子写/保未知键/幂等/留痕）保留为工程实践而非规则要求；HR-2 擦除扩域（本 DEC 第 3 项，第二个同类写路径）由此规则内化，未来 config.json 写入面不再以该不变量为由逐次呈报。历史条目原文不改写，以本补记为准。
+
+## DEC-2026-1209-01 [OWNER] 往期 run 自动清理 + 整库快照全局帽：范围A全删 / 168h 窗 / 存量仅宽限期 / 快照留最近 10（2026-12-09）
+
+**背景：** owner 2026-12-09 反馈「运行的数据应该只保留本次会话的，往期的做清除」→ AskUserQuestion 逐项确认＝应用自动清往期（长期机制）+ 近期时间段为界 + 磁盘动机。六卡拆分调研（run 数据模型/引用安全/清理先例/查询面/生命周期配置/既往决策）+ decision-critic 独立评议。评议抛 [HIGH_RISK_OBJECTION] H1（无人值守不可逆删除缺安全带，且「唯一代价」漏报——删步表连带丢存活版本质检明细与失败步骤用量史），四子项（a 存量零宽限 / b 残稿无抢救窗口 / c 代价漏报 / d 半删态假漂移）**全采纳**，闭环为合入前强制条件 C1-C5。
+
+**owner 裁决（owner 独占域）：**
+1. 处理方式＝**应用自动清往期**（长期机制，非一次性手工）。
+2. 范围＝**近期时间段**（非「本次打开 App 至今」）。
+3. 删除范围＝**A 全删**：往期 run 头+步+残稿+遥测（prompt_snapshots/attribution_log/reconcile_log·run_tail）全删；decision_log/blind_eval 记录面保留；正文三表（chapter_versions/chapters/chapter_summaries）绝不碰——chapter_versions.run_id 为无 FK 裸列，删 run 零伤正文/当前版本指针。owner 知情代价：旧 run 的报表页/重跑/采纳残稿/质检明细/盲评追溯失效。
+4. 保留窗口＝**168 小时（7 天）**；存量＝**仅宽限期**（app_meta 记首次启用、满一个窗口期才首删，无墓碑无删前快照）。
+5. 快照全局帽＝**留最近 10 份**整库快照（跨书递归扫、删最旧；现状 889MB/94 份 → ~95MB）。
+
+**C1-C5 安全带（critic H1 全采纳，实现+回归测试钉死）：** C1 cancel 写 ended_at + 谓词 COALESCE(ended_at,created_at) + 终态白名单（活动态 queued/running/paused 永不动，残稿抢救窗不压零）；C2 存量宽限；C3 事务级 fail-closed（任一表缺失整体跳过）+ ≤50/批 + immediate 事务 + 事务内终态复核（漂移整批回滚）；C4 未评分 blind_eval 引用的 run 豁免；C5 回归钉死（活动态零删/正文三表行级不变/存活 run 对账计数相等/基线只增不减）。
+
+**实现：** server 新 runCleanup.ts（prunePastRuns + maybeRunPrune）+ INKFORGE_RUN_RETENTION_HOURS（缺省 168，0=关）+ cancel 路径补 endedAt（routes.ts）+ worker 队列循环懒清钩子（queue.ts，60s 节流+吞错，清理后 VACUUM 真缩库）；backup.ts pruneSnapshotsGlobalCap + maybePruneSnapshots（10min 节流）+ INKFORGE_BACKUP_SNAPSHOT_CAP（缺省 10）+ worker 钩子。web VersionQcPanel 空态文案诚实化（H1-c 收尾：「往期明细可能已随保留期清理」，子串断言零改动）。
+
+**验证：** server 1339 绿（基线 1319→1339，+20 只增不减：runCleanup 8 + config 留存 5 + config 快照帽 4 + backup 全局帽 3）/ typecheck / lint / e2e 双进程起服冒烟全过。
+
+**挂账/开放：** ① deleteBook 未清记录面三表（decision_log/blind_eval/reconcile_log）孤儿口径，宜与本批保留策略对齐（critic 点名非核心项，owner 未裁是否随批做）。② Strata provider 云/本地归属未定（不影响本批）。③ backlog 批 8 commits 仍积存未推，push 时机待 owner 另裁（不与本批混推）。

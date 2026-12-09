@@ -124,6 +124,10 @@ export interface AppConfig {
   l5QcRealShadow: boolean; // 重构⑤影子开关：只双取+qcSupplyShadow 读数，不改输入源
   l5Triage: boolean; // 重构⑤分诊开关：on → gate.rewrite 分支先经 LLM 四分诊（回退规则门；顶层字段先例同 wdigest/D6）
   l5TriageShadow: boolean; // 重构⑤影子开关：只跑分诊+triageShadow 读数，不消费（影子开≠切流）
+  /** 往期 run 自动清理窗口（小时）：owner 令 2026-12-09（范围A全删/168h/磁盘动机/存量仅宽限期）；缺省 168=7 天，0=关闭清理。顶层字段先例同 wdigest（不进 refactor 组，保 config.test refactor 全字面断言零改动）。 */
+  runRetentionHours: number;
+  /** 整库快照全局上限（份）：owner 令 2026-12-09 磁盘动机；缺省 10=跨书留最近 10 份，0=关闭（仅 per-family retain）。顶层字段先例同 wdigest。 */
+  backupSnapshotCap: number;
 }
 
 const envSchema = z.object({
@@ -134,6 +138,8 @@ const envSchema = z.object({
   INKFORGE_PORT: z.coerce.number().int().positive().default(8787),
   INKFORGE_DATA_DIR: z.string().default('data'),
   INKFORGE_MOCK: z.string().default('0'),
+  INKFORGE_RUN_RETENTION_HOURS: z.coerce.number().int().min(0).default(168), // 往期 run 自动清理窗口（小时）：缺省 168=7 天，0=关闭（owner 令 2026-12-09；min(0) 非 positive，使 0 合法表关闭）
+  INKFORGE_BACKUP_SNAPSHOT_CAP: z.coerce.number().int().min(0).default(10), // 整库快照全局上限（份）：owner 令 2026-12-09 磁盘动机；缺省留最近 10，0=关闭（仅 per-family retain）
   INKFORGE_CLOUD_BASE_URL: z.string().optional(),
   INKFORGE_CLOUD_API_KEY: z.string().optional(),
   INKFORGE_CLOUD_MODEL: z.string().optional(),
@@ -303,6 +309,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     port: e.INKFORGE_PORT,
     dataDir: e.INKFORGE_DATA_DIR,
     mock: e.INKFORGE_MOCK === '1',
+    runRetentionHours: e.INKFORGE_RUN_RETENTION_HOURS,
+    backupSnapshotCap: e.INKFORGE_BACKUP_SNAPSHOT_CAP,
     providers: { local, ...(cloud ? { cloud } : {}) },
     roles,
     llm: pf,

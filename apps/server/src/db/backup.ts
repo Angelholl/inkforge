@@ -46,3 +46,53 @@ export function backupBook(db: Database, bookId: string, backupDir: string, reta
 export function backupBookPredelete(db: Database, bookId: string, backupDir: string, retain = 3): string {
   return vacuumSnapshot(db, backupDir, `${bookId}-predelete-`, predeleteRe(bookId), retain);
 }
+
+/**
+ * 全局帽（owner 令 2026-12-09 磁盘动机）：递归扫 backupRoot 下全部 .db 快照，按 mtime 降序只留最近 cap 份、删其余。
+ * cap<=0 关闭。吞错永不抛，返回删除数。与 per-family retain（vacuumSnapshot 按书剪）正交：此为跨书总量帽，防多书整库快照堆积。
+ */
+export function pruneSnapshotsGlobalCap(backupRoot: string, cap: number): number {
+  if (cap <= 0) return 0;
+  let deleted = 0;
+  try {
+    const all: Array<{ p: string; mt: number }> = [];
+    const walk = (dir: string): void => {
+      let names: string[];
+      try { names = fs.readdirSync(dir); } catch { return; }
+      for (const name of names) {
+        const full = path.join(dir, name);
+        let st: fs.Stats;
+        try { st = fs.statSync(full); } catch { continue; }
+        if (st.isDirectory()) { walk(full); continue; }
+        if (name.endsWith('.db')) all.push({ p: full, mt: st.mtimeMs });
+      }
+    };
+    walk(backupRoot);
+    if (all.length <= cap) return 0;
+    all.sort((a, b) => b.mt - a.mt); // mtime 降序＝最近优先
+    for (const f of all.slice(cap)) {
+      try { fs.rmSync(f.p, { force: true }); deleted++; } catch { /* Windows 锁瞬态 */ }
+    }
+    return deleted;
+  } catch (e) {
+    console.error('[backup] 全局快照帽 prune 失败（吞错）：', (e as Error).message);
+    return deleted;
+  }
+}
+
+const SNAPSHOT_PRUNE_THROTTLE_MS = 600_000; // 10 分钟（快照频次低）
+let lastSnapshotPruneMs = 0;
+
+/** 节流包装：挂 worker 队列循环顶部（同 maybeRunPrune/maybeRunDailyReconcile 形态），10min 节流+吞错永不抛。 */
+export function maybePruneSnapshots(backupRoot: string, cap: number, nowMs?: number): void {
+  if (cap <= 0) return; // 关闭
+  try {
+    const now = nowMs ?? Date.now();
+    if (now - lastSnapshotPruneMs < SNAPSHOT_PRUNE_THROTTLE_MS) return;
+    lastSnapshotPruneMs = now;
+    const deleted = pruneSnapshotsGlobalCap(backupRoot, cap);
+    if (deleted > 0) console.log(`[backup] 全局快照帽(${cap})清理往期快照 ${deleted} 份`);
+  } catch (e) {
+    console.error('[backup] 快照 prune 检查失败（吞错）：', (e as Error).message);
+  }
+}

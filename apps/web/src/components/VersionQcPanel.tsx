@@ -20,7 +20,7 @@ export function VersionQcPanel({ versionId }: { versionId: string }) {
   if (attempts.length === 0) {
     return (
       <p className="mt-3 text-xs text-muted" data-testid="qc-panel-empty">
-        仅新运行的版本携带质检明细。
+        仅新运行的版本携带质检明细；往期明细可能已随保留期清理。
       </p>
     );
   }

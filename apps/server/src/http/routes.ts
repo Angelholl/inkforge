@@ -1181,7 +1181,9 @@ ${repairPrompt(first.errors)}`))).text,
     const { runId } = req.params as { runId: string };
     if (!runsRepo.getRun(db, runId)) return reply.code(404).send({ error: 'not found' });
     // 队列模式：置 cancelled，队列轮询负责 abort 当前章；兼容旧内联 AbortController
-    runsRepo.updateRunStatus(db, runId, 'cancelled');
+    // C1（owner 令 2026-12-09 run 清理）：cancelled 属终态，写 ended_at 作清理窗口锚——否则 ended_at=NULL
+    // 经 COALESCE 回落 created_at，「创建超窗后被 cancel 的 run」残稿（未入版本库）会在下个清理 tick 被删，抢救窗口压零
+    runsRepo.updateRunStatus(db, runId, 'cancelled', { endedAt: new Date().toISOString() });
     runAborts.get(runId)?.abort();
     reply.code(202).send({ ok: true });
   });

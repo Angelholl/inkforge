@@ -369,6 +369,39 @@ describe('L5_TRIAGE 双 flag（重构⑤分诊，缺省 off=零行为变化）',
   });
 });
 
+describe('INKFORGE_RUN_RETENTION_HOURS（往期 run 自动清理窗口，owner 令 2026-12-09）', () => {
+  it('缺省 168（7 天）', () => {
+    expect(loadConfig(LEGAL_ENV).runRetentionHours).toBe(168);
+  });
+  it('显式值生效（24）', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_RUN_RETENTION_HOURS: '24' }).runRetentionHours).toBe(24);
+  });
+  it('0=关闭清理', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_RUN_RETENTION_HOURS: '0' }).runRetentionHours).toBe(0);
+  });
+  it('负数 → ZodError(/INKFORGE_RUN_RETENTION_HOURS/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_RUN_RETENTION_HOURS: '-1' })).toThrow(/INKFORGE_RUN_RETENTION_HOURS/);
+  });
+  it('顶层字段不进 refactor 组（既有 refactor 全字面断言零改动）', () => {
+    expect(loadConfig(LEGAL_ENV).refactor).toEqual({ l1Contract: false, l1ContractShadow: false });
+  });
+});
+
+describe('INKFORGE_BACKUP_SNAPSHOT_CAP（整库快照全局帽，owner 令 2026-12-09）', () => {
+  it('缺省 10', () => {
+    expect(loadConfig(LEGAL_ENV).backupSnapshotCap).toBe(10);
+  });
+  it('显式值生效（30）', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_BACKUP_SNAPSHOT_CAP: '30' }).backupSnapshotCap).toBe(30);
+  });
+  it('0=关闭（仅 per-family retain）', () => {
+    expect(loadConfig({ ...LEGAL_ENV, INKFORGE_BACKUP_SNAPSHOT_CAP: '0' }).backupSnapshotCap).toBe(0);
+  });
+  it('负数 → ZodError(/INKFORGE_BACKUP_SNAPSHOT_CAP/)', () => {
+    expect(() => loadConfig({ ...LEGAL_ENV, INKFORGE_BACKUP_SNAPSHOT_CAP: '-1' })).toThrow(/INKFORGE_BACKUP_SNAPSHOT_CAP/);
+  });
+});
+
 // S1-A：providers.json 接线回归（卡面用例 9/10/12；13 在 providers-file.test.ts）
 describe('S1-A providers.json 接线（loadConfig 真值切换）', () => {
   let tmpDir: string;
