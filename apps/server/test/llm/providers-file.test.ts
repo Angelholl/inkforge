@@ -228,6 +228,27 @@ describe('providers-file 读写/校验', () => {
     expect(() => validateProvidersFile(emptyProvidersFile())).not.toThrow(); // default='' = 零 profile 占位合法
   });
 
+  it('thinking 字段校验（2026-12-10 owner 拍板①）：on/off 通过、缺省通过（旧文件零迁移）、非法值抛错', () => {
+    const mk = (thinking?: unknown) => {
+      const base = emptyProvidersFile();
+      base.profiles.push({
+        id: 'p_aaa',
+        label: 'L',
+        protocol: 'anthropic',
+        baseUrl: 'http://x',
+        keyRef: 'k',
+        model: 'm',
+        ...(thinking !== undefined ? { thinking: thinking as 'on' | 'off' } : {}),
+      });
+      return base;
+    };
+    expect(() => validateProvidersFile(mk('on'))).not.toThrow();
+    expect(() => validateProvidersFile(mk('off'))).not.toThrow();
+    expect(() => validateProvidersFile(mk())).not.toThrow(); // 缺省=跟随端点默认
+    expect(() => validateProvidersFile(mk('maybe'))).toThrowError(ProvidersValidationError);
+    expect(() => validateProvidersFile(mk(true))).toThrowError(ProvidersValidationError);
+  });
+
   it('用例 13 同目录断言：providersFilePath() 默认落 configFilePath() 同目录（unset 两 env 后比较默认值）', () => {
     const savedC = process.env.INKFORGE_CONFIG_FILE;
     const savedP = process.env.INKFORGE_PROVIDERS_FILE;

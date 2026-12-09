@@ -78,6 +78,34 @@ describe('profiles CRUD + 角色绑定 + 引用保护 + Q3 拦截（S1-C）', ()
     expect((put2.json() as { hasKey: boolean }).hasKey).toBe(false);
   });
 
+  it('用例2b：thinking 三态（2026-12-10 owner 拍板①）——POST 带 on → 响应/GET 回 on；PUT 缺省=不改动；PUT off=改；PUT null=清除；非法值 → 400', async () => {
+    const created = await postProfile({ label: 'thk', protocol: 'anthropic', baseUrl: 'http://thk/v1', keyRef: 'sk-thk', model: 'mthk', thinking: 'on' });
+    expect(created.statusCode).toBe(201);
+    expect((created.json() as { thinking?: string }).thinking).toBe('on');
+    const id = (created.json() as { id: string }).id;
+    const get1 = await app.inject({ method: 'GET', url: '/api/profiles' });
+    const row1 = (get1.json() as { profiles: Array<Record<string, unknown>> }).profiles.find((p) => p.id === id);
+    expect(row1?.thinking).toBe('on');
+    // PUT 缺省 thinking → 不改动（仍 on）
+    const putKeep = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'thk', protocol: 'anthropic', baseUrl: 'http://thk/v1', model: 'mthk' } });
+    expect(putKeep.statusCode).toBe(200);
+    expect((putKeep.json() as { thinking?: string }).thinking).toBe('on');
+    // PUT off → 改
+    const putOff = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'thk', protocol: 'anthropic', baseUrl: 'http://thk/v1', model: 'mthk', thinking: 'off' } });
+    expect(putOff.statusCode).toBe(200);
+    expect((putOff.json() as { thinking?: string }).thinking).toBe('off');
+    // PUT null → 清除回落「跟随端点默认」（响应与 GET 均无 thinking 字段）
+    const putClear = await app.inject({ method: 'PUT', url: `/api/profiles/${id}`, payload: { label: 'thk', protocol: 'anthropic', baseUrl: 'http://thk/v1', model: 'mthk', thinking: null } });
+    expect(putClear.statusCode).toBe(200);
+    expect(putClear.json() as Record<string, unknown>).not.toHaveProperty('thinking');
+    const get2 = await app.inject({ method: 'GET', url: '/api/profiles' });
+    const row2 = (get2.json() as { profiles: Array<Record<string, unknown>> }).profiles.find((p) => p.id === id);
+    expect(row2).not.toHaveProperty('thinking');
+    // 非法值 → 400
+    const bad = await postProfile({ label: 'thk-bad', protocol: 'anthropic', baseUrl: 'http://thk-bad/v1', model: 'mb', thinking: 'maybe' });
+    expect(bad.statusCode).toBe(400);
+  });
+
   it('用例3：DELETE 未引用 → 200；被 defaultProfileId 引用 → 409；被 override.profileId 引用 → 409；解绑后 → 200', async () => {
     const a = await postProfile({ label: 'a', protocol: 'anthropic', baseUrl: 'http://a/v1', model: 'ma' });
     const idA = (a.json() as { id: string }).id;

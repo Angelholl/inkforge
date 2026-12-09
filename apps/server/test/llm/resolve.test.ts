@@ -205,4 +205,41 @@ describe('resolveRole（S1-B profile 解析）', () => {
     const c = loadConfig({ ...BASE, INKFORGE_LLM_THINKING: 'on' });
     expect(resolveRole(c, 'drafter').provider.thinking).toBe('on');
   });
+
+  // 思考模式三态（2026-12-10 owner 拍板①）：profile.thinking > 全局 env INKFORGE_LLM_THINKING > 不注入（端点默认）
+  it('thinking 三态：profile.thinking 显式值压过全局 env（profile off + env on → off）', () => {
+    const c = loadConfigWithFile(
+      { profiles: [mkProfile({ id: 'p_thk1', thinking: 'off' })], roles: { defaultProfileId: 'p_thk1' } },
+      { ...BASE, INKFORGE_LLM_THINKING: 'on' },
+    );
+    expect(resolveRole(c, 'drafter').provider.thinking).toBe('off');
+  });
+
+  it('thinking 三态：profile 缺字段 → 回落全局 env（env on → on）', () => {
+    const c = loadConfigWithFile(
+      { profiles: [mkProfile({ id: 'p_thk2' })], roles: { defaultProfileId: 'p_thk2' } },
+      { ...BASE, INKFORGE_LLM_THINKING: 'on' },
+    );
+    expect(resolveRole(c, 'drafter').provider.thinking).toBe('on');
+  });
+
+  it('thinking 三态：profile 缺字段且 env 缺省 → 不注入（provider.thinking undefined=端点默认）', () => {
+    const c = loadConfigWithFile(
+      { profiles: [mkProfile({ id: 'p_thk3' })], roles: { defaultProfileId: 'p_thk3' } },
+      BASE,
+    );
+    expect(resolveRole(c, 'drafter').provider.thinking).toBeUndefined();
+  });
+
+  it('thinking 三态：角色绑定 override profile 各自独立解析（A=off、B 缺省+env on → A=off、B=on）', () => {
+    const c = loadConfigWithFile(
+      {
+        profiles: [mkProfile({ id: 'p_thkA', thinking: 'off' }), mkProfile({ id: 'p_thkB' })],
+        roles: { defaultProfileId: 'p_thkA', overrides: { qc: { profileId: 'p_thkB' } } },
+      },
+      { ...BASE, INKFORGE_LLM_THINKING: 'on' },
+    );
+    expect(resolveRole(c, 'drafter').provider.thinking).toBe('off'); // 绑 A：显式 off
+    expect(resolveRole(c, 'qc').provider.thinking).toBe('on'); // 绑 B：缺省回落 env on
+  });
 });

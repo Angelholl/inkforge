@@ -9,7 +9,8 @@ export function renderHardRules(targetChars: number): string {
     '【硬规则】',
     `1. 正文字数硬约束：以 ${targetChars} 字为目标写作，落在 ${Math.round(targetChars * 0.9)} 至 ${Math.round(targetChars * 1.1)} 字之间；${Math.round(targetChars * 1.2)} 字为绝对上限，超过视为废稿。写完正文后清点一遍字数，超出区间必须自行删改到区间内再输出。`,
     '2. 严禁套话句式，包括但不限于：「不是…而是…」「这一刻，他明白了」「空气仿佛凝固」「宛如」。',
-    '3. 直接输出正文，不要任何标题、解释或元信息。',
+    // 硬规则③强化（2026-12-10 owner 拍板②）：第七章「一、二、三」行首编号分节实证——字面只禁「标题」拦不住行首编号行，显式点名编号分节形态。
+    '3. 直接输出正文，不要任何标题、小标题、行首编号分节（如以「一、」「二、」「1.」等编号起头的分节行），也不要解释或元信息；整章必须是连续的自然段。',
   ].join('\n');
 }
 
@@ -152,7 +153,8 @@ export function renderRewrite(input: { findings: Finding[]; taskInstruction: str
       (f, i) => `${i + 1}. [${f.severity}]（${f.dimension}）引文：${f.quote}——${f.comment}`,
     ),
     `【修订要求】${input.taskInstruction}`,
-    `【输出格式】直接输出修订后的完整章节正文，不要任何解释或标记。`,
+    // 输出格式行同族强化（2026-12-10 owner 拍板②）：rewrite 轮是编号分节扩写实证重灾区（r2 扩到十节）；「直接输出」锚串=OUTPUT_ANCHOR 定位依赖，禁动。
+    `【输出格式】直接输出修订后的完整章节正文，保持连续自然段，不要任何解释、标记、标题或「一、二、三」式行首编号分节。`,
   ].join('\n');
 }
 

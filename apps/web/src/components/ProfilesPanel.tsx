@@ -38,6 +38,7 @@ interface ProfileDraft {
   baseUrl: string;
   key: string; // 只写：非空才进 keyRef；编辑留空=不改
   model: string;
+  thinking: '' | 'on' | 'off'; // 思考模式三态：''=跟随端点默认（保存时发 null 清除既有值）
   contextWindow: string;
   maxOutput: string;
   timeoutMs: string;
@@ -54,6 +55,7 @@ function emptyDraft(): ProfileDraft {
     baseUrl: '',
     key: '',
     model: '',
+    thinking: '',
     contextWindow: '',
     maxOutput: '',
     timeoutMs: '',
@@ -72,6 +74,7 @@ function draftFromProfile(p: LlmProfileView): ProfileDraft {
     baseUrl: p.baseUrl,
     key: '', // 已存 key 零回显：留空=不修改
     model: p.model,
+    thinking: p.thinking ?? '',
     contextWindow: o.contextWindow != null ? String(o.contextWindow) : '',
     maxOutput: o.maxOutput != null ? String(o.maxOutput) : '',
     timeoutMs: o.timeoutMs != null ? String(o.timeoutMs) : '',
@@ -230,6 +233,8 @@ export default function ProfilesPanel() {
       baseUrl: draft.baseUrl.trim(),
       model: draft.model.trim(),
       overrides: buildOverrides(draft),
+      // 思考模式三态（2026-12-10 owner 拍板①）：''→null（PUT 清除语义回落「跟随端点默认」；POST 忽略 null=不挂载）
+      thinking: draft.thinking === '' ? null : draft.thinking,
     };
     try {
       // S3-B（D-S3B-2）：保存响应带 effective 才判热生效；缺失/异值理论不发生，旧文案兜底
@@ -522,6 +527,22 @@ export default function ProfilesPanel() {
                 placeholder="模型名称"
               />
             )}
+          </div>
+          <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="profile-thinking" className={fieldLabel}>
+              思考模式
+            </label>
+            {/* 三态（2026-12-10 owner 拍板①）：跟随端点默认=不注入字段（模型自行决定）；开启/关闭=显式注入 Anthropic thinking 字段 */}
+            <select
+              id="profile-thinking"
+              className={selectBase}
+              value={draft.thinking}
+              onChange={(e) => setDraft({ ...draft, thinking: e.target.value as '' | 'on' | 'off' })}
+            >
+              <option value="">跟随端点默认（不注入）</option>
+              <option value="on">强制开启（budget 4096）</option>
+              <option value="off">强制关闭</option>
+            </select>
           </div>
           <fieldset className="space-y-3">
             <legend className={fieldLabel}>能力覆盖（留空=预设默认）</legend>

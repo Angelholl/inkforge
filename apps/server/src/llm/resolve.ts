@@ -54,6 +54,8 @@ export function resolveRole(config: AppConfig, role: RoleName): RoleResolution {
   const preset = getPreset(profile.presetId);
   const contextWindow = profile.overrides?.contextWindow ?? preset.defaultContextWindow;
   const maxOutput = profile.overrides?.maxOutput ?? preset.defaultMaxOutput;
+  // 思考模式三态（2026-12-10 owner 拍板①）：profile.thinking 显式值优先；缺省回落全局 env（Card-07 机制）；两者皆无=不注入（端点默认）。
+  const thinking = profile.thinking ?? config.providers.local?.thinking;
   const provider: ProviderConfig = {
     name: profileId === config.llm.roles.defaultProfileId ? 'local' : 'cloud',
     baseURL: profile.baseUrl,
@@ -62,7 +64,7 @@ export function resolveRole(config: AppConfig, role: RoleName): RoleResolution {
     contextWindow,
     maxOutput,
     supportsJsonSchema: false, // 全仓零消费方（仅 routes.ts settings-test 写点），S1-B 钉 false
-    ...(config.providers.local?.thinking ? { thinking: config.providers.local.thinking } : {}),
+    ...(thinking ? { thinking } : {}),
   };
   return {
     provider,

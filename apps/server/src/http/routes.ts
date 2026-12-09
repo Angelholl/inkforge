@@ -2298,6 +2298,8 @@ ${repairPrompt(first.errors)}`))).text,
         keyRef: body.keyRef ?? '',
         model: body.model,
         ...(body.overrides !== undefined ? { overrides: body.overrides } : {}),
+        // thinking 三态（2026-12-10 owner 拍板①）：'on'/'off'=显式注入；缺省/null=不挂载（跟随端点默认，null 仅 PUT 有清除语义）
+        ...(body.thinking ? { thinking: body.thinking } : {}),
       };
       return { ...f, profiles: [...f.profiles, profile] };
     });
@@ -2324,6 +2326,9 @@ ${repairPrompt(first.errors)}`))).text,
         model: body.model,
         ...(body.overrides !== undefined ? { overrides: body.overrides } : {}),
       };
+      // thinking 三态（2026-12-10 owner 拍板①，只写语义同 keyRef 手法）：缺省=不改动；null=显式清除回落「跟随端点默认」；'on'/'off'=显式注入
+      if (body.thinking === null) delete updated.thinking;
+      else if (body.thinking !== undefined) updated.thinking = body.thinking;
       const profiles = [...f.profiles];
       profiles[idx] = updated;
       return { ...f, profiles };

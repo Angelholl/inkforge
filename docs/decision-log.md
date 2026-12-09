@@ -1473,3 +1473,17 @@ owner 令：续写质量批收尾（Card-05 双模型对评+收口三件套）�
 **验证：** server 1339 绿（基线 1319→1339，+20 只增不减：runCleanup 8 + config 留存 5 + config 快照帽 4 + backup 全局帽 3）/ typecheck / lint / e2e 双进程起服冒烟全过。
 
 **挂账/开放：** ① deleteBook 未清记录面三表（decision_log/blind_eval/reconcile_log）孤儿口径，宜与本批保留策略对齐（critic 点名非核心项，owner 未裁是否随批做）。② Strata provider 云/本地归属未定（不影响本批）。③ backlog 批 8 commits 仍积存未推，push 时机待 owner 另裁（不与本批混推）。
+
+## DEC-2026-1210-01 [OWNER] 思考模式开关按 profile 三态 + 硬规则措辞强化拦行首编号分节（2026-12-10）
+
+**背景：** owner 2026-12-10 就第七章重跑反馈两项（源会话 sess_1e5e5617）：①Strata 调用是否有思考模式接入？有则应在项目中加「是否启用思考模式」开关。②第七章为何会自己在章内做「一二三」分段？主模型调研收口：thinking 接入存在但仅全局 env 开关（INKFORGE_LLM_THINKING，Card-07 机制），profile 层无字段、UI 无开关，是否思考由端点默认决定（47831 端点 reasoning 模型默认开——owner 观察属实）；「一二三」分段系模型自发行为——蓝图节拍以【节拍 N】逐条列出，模型照结构分节起行首编号（硬规则③字面只禁「标题」拦不住），实测第七章入库版=rewrite r1 无分段，分段版（draft 六节/rewrite r2 十节）仅出现在运行卡中间版。
+
+**owner 裁决（owner 独占域，AskUserQuestion 呈报后拍板）：**
+1. ①=**按 profile 三态**：profile 层加 thinking 字段，三态=缺省（跟随端点默认，不注入字段）/ on（强制开启，budget_tokens 4096）/ off（强制关闭）；解析优先级=profile 字段 > 全局 env INKFORGE_LLM_THINKING > 不注入（Card-07 机制保留为兜底）。HTTP 写面 PUT 以 null 显式清除回落「跟随端点默认」（只写语义沿 keyRef 手法）；设置页 profile 编辑器加三态选择器。
+2. ②=**硬规则措辞强化**：硬规则③显式点名行首编号分节形态（禁「一、」「二、」「1.」等编号起头分节行），要求整章连续自然段；renderRewrite 输出格式行同族强化（rewrite 轮系编号分节扩写实证重灾区——第七章 r2 扩到十节）。
+
+**实现：** providers-file.ts（LlmProfile.thinking 字段+profileSchema 磁盘态 optional，旧文件零迁移）/ resolve.ts（resolveRole：profile.thinking ?? env 兜底）/ schemas.ts（profilesPostSchema thinking nullable）/ routes.ts（POST 挂载、PUT 三态：缺省不改动/null 清除/on·off 显式）/ anthropic.ts（注释更新，注入逻辑零改动）/ render.ts（硬规则③+renderRewrite 输出行；「直接输出」锚串=OUTPUT_ANCHOR 定位依赖保留）；web client.ts（LlmProfileView/CreateBody 类型）+ ProfilesPanel.tsx（draft 字段+三态选择器落模型名与能力覆盖之间+保存映射 ''→null）。
+
+**验证：** typecheck 三包绿 / lint 零告警 / 定向四文件 119 绿 / 全量 server 1347（基线 1339→1347，+8 只增不减：resolve 三态 4 + providers-file schema 1 + profiles HTTP 三态 1 + contract 措辞 2）/ web 306 / shared 41 / ci-audit PASS 零新增 / GUI 黑盒（隔离四件套 8790 栈+chrome-devtools）五点往返全 PASS：选择器渲染位置与三选项文案、新建 on→API+磁盘 thinking:"on"、编辑回显 value=on、改「跟随端点默认」保存→API+磁盘字段消失、再编辑回显 value=""。**GUI 已验证**。
+
+**挂账/开放：** ① owner 实测点位=47831 端点 thinking 字段注入对输出行为的实际影响（12-02 探针结论在手：off→仅 text 块 / on→thinking+text 块，owner 可实跑复核）。② 全局 env INKFORGE_LLM_THINKING 去留未裁（现状=保留为 profile 缺省时的兜底，零行为变化）。③ 12-09 批 8 commits 积存未推与本批合并处置待 owner 另裁。

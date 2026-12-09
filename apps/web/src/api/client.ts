@@ -88,6 +88,8 @@ export interface LlmProfileView {
   baseUrl: string;
   model: string;
   overrides?: LlmProfileOverrides;
+  /** 思考模式三态（2026-12-10 owner 拍板①）：'on'/'off'=显式注入；缺省=跟随端点默认 */
+  thinking?: 'on' | 'off';
   hasKey: boolean;
   /** key 不可解（换机/换用户/DPAPI 不可达，D-5 降级；仅 GET /api/profiles 行在解密失败时附带，B2-03） */
   keyUnavailable?: boolean;
@@ -105,9 +107,11 @@ export interface LlmProfileCreateBody {
   keyRef?: string;
   model: string;
   overrides?: LlmProfileOverrides;
+  /** 思考模式三态（2026-12-10 owner 拍板①）：'on'/'off'=显式注入；undefined=不挂载；null=清除回落「跟随端点默认」（仅 PUT 生效，POST 忽略） */
+  thinking?: 'on' | 'off' | null;
 }
 
-/** PUT /api/profiles/:id：keyRef undefined=不改 / ''=清除（契约钉死） */
+/** PUT /api/profiles/:id：keyRef undefined=不改 / ''=清除（契约钉死）；thinking undefined=不改 / null=清除（契约钉死） */
 export type LlmProfileUpdateBody = LlmProfileCreateBody;
 
 export type LlmRoleName = 'planner' | 'drafter' | 'qc' | 'rewriter' | 'summarizer' | 'refiner';

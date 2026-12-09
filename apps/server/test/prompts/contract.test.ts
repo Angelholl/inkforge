@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIMENSIONS, type ChapterBlueprint } from '@inkforge/shared';
-import { LANDING_POOL_BUDGET_CHARS, renderBlueprintTask, renderCharacterCards, renderContinuationStyleBlock, renderDescriptionSuggestTask, renderDraft, renderExpandContinuation, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderStitchContinuation, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
+import { LANDING_POOL_BUDGET_CHARS, OUTPUT_ANCHOR, renderBlueprintTask, renderCharacterCards, renderContinuationStyleBlock, renderDescriptionSuggestTask, renderDraft, renderExpandContinuation, renderHardRules, renderPlannerCharacterBrief, renderQcTask, renderRefineReduceTask, renderRewrite, renderStitchContinuation, renderSummarize, renderTaskSummaryBlock } from '../../src/prompts/render';
 import { parseBlueprint, parseOutline } from '../../src/llm/plainproto';
 import { MANDATE_TEXT_PREFIX } from '../../src/pipeline/mandate';
 
@@ -83,6 +83,22 @@ describe('prompt 渲染契约', () => {
     expect(out).toContain('3600');
     expect(out).toContain('清点一遍字数');
     expect(out).not.toContain('必须写在');
+  });
+
+  it('硬规则③强化（2026-12-10 owner 拍板②）：显式禁行首编号分节、要求连续自然段', () => {
+    const out = renderHardRules(3000);
+    expect(out).toContain('行首编号分节');
+    expect(out).toContain('「一、」');
+    expect(out).toContain('连续的自然段');
+    // 块总长仍在最低 hardRules 预算 300 字内（防截断钉值）
+    expect(out.length).toBeLessThanOrEqual(300);
+  });
+
+  it('renderRewrite 输出格式行：连续自然段+禁「一、二、三」式分节，且「直接输出」锚串在场（OUTPUT_ANCHOR 定位依赖）', () => {
+    const out = renderRewrite({ findings: [], taskInstruction: '仅修复所列问题' });
+    expect(out).toContain('连续自然段');
+    expect(out).toContain('「一、二、三」');
+    expect(out).toContain(OUTPUT_ANCHOR);
   });
 
   it('renderSummarize：四个格式标记齐备', () => {

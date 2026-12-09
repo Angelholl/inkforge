@@ -499,8 +499,10 @@ export const profilesPostSchema = z.object({
       topP: z.number().optional(),
     })
     .optional(),
+  // 思考模式三态（2026-12-10 owner 拍板①）：'on'/'off'=显式注入；缺省=不改动；null=显式回落「跟随端点默认」（清除语义仅 PUT 落地，POST 忽略 null）。
+  thinking: z.enum(['on', 'off']).nullable().optional(),
 });
-// 全量更新：body 同 POST；keyRef 缺省(undefined)=不改动既有 key、''=清除（只写语义在路由层落地）
+// 全量更新：body 同 POST；keyRef 缺省(undefined)=不改动既有 key、''=清除（只写语义在路由层落地）；thinking 缺省=不改动、null=清除（同路由层落地）
 export const profilesPutSchema = profilesPostSchema;
 export const rolesPutSchema = z.object({
   defaultProfileId: z.string(),

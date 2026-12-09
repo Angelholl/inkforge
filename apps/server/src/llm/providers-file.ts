@@ -18,6 +18,8 @@ export interface LlmProfile {
   keyRef: string;
   model: string;
   overrides?: ProfileCapabilityOverride;
+  /** 思考模式三态（2026-12-10 owner 拍板①）：'on'/'off' 显式注入；缺省=跟随端点默认（不注入字段）。解析优先级=本字段 > 全局 env INKFORGE_LLM_THINKING > 不注入。 */
+  thinking?: 'on' | 'off';
 }
 
 export interface RoleOverride {
@@ -56,6 +58,7 @@ const profileSchema = z.object({
   keyRef: z.string(),
   model: z.string(),
   overrides: overrideSchema.optional(),
+  thinking: z.enum(['on', 'off']).optional(), // 磁盘态三态：缺省=跟随端点默认（旧文件零迁移）
 });
 
 const providersFileSchema = z.object({
