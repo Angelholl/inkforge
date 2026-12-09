@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRunEvents } from '../hooks/useRunEvents';
 import { api, ApiError, apiErrorText } from '../api/client';
-import { Badge, Button, Card, Console, isInflightStatus, runStatusTone, type ConsoleLine } from './ui';
+import { Badge, Button, Console, isInflightStatus, runStatusTone, type ConsoleLine } from './ui';
+import { CardHeader } from './Section';
 import type { RunDto, RunStepDto } from '@inkforge/shared';
 
 const ACTIVE = new Set(['queued', 'running', 'paused']);
@@ -93,93 +94,101 @@ export default function RunAsideCard({ runs, bookId }: { runs: RunDto[]; bookId:
   }, [latest?.status, queryClient, bookId]);
 
   return (
-    <Card className="space-y-3">
-      <h2 className="font-semibold">运行</h2>
-      <ul className="space-y-1 text-xs">
-        {runs.slice(0, 6).map((r) => (
-          <li key={r.id} className="flex items-center gap-2">
-            <Badge tone={runStatusTone(r.status)}>{r.status}</Badge>
-            <span className="font-mono text-faint">{r.id.slice(0, 8)}</span>
-            {(r.status === 'queued' || r.status === 'running') && (
-              <>
-                <Button size="sm" variant="secondary" onClick={() => void runAction(r.id, 'pauseRun', '暂停')}>
-                  暂停
-                </Button>
-                <Button size="sm" variant="danger" onClick={() => void runAction(r.id, 'cancelRun', '取消')}>
-                  取消
-                </Button>
-              </>
-            )}
-            {r.status === 'paused' && (
-              <>
-                <Button size="sm" variant="secondary" onClick={() => void runAction(r.id, 'resumeRun', '继续')}>
-                  继续
-                </Button>
-                <Button size="sm" variant="danger" onClick={() => void runAction(r.id, 'cancelRun', '取消')}>
-                  取消
-                </Button>
-              </>
-            )}
-            {TERMINAL.has(r.status) && (
-              <>
-                <Link to={`/books/${bookId}/chapters/${r.chapterScope.from}`} className="text-primary-strong hover:underline">
-                  {r.chapterScope.from === r.chapterScope.to ? `查看第${r.chapterScope.from}章→` : `查看第${r.chapterScope.from}-${r.chapterScope.to}章→`}
+    <section className="rounded-card border border-line bg-surface">
+      <CardHeader title="运行" />
+      <div className="space-y-3 p-4">
+        <ul className="space-y-2 text-xs">
+          {runs.slice(0, 6).map((r) => (
+            <li key={r.id} className="space-y-1.5 border-b border-line pb-2.5 last:border-b-0 last:pb-0">
+              {/* 身份行：状态徽标 + run id + 报表（右对齐）——三元素在 340px 右栏内宽裕，不再挤压 */}
+              <div className="flex items-center gap-2">
+                <Badge tone={runStatusTone(r.status)}>{r.status}</Badge>
+                <span className="font-mono text-faint">{r.id.slice(0, 8)}</span>
+                <Link to={`/runs/${r.id}/dashboard`} className="ml-auto shrink-0 text-primary-strong hover:underline">
+                  报表
                 </Link>
-                <Button
-                  size="sm"
-                  variant={confirmRerunId === r.id ? 'danger' : 'secondary'}
-                  disabled={busy}
-                  onClick={() => void rerunChapter(r)}
-                  onBlur={confirmRerunId === r.id ? resetConfirm : undefined}
-                >
-                  {confirmRerunId === r.id ? '确认重跑？' : '重跑本章'}
-                </Button>
-                {(r.status === 'failed' || r.status === 'cancelled') && (
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void adoptPartial(r)}>
-                    采纳残稿
-                  </Button>
+              </div>
+              {/* 动作行：可换行分组——治单行六元素 nowrap 溢出逐字竖排 */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(r.status === 'queued' || r.status === 'running') && (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => void runAction(r.id, 'pauseRun', '暂停')}>
+                      暂停
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => void runAction(r.id, 'cancelRun', '取消')}>
+                      取消
+                    </Button>
+                  </>
                 )}
-              </>
-            )}
-            <Link to={`/runs/${r.id}/dashboard`} className="ml-auto text-primary-strong hover:underline">
-              报表
-            </Link>
-          </li>
-        ))}
-        {runs.length === 0 && <li className="text-faint">尚无运行记录</li>}
-      </ul>
-      {actionMsg && <p className="text-xs text-danger">{actionMsg}</p>}
-      {noticeMsg && <p className="text-xs text-muted">{noticeMsg}</p>}
-      <div>
-        <div className="mb-1 flex items-center gap-2 text-xs text-muted">
-          控制台
-          <span className={`inline-block h-1.5 w-1.5 rounded-full ${live.connected ? 'bg-ok' : 'bg-faint'}`} />
-          {latest ? `run ${latest.id.slice(0, 8)}` : '无活动 run'}
-          {latest && isInflightStatus(latest.status) && <span className="ember-dot bg-accent" aria-label="运行中" />}
-        </div>
-        <Console lines={lines} className="max-h-72" />
-      </div>
-      {latest?.status === 'done' && (
+                {r.status === 'paused' && (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => void runAction(r.id, 'resumeRun', '继续')}>
+                      继续
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => void runAction(r.id, 'cancelRun', '取消')}>
+                      取消
+                    </Button>
+                  </>
+                )}
+                {TERMINAL.has(r.status) && (
+                  <>
+                    <Link to={`/books/${bookId}/chapters/${r.chapterScope.from}`} className="text-primary-strong hover:underline">
+                      {r.chapterScope.from === r.chapterScope.to ? `查看第${r.chapterScope.from}章→` : `查看第${r.chapterScope.from}-${r.chapterScope.to}章→`}
+                    </Link>
+                    <Button
+                      size="sm"
+                      variant={confirmRerunId === r.id ? 'danger' : 'secondary'}
+                      disabled={busy}
+                      onClick={() => void rerunChapter(r)}
+                      onBlur={confirmRerunId === r.id ? resetConfirm : undefined}
+                    >
+                      {confirmRerunId === r.id ? '确认重跑？' : '重跑本章'}
+                    </Button>
+                    {(r.status === 'failed' || r.status === 'cancelled') && (
+                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void adoptPartial(r)}>
+                        采纳残稿
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+          {runs.length === 0 && <li className="text-faint">尚无运行记录</li>}
+        </ul>
+        {actionMsg && <p className="text-xs text-danger">{actionMsg}</p>}
+        {noticeMsg && <p className="text-xs text-muted">{noticeMsg}</p>}
         <div>
-          <Button size="sm" variant="quiet" onClick={() => setShowOutput((v) => !v)}>
-            {showOutput ? '收起产物' : '产物'}
-          </Button>
-          {showOutput && (
-            <div className="mt-2 space-y-2">
-              {(runVersions?.versions ?? []).length === 0 && <p className="text-xs text-faint">该 run 没有产物版本</p>}
-              {(runVersions?.versions ?? []).map((v) => (
-                <div key={v.versionId} className="rounded-ctl border border-line bg-surface p-2">
-                  <p className="text-xs text-muted">
-                    第{v.chapterNo}章 · {v.kind} · {v.wordCount}字{v.isCurrent ? ' · 当前' : ''}
-                  </p>
-                  <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs">{v.content}</div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="mb-1 flex items-center gap-2 text-xs text-muted">
+            控制台
+            <span className={`inline-block h-1.5 w-1.5 rounded-full ${live.connected ? 'bg-ok' : 'bg-faint'}`} />
+            {latest ? `run ${latest.id.slice(0, 8)}` : '无活动 run'}
+            {latest && isInflightStatus(latest.status) && <span className="ember-dot bg-accent" aria-label="运行中" />}
+          </div>
+          <Console lines={lines} className="max-h-72" />
         </div>
-      )}
-    </Card>
+        {latest?.status === 'done' && (
+          <div>
+            <Button size="sm" variant="quiet" onClick={() => setShowOutput((v) => !v)}>
+              {showOutput ? '收起产物' : '产物'}
+            </Button>
+            {showOutput && (
+              <div className="mt-2 space-y-2">
+                {(runVersions?.versions ?? []).length === 0 && <p className="text-xs text-faint">该 run 没有产物版本</p>}
+                {(runVersions?.versions ?? []).map((v) => (
+                  <div key={v.versionId} className="rounded-ctl border border-line bg-surface p-2">
+                    <p className="text-xs text-muted">
+                      第{v.chapterNo}章 · {v.kind} · {v.wordCount}字{v.isCurrent ? ' · 当前' : ''}
+                    </p>
+                    <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs">{v.content}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -1,9 +1,9 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiErrorText } from '../api/client';
 import { Badge, Button } from './ui';
-import { CardHeader } from './Section';
-import { inputNarrow, selectBase } from './Field';
+import { fieldLabel, inputNarrow, selectBase } from './Field';
 import type { BlindEvalDto, RunDto } from '@inkforge/shared';
 
 const HINT = '评分前甲乙与 run 的对应关系不可见（盲评）；两组结论分别裁决②③投入深度（蓝图 :74）';
@@ -70,48 +70,58 @@ export default function BlindEvalSection({ bookId, runs }: { bookId: string; run
 
   return (
     <section className="rounded-card border border-line bg-surface">
-      <button type="button" data-testid="blind-eval-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="w-full text-left">
-        <CardHeader title={`盲评（A/B 组一）${open ? '' : '（点击展开）'}`} />
+      <button
+        type="button"
+        data-testid="blind-eval-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+      >
+        <h2 className="text-base font-semibold text-ink">盲评（A/B 组一）</h2>
+        <ChevronDown size={16} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="space-y-4 p-4">
+        <div className="space-y-4 border-t border-line p-4">
           <p className="text-xs text-muted">{HINT}</p>
-          <div data-testid="blind-eval-create" className="flex flex-wrap items-end gap-2">
-            <label className="text-sm">
-              run 甲
-              <select aria-label="盲评 run 甲" className={`${selectBase} w-64`} value={runAId} onChange={(e) => setRunAId(e.target.value)}>
+          {/* 创建区：竖排全宽控件+标签置顶——治 w-64 双下拉在 340px 右栏 flex-wrap 乱折行 */}
+          <div data-testid="blind-eval-create" className="space-y-3">
+            <label className="block space-y-1">
+              <span className={fieldLabel}>run 甲</span>
+              <select aria-label="盲评 run 甲" className={`${selectBase} w-full`} value={runAId} onChange={(e) => setRunAId(e.target.value)}>
                 <option value="">选择 done run…</option>
                 {doneRuns.map((r) => (
                   <option key={r.id} value={r.id}>{runLabel(r)}</option>
                 ))}
               </select>
             </label>
-            <label className="text-sm">
-              run 乙
-              <select aria-label="盲评 run 乙" className={`${selectBase} w-64`} value={runBId} onChange={(e) => setRunBId(e.target.value)}>
+            <label className="block space-y-1">
+              <span className={fieldLabel}>run 乙</span>
+              <select aria-label="盲评 run 乙" className={`${selectBase} w-full`} value={runBId} onChange={(e) => setRunBId(e.target.value)}>
                 <option value="">选择 done run…</option>
                 {doneRuns.filter((r) => r.id !== runAId).map((r) => (
                   <option key={r.id} value={r.id}>{runLabel(r)}</option>
                 ))}
               </select>
             </label>
-            <label className="text-sm">
-              章号
-              <input aria-label="盲评章号" className={`${inputNarrow} w-20`} type="number" min={1} value={chapterNo} onChange={(e) => setChapterNo(e.target.value)} />
-            </label>
-            <Button variant="quiet" tone="primary" disabled={!runAId || !runBId || runAId === runBId || !chapterNo} onClick={create}>
-              创建盲评
-            </Button>
-            {createMsg && <p className="w-full text-sm text-danger">{createMsg}</p>}
+            <div className="flex items-end gap-2">
+              <label className="block space-y-1">
+                <span className={fieldLabel}>章号</span>
+                <input aria-label="盲评章号" className={`${inputNarrow} w-20`} type="number" min={1} value={chapterNo} onChange={(e) => setChapterNo(e.target.value)} />
+              </label>
+              <Button variant="quiet" tone="primary" disabled={!runAId || !runBId || runAId === runBId || !chapterNo} onClick={create}>
+                创建盲评
+              </Button>
+            </div>
+            {createMsg && <p className="text-sm text-danger">{createMsg}</p>}
           </div>
           <div data-testid="blind-eval-list" className="space-y-3">
             {(evalsQuery.data?.evals ?? []).length === 0 && <p className="text-sm text-muted">暂无盲评记录。</p>}
             {(evalsQuery.data?.evals ?? []).map((row) => (
-              <div key={row.id} className="rounded-card border border-line p-3" data-testid="blind-eval-row">
+              <div key={row.id} className="rounded-ctl border border-line p-3" data-testid="blind-eval-row">
                 <div className="flex items-center gap-2 text-sm">
                   <span className="font-medium">章 {row.chapterNo}</span>
                   {row.scores ? <Badge tone="ok">已评分</Badge> : <Badge tone="muted">未评分</Badge>}
-                  <span className="text-xs text-muted">{row.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                  <span className="ml-auto text-xs text-muted">{row.createdAt.slice(0, 19).replace('T', ' ')}</span>
                 </div>
                 {row.scores ? (
                   <div className="mt-2 space-y-1 text-sm" data-testid="blind-eval-reveal">

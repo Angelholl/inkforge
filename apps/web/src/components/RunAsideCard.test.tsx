@@ -78,6 +78,17 @@ describe('RunAsideCard', () => {
     expect(screen.getByRole('link', { name: '查看第4-6章→' }).getAttribute('href')).toBe('/books/b9/chapters/4');
   });
 
+  it('双行结构：同一 run 的章节链接/重跑/报表收拢在同一个列表项内（不跨行拆散）', () => {
+    installFetchStub();
+    renderCard();
+    const li = screen.getByRole('link', { name: '查看第1章→' }).closest('li');
+    expect(li).toBeTruthy();
+    const links = Array.from(li!.querySelectorAll('a')).map((a) => a.textContent);
+    const btns = Array.from(li!.querySelectorAll('button')).map((b) => b.textContent);
+    expect(links).toContain('报表');
+    expect(btns.some((t) => t?.includes('重跑本章'))).toBe(true);
+  });
+
   it('动作失败显示错误文案', async () => {
     installFetchStub();
     pauseStatus = 409;
